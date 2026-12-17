@@ -3,6 +3,56 @@ import ScoreCore
 
 extension MIDI {
     static let signature = [UInt8(0x7D)] + "Cantovellum ".utf8
+    static let notationSignature = signature + "notation ".utf8
+
+    struct Segment: Codable {
+        let duration: Int
+        let velocity: Int
+        let marks: [Articulation]
+        let spelling: String?
+        let direction: PlayingDirection?
+        let slurStart: Bool
+        let slurEnd: Bool
+
+        init(_ note: Note) {
+            duration = note.duration
+            velocity = note.velocity
+            marks = note.marks
+            spelling = note.spelling
+            direction = note.direction
+            slurStart = note.slurStart
+            slurEnd = note.slurEnd
+        }
+    }
+
+    private struct Attack {
+        var note: Note
+        var segments: [Segment] = []
+    }
+
+    private static func attacks(_ track: Track) -> [Attack] {
+        var events: [Attack] = []
+        var ties = [Int: Int]()
+        for note in track.notes.sorted(by: { $0.start < $1.start }) {
+            let index: Int
+            if let previous = ties[note.pitch], events[previous].note.start + events[previous].note.duration == note.start {
+                index = previous
+                events[index].segments.append(Segment(note))
+                events[index].note.duration += note.duration
+            } else {
+                index = events.count
+                var attack = Attack(note: note)
+                if note.spelling != nil || note.direction != nil || note.tieToNext ||
+                    note.slurStart || note.slurEnd || note.marks.count > 1 {
+                    attack.segments = [Segment(note)]
+                }
+                events.append(attack)
+            }
+            if note.tieToNext { ties[note.pitch] = index }
+            else if ties[note.pitch] == index { ties.removeValue(forKey: note.pitch) }
+        }
+        return events
+    }
 
     static func channel(_ index: Int) -> UInt8 {
         let slot = index % 15
@@ -49,9 +99,19 @@ extension MIDI {
                 events.append(Event(tick: control.tick, payload: [0xB0 | channel, UInt8(control.number), UInt8(control.value)]))
             }
             var ends = [Int: Int]()
-            for note in track.notes.sorted(by: { $0.start < $1.start }) {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            for attack in attacks(track) {
+                let note = attack.note
                 let end = note.start + note.duration
                 let pitch = UInt8(note.pitch)
+                if !attack.segments.isEmpty {
+                    let annotation = try encoder.encode(attack.segments)
+                    guard annotation.count < 0x0FFF_FFFF - notationSignature.count else {
+                        throw ScoreError.invalid("Too many tied segments in one MIDI event.")
+                    }
+                    events.append(.meta(0x7F, notationSignature + annotation, tick: note.start))
+                }
                 if note.articulation != .normal || note.start < ends[note.pitch, default: 0] {
                     let extra = "note \(note.articulation.rawValue) \(note.duration)"
                     events.append(.meta(0x7F, signature + extra.utf8, tick: note.start))

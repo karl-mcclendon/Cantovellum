@@ -87,6 +87,50 @@ final class InterchangeTests: XCTestCase {
         for suffix in ["MIDI", "XML"] { try roundTrip(.demo(), suffix: suffix) }
     }
 
+    func testWrittenTechniquesAndExplicitTiesTravelWithoutSwitches() throws {
+        var first = Note(pitch: 61, start: 960, spelling: "Db4", slurStart: true)
+        first.marks = [.accent, .staccato]
+        let chain = [first, Note(pitch: 65, start: 1440, slurEnd: true, tieToNext: true),
+                     Note(pitch: 65, start: 1920, duration: 240, velocity: 53, tieToNext: true),
+                     Note(pitch: 65, start: 2160, duration: 240),
+                     Note(pitch: 68, start: 2400, direction: .pizzicato),
+                     Note(pitch: 69, start: 2880, direction: .arco)]
+        var part = Track(name: "Bob", program: 73, notes: chain)
+        let normal = ArticulationMapping(written: .normal, technique: "Long", trigger: .init(kind: .keyswitch, number: 1))
+        let short = ArticulationMapping(written: .staccato, technique: "Short", trigger: .init(kind: .keyswitch, number: 2))
+        try part.applySound(SoundPreset(name: "Private patch", program: 73, instrument: Plugin(), mappings: [normal, short]))
+        let score = Score(bars: 2, tracks: [part])
+        for format in ["musicxml", "mid"] {
+            let file = temporary(format)
+            try InterchangeIO.write(score, to: file)
+            let bytes = try Data(contentsOf: file)
+            XCTAssertNil(bytes.range(of: Data("Private patch".utf8)))
+            let restored = try XCTUnwrap(InterchangeIO.read(file).tracks.first)
+            XCTAssertEqual(restored.name, "Bob")
+            XCTAssertEqual(restored.program, 73)
+            XCTAssertNil(restored.instrument)
+            XCTAssertTrue(restored.controls.isEmpty)
+            XCTAssertEqual(restored.notes.map(\.pitch), chain.map(\.pitch))
+            XCTAssertEqual(restored.notes.map(\.marks), chain.map(\.marks))
+            XCTAssertEqual(restored.notes.map(\.direction), chain.map(\.direction))
+            XCTAssertEqual(restored.notes.map(\.slurStart), chain.map(\.slurStart))
+            XCTAssertEqual(restored.notes.map(\.slurEnd), chain.map(\.slurEnd))
+            XCTAssertEqual(restored.notes.map(\.tieToNext), chain.map(\.tieToNext))
+            XCTAssertEqual(restored.notes.map(\.velocity), chain.map(\.velocity))
+            XCTAssertEqual(restored.notes.first?.spelling, "Db4")
+            XCTAssertEqual(restored.performanceNotes.map(\.duration), [480, 960, 480, 480])
+            if format == "mid" {
+                XCTAssertEqual(bytes.filter { $0 == 0x90 }.count, 4)
+            } else {
+                let xml = String(decoding: bytes, as: UTF8.self)
+                XCTAssertTrue(xml.contains("<slur type=\"start\""))
+                XCTAssertTrue(xml.contains("<slur type=\"stop\""))
+                XCTAssertTrue(xml.contains("<instrument-name>Flute</instrument-name>"))
+                XCTAssertTrue(xml.contains("<words>pizz.</words>"))
+            }
+        }
+    }
+
     func testFormatZeroRunningStatusAndChannelSeparation() throws {
         let body: [UInt8] = [
             0, 0xFF, 0x51, 3, 0x07, 0xA1, 0x20,

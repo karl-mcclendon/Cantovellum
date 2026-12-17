@@ -98,11 +98,13 @@ extension MIDI {
         var track = Track()
         var hasProgram = false
         var held = [Int: [(index: Int, expected: Int?)]]()
+        var segments = [Int: [Segment]]()
 
-        func event(_ status: UInt8, _ a: Int, _ b: Int, tick: Int, extra: (Articulation, Int)?) {
+        func event(_ status: UInt8, _ a: Int, _ b: Int, tick: Int, extra: (Articulation, Int)?, annotation: [Segment]?) {
             switch status {
             case 0x90 where b > 0:
                 held[a, default: []].append((track.notes.count, extra.map { tick + $0.1 }))
+                if let annotation { segments[track.notes.count] = annotation }
                 track.notes.append(Note(pitch: a, start: tick, duration: 1, velocity: b, articulation: extra?.0 ?? .normal))
             case 0x80, 0x90:
                 guard held[a]?.isEmpty == false else { return }
@@ -126,6 +128,25 @@ extension MIDI {
             for notes in held.values {
                 for note in notes { close(note.index, at: tick) }
             }
+            if !segments.isEmpty {
+                track.notes = track.notes.enumerated().flatMap { index, note -> [Note] in
+                    guard let chain = segments[index], !chain.isEmpty else { return [note] }
+                    var written = [Note]()
+                    var offset = 0
+                    for (i, item) in chain.enumerated() {
+                        guard item.duration > 0, item.duration <= note.duration - offset else { return [note] }
+                        var segment = Note(pitch: note.pitch, start: note.start + offset, duration: item.duration,
+                                           velocity: i == 0 ? note.velocity : item.velocity,
+                                           slurStart: item.slurStart, slurEnd: item.slurEnd,
+                                           tieToNext: i + 1 < chain.count, direction: item.direction)
+                        if let spelling = item.spelling, Pitch.parse(spelling) == note.pitch { segment.spelling = spelling }
+                        segment.marks = item.marks
+                        written.append(segment)
+                        offset += item.duration
+                    }
+                    return offset == note.duration ? written : [note]
+                }.sorted { $0.start < $1.start }
+            }
             let instrument = Instrument.lookup(track.program)
             track.name = name ?? instrument.name
             track.clef = instrument.clef
@@ -147,6 +168,7 @@ extension MIDI {
             var name: String?
             var settings: Settings?
             var extra: (Articulation, Int)?
+            var annotation: [Segment]?
             var running: UInt8?
             var rawTick = 0
             var tick = 0
@@ -191,6 +213,8 @@ extension MIDI {
                         score.key = Int(Int8(bitPattern: key))
                         score.mode = mode == 1 ? .minor : .major
                         keyTick = tick
+                    case 0x7F where block.starts(with: notationSignature):
+                        annotation = try? JSONDecoder().decode([Segment].self, from: Data(block.dropFirst(notationSignature.count)))
                     case 0x7F where block.starts(with: signature):
                         let fields = text(block.dropFirst(signature.count)).split(separator: " ").map(String.init)
                         if fields.first == "part" {
@@ -214,8 +238,11 @@ extension MIDI {
                     guard a < 128, b < 128 else { throw malformed }
                     if [0x80, 0x90, 0xB0, 0xC0].contains(kind) {
                         if parts[channel] == nil { parts[channel] = Part() }
-                        parts[channel]?.event(kind, a, b, tick: tick, extra: extra)
-                        if kind == 0x90 && b > 0 { extra = nil }
+                        parts[channel]?.event(kind, a, b, tick: tick, extra: extra, annotation: annotation)
+                        if kind == 0x90 && b > 0 {
+                            extra = nil
+                            annotation = nil
+                        }
                     }
                 }
             }

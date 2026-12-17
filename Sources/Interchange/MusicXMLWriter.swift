@@ -57,6 +57,7 @@ extension MusicXML {
         let track: Track
         let first: Bool
         var dynamic = ""
+        var pendingTies = [Int: Set<Int>]()
 
         mutating func appendMeasures(to xml: inout String) {
             var lanes: [[Chord]] = []
@@ -78,6 +79,10 @@ extension MusicXML {
             }
             let bar = score.ticksPerBar
             let controls = Dictionary(grouping: track.controls) { $0.tick / bar }
+            let directions = Dictionary(grouping: track.notes.filter { $0.direction != nil }) { $0.start / bar }
+            for note in track.notes where note.tieToNext {
+                pendingTies[note.start + note.duration, default: []].insert(note.pitch)
+            }
             let markers = Dictionary(grouping: first ? score.markers : []) { min($0.tick / bar, score.bars - 1) }
             var cursors = [Int](repeating: 0, count: lanes.count)
             for number in 0..<score.bars {
@@ -85,6 +90,10 @@ extension MusicXML {
                 let end = start + bar
                 xml += "<measure number=\"\(number + 1)\">\n"
                 if number == 0 { xml += header() }
+                for note in directions[number] ?? [] {
+                    let pizzicato = note.direction == .pizzicato
+                    xml += "<direction><direction-type><words>\(pizzicato ? "pizz." : "arco")</words></direction-type><offset>\(note.start - start)</offset><sound pizzicato=\"\(pizzicato ? "yes" : "no")\"/></direction>\n"
+                }
                 for marker in markers[number] ?? [] {
                     xml += "<direction><direction-type><rehearsal>\(escape(marker.name))</rehearsal></direction-type><offset>\(marker.tick - start)</offset></direction>\n"
                 }
@@ -161,32 +170,40 @@ extension MusicXML {
         }
 
         mutating func noteXML(_ note: Note, duration: Int, chord: Bool, voice: Int, stop: Bool, start: Bool) -> String {
-            let spelling = score.keySignature.spelling(note.pitch)
+            let spelling = score.keySignature.spelling(note)
             let alteration = spelling.alteration == 0 ? "" : "<alter>\(spelling.alteration)</alter>"
-            let pizzicato = note.articulation == .pizzicato ? " pizzicato=\"yes\"" : ""
+            let pizzicato = note.marks.contains(.pizzicato) ? " pizzicato=\"yes\"" : ""
             var xml = "<note dynamics=\"\(Double(note.velocity) * 100 / 90)\"\(pizzicato)>"
             if chord { xml += "<chord/>" }
             xml += "<pitch><step>\(spelling.letter)</step>\(alteration)<octave>\(spelling.octave)</octave></pitch>"
             xml += "<duration>\(duration)</duration>"
             var notations = ""
-            for type in [stop ? "stop" : "", start ? "start" : ""] where !type.isEmpty {
+            let linked = !stop && pendingTies[note.start]?.remove(note.pitch) != nil
+            for type in [(stop || linked) ? "stop" : "", (start || note.tieToNext) ? "start" : ""] where !type.isEmpty {
                 xml += "<tie type=\"\(type)\"/>"
                 notations += "<tied type=\"\(type)\"/>"
             }
             xml += "<voice>\(voice)</voice>\(durationType(duration))"
             if !stop {
-                switch note.articulation {
-                case .accent, .staccato, .tenuto:
-                    notations += "<articulations><\(note.articulation.rawValue)/></articulations>"
-                case .marcato:
-                    notations += "<articulations><strong-accent/></articulations>"
-                case .legato:
-                    notations += "<articulations><other-articulation>legato</other-articulation></articulations>"
-                case .tremolo:
-                    notations += "<ornaments><tremolo type=\"single\">3</tremolo></ornaments>"
-                case .pizzicato:
-                    notations += "<technical><other-technical>pizz.</other-technical></technical>"
-                case .normal: break
+                if linked {
+                    notations += "<other-notation type=\"single\" print-object=\"no\">Cantovellum tie</other-notation>"
+                }
+                if note.slurEnd { notations += "<slur type=\"stop\" number=\"1\"/>" }
+                if note.slurStart { notations += "<slur type=\"start\" number=\"1\"/>" }
+                for mark in note.marks {
+                    switch mark {
+                    case .accent, .staccato, .tenuto:
+                        notations += "<articulations><\(mark.rawValue)/></articulations>"
+                    case .marcato:
+                        notations += "<articulations><strong-accent/></articulations>"
+                    case .legato:
+                        notations += "<articulations><other-articulation>legato</other-articulation></articulations>"
+                    case .tremolo:
+                        notations += "<ornaments><tremolo type=\"single\">3</tremolo></ornaments>"
+                    case .pizzicato:
+                        notations += "<technical><other-technical>pizz.</other-technical></technical>"
+                    case .normal: break
+                    }
                 }
                 if voice == 1 && !chord {
                     let symbol = MusicXML.dynamics.min { abs($0.value - note.velocity) < abs($1.value - note.velocity) }?.name ?? "mf"

@@ -49,7 +49,8 @@ extension MusicXML {
         mutating func readPart(_ measures: [XMLElement], definition: XMLElement?) throws {
             guard !measures.isEmpty else { throw ScoreError.invalid("MusicXML part contains no measures.") }
             let midi = definition?.child("midi-instrument")
-            let program = midi?.int("midi-program") ?? 1
+            let written = definition?.child("score-instrument")?.text("instrument-name") ?? definition?.text("part-name")
+            let program = midi?.int("midi-program") ?? ((written.flatMap(Instrument.find)?.program ?? 0) + 1)
             guard (1...128).contains(program) else { throw ScoreError.invalid("Invalid MIDI program in MusicXML.") }
             let instrument = Instrument.lookup(program - 1)
             let track = Track(name: definition?.text("part-name") ?? instrument.name, program: program - 1,
@@ -72,7 +73,7 @@ extension MusicXML {
         var start = 0
         var directions: [(tick: Int, velocity: Int?, pizzicato: Bool?)] = []
         var ties: [String: Int] = [:]
-        var slurs = Set<String>()
+        var tiedOnsets = [Int: Set<Int>]()
         var hasClef = false
 
         mutating func finish() -> Track {
@@ -80,15 +81,19 @@ extension MusicXML {
             directions.sort { $0.tick < $1.tick }
             var index = 0
             var velocity = 88
-            var pizzicato = false
             for i in track.notes.indices {
                 while index < directions.count && directions[index].tick <= track.notes[i].start {
                     velocity = directions[index].velocity ?? velocity
-                    pizzicato = directions[index].pizzicato ?? pizzicato
+                    if let pizzicato = directions[index].pizzicato {
+                        track.notes[i].direction = pizzicato ? .pizzicato : .arco
+                    }
                     index += 1
                 }
                 if track.notes[i].velocity == 0 { track.notes[i].velocity = velocity }
-                if track.notes[i].articulation == .normal && pizzicato { track.notes[i].articulation = .pizzicato }
+                let note = track.notes[i]
+                if tiedOnsets[note.start + note.duration]?.remove(note.pitch) != nil {
+                    track.notes[i].tieToNext = true
+                }
             }
             return track
         }
@@ -263,37 +268,50 @@ extension MusicXML {
             let types = links.compactMap { $0.attribute("type") }
             let stop = types.contains("stop") || types.contains("continue")
             let start = types.contains("start") || types.contains("continue")
-            let noteArticulation = articulation(element, notations, voice: voice)
+            let explicit = notations?.children("other-notation").contains { $0.stringValue == "Cantovellum tie" } == true
+            let slurs = notations?.children("slur") ?? []
             let noteVelocity = velocityPercent(element.attribute("dynamics")) ?? marking(notations) ?? 0
             let index: Int
-            if stop, let i = ties[key], track.notes[i].start + track.notes[i].duration == tick {
+            if stop, !explicit, tick == self.start, let i = ties[key], track.notes[i].start + track.notes[i].duration == tick {
                 index = i
                 track.notes[i].duration += duration
+                if slurs.contains(where: { $0.attribute("type") == "stop" }) { track.notes[i].slurEnd = true }
             } else {
                 index = track.notes.count
-                track.notes.append(Note(pitch: pitch, start: tick, duration: duration, velocity: noteVelocity,
-                                        articulation: noteArticulation))
+                var note = Note(pitch: pitch, start: tick, duration: duration, velocity: noteVelocity)
+                if stop { tiedOnsets[tick, default: []].insert(pitch) }
+                note.marks = articulations(element, notations)
+                note.slurStart = slurs.contains { $0.attribute("type") == "start" }
+                note.slurEnd = slurs.contains { $0.attribute("type") == "stop" }
+                if transpose == 0, abs(alter) <= 2, let position = ["C", "D", "E", "F", "G", "A", "B"].firstIndex(of: step) {
+                    note.spelling = Pitch.spelling(step: octave * 7 + position, alteration: Int(alter.rounded()))
+                }
+                track.notes.append(note)
             }
             ties[key] = start ? index : nil
         }
 
-        mutating func articulation(_ element: XMLElement, _ notation: XMLElement?, voice: String) -> Articulation {
-            let slur = notation?.children("slur") ?? []
-            let legato = slurs.contains(voice) || !slur.isEmpty
-            for link in slur {
-                if link.attribute("type") == "start" { slurs.insert(voice) }
-                if link.attribute("type") == "stop" { slurs.remove(voice) }
-            }
-            if let marks = notation?.child("articulations") {
-                if marks.child("strong-accent") != nil { return .marcato }
-                if marks.child("staccatissimo") != nil { return .staccato }
-                for style in [Articulation.staccato, .tenuto, .accent, .legato] {
-                    if marks.child(style.rawValue) != nil || marks.text("other-articulation") == style.rawValue { return style }
+        func articulations(_ element: XMLElement, _ notation: XMLElement?) -> [Articulation] {
+            var result = [Articulation]()
+            for group in notation?.elements ?? [] {
+                switch group.name {
+                case "articulations":
+                    for mark in group.elements {
+                        let tag = mark.name == "other-articulation" ? mark.stringValue : mark.name
+                        switch tag {
+                        case "strong-accent": result.append(.marcato)
+                        case "staccatissimo": result.append(.staccato)
+                        default:
+                            if let tag, let value = Articulation(rawValue: tag) { result.append(value) }
+                        }
+                    }
+                case "ornaments" where group.child("tremolo") != nil: result.append(.tremolo)
+                case "technical" where group.text("other-technical") == "pizz.": result.append(.pizzicato)
+                default: break
                 }
             }
-            if notation?.child("ornaments")?.child("tremolo") != nil { return .tremolo }
-            if element.attribute("pizzicato") == "yes" { return .pizzicato }
-            return legato ? .legato : .normal
+            if element.attribute("pizzicato") == "yes" { result.append(.pizzicato) }
+            return result
         }
     }
 }

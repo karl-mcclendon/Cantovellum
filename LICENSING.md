@@ -4,8 +4,8 @@
 
 The [Apache License, Version 2.0](LICENSE) covers Cantovellum’s software,
 documentation, icon generator (`scripts/icon.swift`) and app icon
-(`Resources/Cantovellum.icns`). This includes the Swift code that builds
-the demo score.
+(`Resources/Cantovellum.svg` and `Resources/Cantovellum.icns`). This
+includes the Swift code that builds the demo score.
 
 ## Example compositions
 

@@ -33,6 +33,9 @@ personal scores, renders, plug-in presets and machine-specific files.
 
 ## Local builds
 
+After editing `Resources/Cantovellum.svg`, run `swift scripts/icon.swift`
+to regenerate `Resources/Cantovellum.icns` before packaging.
+
 `make package` builds for the current Mac architecture. It places an
 ad hoc signed app and CLI in `dist/` alongside `LICENSE`, `LICENSING.md`
 and `Examples/LICENSE.txt`. The app contains the same license files.

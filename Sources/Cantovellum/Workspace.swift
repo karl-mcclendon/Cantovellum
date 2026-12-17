@@ -20,6 +20,7 @@ final class Workspace: ObservableObject {
         var score: Score
         var trackID: String
         var noteIDs: Set<String>
+        var entryTick: Int
     }
 
     struct Entry {
@@ -39,7 +40,25 @@ final class Workspace: ObservableObject {
     @Published private(set) var isPlaying = false
     @Published private(set) var isLoading = false
     @Published var snap = 240
-    @Published var tool: EditorTool = .pointer
+    @Published var duration = 240
+    @Published var accidental: Int?
+    @Published var chord = false
+    @Published var nextMarks: [Articulation] = []
+    var resolveConflict: (EntryConflict, String, Int, Bool) -> EntryConflict.Choice = {
+        $0.resolve($1, tick: $2, rest: $3)
+    }
+    @Published var entryTick = 0
+    @Published var restSelected = false
+    @Published var tool: EditorTool = .pointer {
+        didSet {
+            if tool != .pencil { chord = false; accidental = nil }
+            if tool != .pointer { restSelected = false }
+        }
+    }
+    @Published var soundEditor: SoundEditor? {
+        didSet { if soundEditor != nil { setStepSource(.off) } }
+    }
+    let sounds = SoundStore()
     @Published var zoom = 1.0
     @Published var panel: EditorPanel = .score {
         didSet { if panel == .mixer { setStepSource(.off) } }
@@ -57,7 +76,7 @@ final class Workspace: ObservableObject {
     var stepConnection: StepConnection?
     var stepInputFocused: () -> Bool = { false }
     @Published var showInspector = true
-    @Published var showTimeline = true
+    @Published var showTimeline = false
     @Published var followPlayhead = true
 
     @Published private(set) var fileURL: URL?
@@ -94,7 +113,7 @@ final class Workspace: ObservableObject {
     var undoName: String? { history.last?.name }
     var redoName: String? { future.last?.name }
     private var snapshot: Snapshot {
-        Snapshot(score: score, trackID: selectedTrackID, noteIDs: selectedNoteIDs)
+        Snapshot(score: score, trackID: selectedTrackID, noteIDs: selectedNoteIDs, entryTick: entryTick)
     }
 
     func edit(_ name: String, recordPosition: Bool = false, _ change: (inout Score) -> Void) {
@@ -118,7 +137,10 @@ final class Workspace: ObservableObject {
 
     func editTrack(_ id: String, _ name: String, recordPosition: Bool = false, _ change: (inout Track) -> Void) {
         guard let index = score.tracks.firstIndex(where: { $0.id == id }) else { return }
-        edit(name, recordPosition: recordPosition) { change(&$0.tracks[index]) }
+        edit(name, recordPosition: recordPosition) {
+            change(&$0.tracks[index])
+            $0.tracks[index].clearBrokenTies()
+        }
     }
 
     func editSelectedNotes(_ name: String, _ change: (inout Note) -> Void) {
@@ -133,6 +155,7 @@ final class Workspace: ObservableObject {
         score = result
         reconcileSelection()
         isDirty = result != baseline
+        if entryTick > result.lengthTicks { entryTick = result.lengthTicks }
         if playhead > result.lengthTicks { seek(to: result.lengthTicks) }
         conductor.update(result)
     }
@@ -165,8 +188,12 @@ final class Workspace: ObservableObject {
     private func restore(_ old: Snapshot) {
         var revised = old.score
         revised.revision = score.revision
+        revised.schemaVersion = score.schemaVersion
         selectedTrackID = old.trackID
         selectedNoteIDs = old.noteIDs
+        entryTick = old.entryTick
+        restSelected = false
+        notice = nil
         publish(revised)
     }
 
@@ -193,7 +220,10 @@ final class Workspace: ObservableObject {
             selectedTrackID = next.tracks.first?.id ?? ""
             selectedNoteIDs = []
             panel = .score
-            tool = next.tracks.allSatisfy { $0.notes.isEmpty } ? .pencil : .pointer
+            tool = .pointer
+            nextMarks = []
+            entryTick = 0
+            restSelected = false
         }
         let undoable = (action == .poll || action == .review) && sameProject && !isDirty && score != next
         if undoable {
@@ -228,11 +258,13 @@ final class Workspace: ObservableObject {
     func selectTrack(_ id: String) {
         guard selectedTrackID != id, score.tracks.contains(where: { $0.id == id }) else { return }
         selectedTrackID = id
+        restSelected = false
     }
 
     func selectNote(_ id: String, trackID: String, extending: Bool = false) {
         selectTrack(trackID)
         guard selectedTrack?.notes.contains(where: { $0.id == id }) == true else { return }
+        restSelected = false
         if extending {
             if !selectedNoteIDs.insert(id).inserted { selectedNoteIDs.remove(id) }
         } else {
@@ -242,18 +274,22 @@ final class Workspace: ObservableObject {
 
     func snapped(_ tick: Int) -> Int {
         let step = max(1, snap)
-        return max(0, min(score.lengthTicks, Int((Double(tick) / Double(step)).rounded()) * step))
+        let bar = max(1, score.ticksPerBar)
+        let value = min(max(tick, 0), score.lengthTicks)
+        let lower = value - value % bar % step
+        let upper = min(lower + step, value - value % bar + bar, score.lengthTicks)
+        return value - lower < upper - value ? lower : upper
     }
 
     func addNote(pitch: Int, start: Int, duration: Int? = nil, velocity: Int = 96, trackID: String? = nil) {
         let target = trackID ?? selectedTrackID
         let onset = min(max(0, start), score.lengthTicks - 1)
         let note = Note(pitch: min(127, max(0, pitch)), start: onset,
-                        duration: min(score.lengthTicks - onset, max(1, duration ?? snap)),
+                        duration: min(score.lengthTicks - onset, max(1, duration ?? self.duration)),
                         velocity: min(127, max(1, velocity)))
         editTrack(target, "Add Note") { $0.notes.append(note) }
         selectNote(note.id, trackID: target)
-        audition(pitch: note.pitch, trackID: target, velocity: note.velocity)
+        audition(note: note, trackID: target)
     }
 
     func moveSelectedNotes(ticks: Int, semitones: Int) {
@@ -266,7 +302,9 @@ final class Workspace: ObservableObject {
             $0.start += offset
             $0.pitch += interval
         }
-        if interval != 0 { audition(pitch: first.pitch + interval, velocity: first.velocity) }
+        if interval != 0, let moved = selectedNotes.first(where: { $0.id == first.id }) {
+            audition(note: moved)
+        }
     }
 
     func deleteSelection() {
@@ -298,18 +336,6 @@ final class Workspace: ObservableObject {
         insert(notes, at: end)
     }
 
-    func addTrack() {
-        let part = Track(name: "Piano \(score.tracks.count + 1)")
-        edit("Add Part") { $0.tracks.append(part) }
-        selectTrack(part.id)
-    }
-
-    func removeTrack(_ id: String) {
-        guard commitPluginEdits?() != false else { return }
-        closePluginEditors?()
-        edit("Remove Part") { $0.tracks.removeAll { $0.id == id } }
-    }
-
     func toggleLoop() {
         edit("Toggle Cycle") { $0.loopEnabled.toggle() }
     }
@@ -326,13 +352,19 @@ final class Workspace: ObservableObject {
     }
 
     func audition(pitch: Int, trackID: String? = nil, velocity: Int = 96) {
+        audition(note: Note(pitch: pitch, start: min(entryTick, score.lengthTicks - 1), duration: duration,
+                            velocity: velocity), trackID: trackID)
+    }
+
+    func audition(note: Note, trackID: String? = nil) {
         guard !isPlaying, !isLoading,
               let track = score.tracks.first(where: { $0.id == (trackID ?? selectedTrackID) }) else { return }
-        conductor.audition(track, pitch: pitch, velocity: velocity)
+        conductor.audition(track, note: note, in: score)
     }
 
     func seek(to tick: Int) {
         stepChord = StepChord()
+        if stepSource != .off { entryTick = min(score.lengthTicks, max(tick, 0)) }
         conductor.seek(to: min(score.lengthTicks, max(tick, 0)))
     }
 

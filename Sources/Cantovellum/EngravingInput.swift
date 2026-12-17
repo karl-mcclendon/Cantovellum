@@ -2,10 +2,28 @@ import AppKit
 import ScoreCore
 
 struct StaffGuide: Equatable {
+    enum Action: Equatable {
+        case write, chord, overlap, select, move, resize, map(Articulation)
+
+        var label: String {
+            switch self {
+            case .write: return "Write"
+            case .chord: return "Add to chord"
+            case .overlap: return "Overlap…"
+            case .select: return "Drag to move"
+            case .move: return "Move"
+            case .resize: return "Resize"
+            case .map(let mark): return "Map " + mark.rawValue.capitalized
+            }
+        }
+    }
+
     var row: Int
     var pitch: Int
     var tick: Int
     var duration: Int
+    var spelling: String?
+    var action: Action = .write
 }
 
 struct ScoreGesture {
@@ -21,6 +39,8 @@ struct ScoreGesture {
     let origin: CGPoint
     let trackID: String?
     var moved = false
+    enum Axis { case pitch, time, both }
+    var axis: Axis?
 }
 
 extension StaffCanvas {
@@ -43,21 +63,33 @@ extension StaffCanvas {
 
     override func resetCursorRects() {
         super.resetCursorRects()
+        removeAllToolTips()
         let pencil = workspace.tool != .pointer
         let scoreArea = CGRect(x: grid.origin, y: grid.header, width: max(0, bounds.width-grid.origin),
                                height: max(0, bounds.height-grid.header))
         if pencil { addCursorRect(scoreArea, cursor: .crosshair) }
         addCursorRect(CGRect(x: grid.origin, y: 0, width: scoreArea.width, height: grid.header), cursor: .pointingHand)
         addCursorRect(plusButton, cursor: .pointingHand)
+        addCursorRect(minusButton, cursor: .pointingHand)
+        addToolTip(plusButton, owner: "Add part" as NSString, userData: nil)
+        addToolTip(minusButton, owner: "Remove selected part…" as NSString, userData: nil)
         for row in staff.rows where row.bottom > frame.minY && row.top < frame.maxY {
-            for i in 0...1 {
-                let rect = button(row: row, slot: i).offsetBy(dx: 0, dy: -offset.y)
-                if rect.intersects(bounds) { addCursorRect(rect.intersection(bounds), cursor: .pointingHand) }
+            let buttons = [(button(row: row, slot: 0), "Mute"), (button(row: row, slot: 1), "Solo"),
+                           (moreButton(row: row), "Part actions"), (soundButton(row: row), "Configure sound")]
+            for (button, label) in buttons {
+                let rect = button.offsetBy(dx: 0, dy: -offset.y)
+                if rect.maxY > grid.header && rect.intersects(bounds) {
+                    addCursorRect(rect.intersection(bounds), cursor: .pointingHand)
+                    addToolTip(rect.intersection(bounds), owner: label as NSString, userData: nil)
+                }
             }
         }
-        if !pencil, let item = selectedDuration {
+        if workspace.tool != .eraser, let item = selectedDuration {
             let rect = item.rect.offsetBy(dx: -offset.x, dy: -offset.y)
-            if rect.intersects(scoreArea) { addCursorRect(rect.intersection(scoreArea), cursor: .resizeLeftRight) }
+            if rect.intersects(scoreArea) {
+                addCursorRect(rect.intersection(scoreArea), cursor: .resizeLeftRight)
+                addToolTip(rect.intersection(scoreArea), owner: "Drag to change duration" as NSString, userData: nil)
+            }
         }
     }
 
@@ -66,7 +98,7 @@ extension StaffCanvas {
               let i = score.tracks.firstIndex(where: { $0.id == workspace.selectedTrackID }),
               let note = score.tracks[i].notes.first(where: { workspace.selectedNoteIDs.contains($0.id) }) else { return nil }
         let right = grid.cursorX(note.start + note.duration)
-        return (i, note, CGRect(x: right-6, y: staff.rows[i].bottom - 15, width: 12, height: 14))
+        return (i, note, CGRect(x: right-9, y: staff.rows[i].bottom - 18, width: 18, height: 18))
     }
 
     private func indexAt(_ point: CGPoint) -> Int? {
@@ -83,13 +115,14 @@ extension StaffCanvas {
     }
 
     private func hit(_ point: CGPoint, _ index: Int, precise: Bool = false) -> StaffTarget? {
-        let near = max(4.0, grid.space * (precise ? 0.52 : 1.03))
+        let near = max(5.0, grid.space * (precise ? 0.8 : 1.08))
         let targets = targets[index] ?? []
         var distance: CGFloat = near * near
         var result: StaffTarget?
         for candidate in targets {
             let dx = (candidate.anchor.x - point.x) * 0.78
             let dy = candidate.anchor.y - point.y
+            if precise && abs(dy) >= grid.space * 0.43 { continue }
             if dx*dx + dy*dy <= distance {
                 distance = dx*dx + dy*dy
                 result = candidate
@@ -98,25 +131,50 @@ extension StaffCanvas {
         return result
     }
 
+    private func onset(_ point: CGPoint, _ index: Int) -> Int {
+        if let rest = restTargets[index]?.first(where: { $0.rect.contains(point) }) { return rest.tick }
+        let snapped = workspace.snapped(grid.tick(point.x))
+        if snapped < grid.length { return snapped }
+        let lastBar = grid.length - grid.barTicks
+        return lastBar + (grid.barTicks - 1) / max(1, workspace.snap) * max(1, workspace.snap)
+    }
+
     private func noteGuide(_ point: CGPoint, _ index: Int, flags: NSEvent.ModifierFlags) -> StaffGuide {
         let row = staff.rows[index]
         let step = row.step(point.y, space: grid.space)
-        var midi = grid.key.pitch(step)
+        var midi = grid.key.naturalPitch(step) + (workspace.accidental ?? grid.key.alteration(step))
         if flags.contains(.option) {
             midi += flags.contains(.shift) ? -1 : 1
         }
-        let tick = min(workspace.snapped(grid.tick(point.x)), max(0, grid.length - min(grid.length, workspace.snap)))
-        return StaffGuide(row: index, pitch: min(127, max(0, midi)), tick: tick,
-                          duration: min(max(1, workspace.snap), grid.length-tick))
+        let adding = workspace.chord || flags.contains(.shift) && !flags.contains(.option)
+        let tick = onset(point, index)
+        let span = min(max(1, workspace.duration), grid.length-tick)
+        let sign = midi - grid.key.naturalPitch(step)
+        let explicit = workspace.accidental != nil && (0...127).contains(midi) && abs(sign) <= 1
+        let pitch = min(127, max(0, midi))
+        let conflict = EntryConflict(score.tracks[index], tick: tick, duration: span, pitches: [pitch])
+        let action: StaffGuide.Action = conflict.exists ? (adding && conflict.canAdd ? .chord : .overlap) : .write
+        return StaffGuide(row: index, pitch: pitch, tick: tick, duration: span,
+                          spelling: explicit ? Pitch.spelling(step: step, alteration: sign) : nil, action: action)
     }
 
     override func mouseMoved(with event: NSEvent) {
         guard drag == nil else { return }
         let pt = local(event)
         var preview: StaffGuide?
-        if workspace.tool == .pencil, let i = indexAt(pt), pt.x >= grid.origin, pt.x + offset.x < grid.end {
+        if workspace.tool != .eraser, let i = indexAt(pt), pt.x >= grid.origin, pt.x + offset.x < grid.end {
             let pos = documentPoint(pt)
-            if hit(pos, i, precise: true) == nil {
+            if let item = selectedDuration, item.index == i, item.rect.contains(pos) {
+                preview = nil
+            } else if workspace.tool == .pointer, let mark = markTargets[i]?.first(where: { $0.rect.contains(pos) }) {
+                let note = mark.note
+                preview = StaffGuide(row: i, pitch: note.pitch, tick: note.start, duration: note.duration,
+                                     spelling: note.spelling, action: .map(mark.mark))
+            } else if let target = hit(pos, i, precise: workspace.tool == .pencil) {
+                let note = target.note
+                preview = StaffGuide(row: i, pitch: note.pitch, tick: target.tick, duration: note.duration,
+                                     spelling: note.spelling, action: .select)
+            } else if workspace.tool == .pencil {
                 preview = noteGuide(pos, i, flags: event.modifierFlags)
             }
         }
@@ -130,6 +188,12 @@ extension StaffCanvas {
         if drag == nil { clearGuide() }
     }
 
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let point = local(event)
+        guard point.x < grid.labelWidth, let i = indexAt(point) else { return nil }
+        return workspace.partMenu(score.tracks[i])
+    }
+
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         clearGuide()
@@ -139,6 +203,8 @@ extension StaffCanvas {
         if pt.y < grid.header {
             if plusButton.contains(pt) {
                 workspace.addTrack()
+            } else if minusButton.contains(pt) {
+                workspace.requestTrackRemoval(workspace.selectedTrackID)
             } else if pt.x >= grid.origin {
                 let tick = workspace.snapped(grid.tick(pos.x))
                 drag = ScoreGesture(action: .ruler(tick), origin: pos, trackID: nil)
@@ -154,23 +220,29 @@ extension StaffCanvas {
                 workspace.editTrack(track.id, "Mute Part") { $0.mute.toggle() }
             } else if button(row: row, slot: 1).contains(labelPoint) {
                 workspace.editTrack(track.id, "Solo Part") { $0.solo.toggle() }
+            } else if moreButton(row: row).contains(labelPoint) {
+                workspace.partMenu(track).popUp(positioning: nil, at: pt, in: self)
+            } else if soundButton(row: row).contains(labelPoint) {
+                workspace.selectTrack(track.id)
+                workspace.editSound(trackID: track.id)
             } else {
                 workspace.selectTrack(track.id)
-                if event.clickCount == 2 { workspace.selectedNoteIDs = Set(track.notes.map(\.id)) }
+                if event.clickCount == 2 { workspace.renameTrack(track) }
                 else { workspace.selectedNoteIDs = [] }
             }
             return
         }
         guard pos.x <= grid.end + 6 else { return }
         workspace.selectTrack(track.id)
+        if workspace.tool == .pointer, openArticulation(at: pos, row: i) { return }
         let flags = event.modifierFlags
         let candidate = hit(pos, i, precise: workspace.tool == .pencil)
-        let extending = flags.contains(.shift) || flags.contains(.command)
+        let extending = workspace.tool == .pointer && flags.contains(.shift) || flags.contains(.command)
         var gesture: ScoreGesture.Action
         if workspace.tool == .eraser {
             if let candidate { erased.insert(candidate.note.id) }
             gesture = .erase
-        } else if workspace.tool == .pointer, let selected = selectedDuration, selected.index == i,
+        } else if let selected = selectedDuration, selected.index == i,
                   selected.rect.contains(pos) {
             gesture = .resize(selected.note)
         } else if let target = candidate {
@@ -179,9 +251,11 @@ extension StaffCanvas {
                 workspace.selectNote(note.id, trackID: track.id, extending: extending)
             }
             guard workspace.selectedNoteIDs.contains(note.id) else { return }
-            workspace.audition(pitch: note.pitch, trackID: track.id, velocity: note.velocity)
+            workspace.entryTick = note.start + note.duration
+            workspace.audition(note: note, trackID: track.id)
             gesture = .move(target, workspace.selectedNotes)
         } else if workspace.tool == .pencil || event.clickCount == 2 {
+            if workspace.tool != .pencil { workspace.tool = .pencil }
             let entry = noteGuide(pos, i, flags: flags)
             guide = entry
             gesture = .write(entry)
@@ -195,7 +269,7 @@ extension StaffCanvas {
 
     private func dragDestination(_ target: StaffTarget, group: [Note], index: Int,
                                  delta: CGPoint) -> StaffGuide {
-        let step = grid.key.step(target.note.pitch)
+        let step = grid.key.step(target.note)
         let change = Int((-delta.y * 2 / grid.space).rounded())
         let interval = change == 0 ? 0 : grid.key.pitch(step + change) - target.note.pitch
         let minPitch = group.map(\.pitch).min() ?? target.note.pitch
@@ -207,14 +281,15 @@ extension StaffCanvas {
         let latest = group.map { $0.start + $0.duration }.max() ?? target.note.start + target.note.duration
         let ticks = min(grid.length - latest, max(-earliest, offset))
         return StaffGuide(row: index, pitch: target.note.pitch + semitones, tick: target.note.start + ticks,
-                          duration: target.note.duration)
+                          duration: target.note.duration, spelling: change == 0 ? target.note.spelling : nil,
+                          action: .move)
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard let gesture = drag else { return }
         let pt = local(event)
         let pos = documentPoint(pt)
-        let delta = CGPoint(x: pos.x - gesture.origin.x, y: pos.y - gesture.origin.y)
+        var delta = CGPoint(x: pos.x - gesture.origin.x, y: pos.y - gesture.origin.y)
         guard gesture.moved || abs(delta.x) >= 3 || abs(delta.y) >= 3 else { return }
         drag?.moved = true
         if case let .ruler(start) = gesture.action {
@@ -230,12 +305,13 @@ extension StaffCanvas {
             if let hit = hit(pos, i) { erased.insert(hit.note.id) }
         case .write(var entry):
             let finish = workspace.snapped(grid.tick(pos.x))
-            entry.duration = min(grid.length-entry.tick, max(workspace.snap, finish-entry.tick))
+            if finish > entry.tick && delta.x > 3 { entry.duration = finish-entry.tick }
             guide = entry
         case .resize(let note):
             let end = workspace.snapped(grid.tick(pos.x))
             guide = StaffGuide(row: i, pitch: note.pitch, tick: note.start,
-                               duration: min(grid.length - note.start, max(workspace.snap, end-note.start)))
+                               duration: min(grid.length - note.start, max(min(workspace.snap, note.duration), end-note.start)),
+                               spelling: note.spelling, action: .resize)
         case .marquee(let existing):
             let rect = CGRect(x: min(gesture.origin.x, pos.x), y: min(gesture.origin.y, pos.y),
                               width: max(1, abs(delta.x)), height: max(1, abs(delta.y)))
@@ -243,9 +319,17 @@ extension StaffCanvas {
             let hits = (targets[i] ?? []).filter { rect.contains($0.anchor) }.map(\.note.id)
             workspace.selectedNoteIDs = existing.union(hits)
         case .move(let target, let group):
+            if gesture.axis == nil {
+                drag?.axis = abs(delta.x) > abs(delta.y) * 1.35 ? .time : abs(delta.y) > abs(delta.x) * 1.35 ? .pitch : .both
+            }
+            if drag?.axis == .time { delta.y = 0 }
+            if drag?.axis == .pitch { delta.x = 0 }
             let next = dragDestination(target, group: group, index: i, delta: delta)
             if (guide?.pitch ?? target.note.pitch) != next.pitch {
-                workspace.audition(pitch: next.pitch, trackID: gesture.trackID, velocity: target.note.velocity)
+                var moved = target.note
+                moved.pitch = next.pitch
+                moved.start = next.tick
+                workspace.audition(note: moved, trackID: gesture.trackID)
             }
             guide = next
         }
@@ -273,8 +357,9 @@ extension StaffCanvas {
                 workspace.seek(to: start)
             }
         case .marquee:
-            if !gesture.moved && workspace.selectedNoteIDs.isEmpty {
-                workspace.seek(to: workspace.snapped(grid.tick(gesture.origin.x)))
+            if !gesture.moved && workspace.selectedNoteIDs.isEmpty,
+               let i = score.tracks.firstIndex(where: { $0.id == gesture.trackID }) {
+                workspace.placeCaret(at: onset(gesture.origin, i))
             }
         case .erase:
             if !erased.isEmpty {
@@ -283,8 +368,8 @@ extension StaffCanvas {
                 }
             }
         case .write(let entry):
-            workspace.addNote(pitch: entry.pitch, start: entry.tick, duration: guide?.duration ?? entry.duration,
-                              trackID: gesture.trackID)
+            workspace.write([entry.pitch: 96], at: entry.tick, length: guide?.duration ?? entry.duration,
+                            adding: entry.action == .chord, spelling: entry.spelling)
         case .move(let target, _):
             guard let guide, gesture.moved else { return }
             workspace.moveSelectedNotes(ticks: guide.tick - target.note.start, semitones: guide.pitch - target.note.pitch)
@@ -312,28 +397,22 @@ extension StaffCanvas {
                 pen.dot(center.x, center.y, grid.space, NSColor.systemRed.withAlphaComponent(0.7))
             }
         }
-        if let item = selectedDuration, workspace.tool == .pointer, guide == nil {
+        if let item = selectedDuration, workspace.tool != .eraser, drag == nil {
             let y = item.rect.midY
             pen.line(grid.x(item.note.start), y, item.rect.midX, y, color, 1.8)
-            pen.fill(.init(x: item.rect.midX-2.25, y: y-4.5, width: 4.5, height: 9), color, radius: 1.2)
+            pen.fill(.init(x: item.rect.midX-3.5, y: y-6, width: 7, height: 12), color, radius: 2)
         }
         guard let guide, staff.rows.indices.contains(guide.row) else { return }
         let row = staff.rows[guide.row]
         let s = grid.space
         let x = grid.x(guide.tick)
         let end = grid.cursorX(guide.tick + guide.duration)
-        let step = grid.key.step(guide.pitch)
+        let note = Note(pitch: guide.pitch, spelling: guide.spelling)
+        let step = grid.key.step(note)
         let y = row.y(step, space: s)
-        let unit = max(1, workspace.snap)
-        let count = grid.barTicks / unit
-        if count <= 64, grid.barWidth/CGFloat(max(1, count)) > 8 {
-            for bar in visibleBars {
-                for sub in 0..<count {
-                    let xx = grid.x(grid.barTicks*bar + unit*sub)
-                    pen.line(xx, row.center-s*3, xx, row.center+s*3, color.withAlphaComponent(0.18), 0.6)
-                }
-            }
-        }
+        drawCaption(guide, note: note, x: x, y: y, pen)
+        if guide.action == .select { return }
+        if case .map = guide.action { return }
         pen.fill(CGRect(x: x, y: row.top, width: end-x, height: row.bottom-row.top), color.withAlphaComponent(0.065))
         pen.line(x, row.top, x, row.bottom, color.withAlphaComponent(0.58), 0.9)
         pen.line(x, row.bottom-8, end, row.bottom-8, color, 2.5)
@@ -350,14 +429,20 @@ extension StaffCanvas {
             pen.flags(rhythm.flags, x: xx, y: tip, up: direction < 0, ink: color)
         }
         pen.dots(rhythm, x: x, y: y, ink: color)
+    }
+
+    private func drawCaption(_ guide: StaffGuide, note: Note, x: CGFloat, y: CGFloat, _ pen: StaffInk) {
         let bar = guide.tick/grid.barTicks + 1
         let beat = (guide.tick % grid.barTicks)/grid.beatTicks + 1
-        let caption = "\(grid.key.name(guide.pitch))   \(bar) · \(beat)"
+        let offsetTick = guide.tick % grid.beatTicks
+        let position = "\(bar).\(beat)" + (offsetTick > 0 ? "+\(offsetTick)" : "")
+        let length = Workspace.durationName(guide.duration)
+        let caption = "\(guide.action.label)  \(grid.key.name(note))    \(position)    \(length)"
         let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
         let w = (caption as NSString).size(withAttributes: [.font: font]).width + 18
-        let left = min(x+12, frame.maxX-w-10)
-        let top = max(grid.header+offset.y+4, min(y-37, frame.maxY-23))
-        pen.fill(.init(x: left, y: top, width: w, height: 21), color, radius: 5)
+        let left = max(grid.origin + offset.x + 3, min(x+12, frame.maxX-w-10))
+        let top = max(grid.header+offset.y+4, min(y-45, frame.maxY-23))
+        pen.fill(.init(x: left, y: top, width: w, height: 21), .selectedInk, radius: 5)
         pen.text(caption, left+w/2, top+10.5, font, .white)
     }
 }

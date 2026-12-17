@@ -28,8 +28,10 @@ struct StaffRhythm {
         for power in 0...6 {
             let base = whole.ticks >> power
             result.append(StaffRhythm(ticks: base, power: power, dots: 0, triplet: false))
-            if power < 5 {
+            if power <= 5 {
                 result.append(StaffRhythm(ticks: base * 3 / 2, power: power, dots: 1, triplet: false))
+            }
+            if power < 5 {
                 result.append(StaffRhythm(ticks: base * 7 / 4, power: power, dots: 2, triplet: false))
             }
             if power > 0 && power <= 5 {
@@ -48,6 +50,10 @@ struct StaffRhythm {
         var tick = start
         while tick < end {
             let length = end - tick
+            if !rest, let exact = values.first(where: { $0.ticks == length }) {
+                draw(tick, exact)
+                break
+            }
             let shift = tick % beat
             let toBeat = beat - shift
             var span = length
@@ -83,6 +89,41 @@ struct StaffColumn {
     var value: StaffRhythm { heads[0].value }
     var low: Int { heads[0].step }
     var high: Int { heads[heads.count - 1].step }
+    var marks: Set<Articulation> {
+        Set(heads.filter(\.first).flatMap(\.note.marks))
+    }
+    var direction: PlayingDirection? {
+        heads.first { $0.first && $0.note.direction != nil }?.note.direction
+    }
+}
+
+struct StaffSlur {
+    let source: Note
+    let first: Int
+    let last: Int
+    let high: Int
+    let low: Int
+    let startHigh: Int
+    let startLow: Int
+    let endHigh: Int
+    let endLow: Int
+    let clearance: CGFloat
+
+    init(_ columns: ArraySlice<StaffColumn>) {
+        let start = columns[columns.startIndex]
+        let end = columns[columns.endIndex - 1]
+        source = (start.heads.first { $0.note.slurStart || $0.note.marks.contains(.legato) } ?? start.heads[0]).note
+        first = start.tick
+        last = end.tick
+        startHigh = start.high
+        startLow = start.low
+        endHigh = end.high
+        endLow = end.low
+        high = columns.map(\.high).max() ?? startHigh
+        low = columns.map(\.low).min() ?? startLow
+        let stacked = columns.map { $0.marks.subtracting([.legato, .tremolo]).count }.max() ?? 0
+        clearance = CGFloat(stacked) * 1.1
+    }
 }
 
 struct StaffMeasure {
@@ -93,6 +134,7 @@ struct StaffMeasure {
 struct EngravedPart {
     let middle: Int
     let measures: [Int: StaffMeasure]
+    let slurs: [StaffSlur]
     private let highSpace: CGFloat
     private let lowSpace: CGFloat
     private(set) var top: CGFloat = 0
@@ -118,7 +160,7 @@ struct EngravedPart {
         self.top = top
         center = top + above(padding) * space
         dynamicsY = center + below(padding) * space
-        bottom = dynamicsY + tail(padding) * space
+        bottom = dynamicsY + max(17, tail(padding) * space)
     }
 
     private static func displayedTick(_ tick: Int) -> Int {
@@ -141,7 +183,7 @@ struct EngravedPart {
         var grouped = [Int: [StaffHead]]()
         let key = geometry.key
         for note in track.notes {
-            let step = key.step(note.pitch)
+            let step = key.step(note)
             high = max(high, step)
             low = min(low, step)
             let start = min(geometry.length - 1, Self.displayedTick(note.start))
@@ -151,7 +193,8 @@ struct EngravedPart {
                 let stop = min(end, (segment / bar + 1) * bar)
                 StaffRhythm.split(start: segment, end: stop, beat: geometry.groupTicks) { tick, value in
                     grouped[tick, default: []].append(StaffHead(note: note, step: step, tick: tick, value: value,
-                                                               first: tick == start, tied: tick + value.ticks < end))
+                                                               first: tick == start,
+                                                               tied: tick + value.ticks < end || note.tieToNext))
                 }
                 segment = stop
             }
@@ -163,13 +206,18 @@ struct EngravedPart {
         var state = [Int: Int]()
         let levels = ["ppp", "pp", "p", "mp", "mf", "f", "ff", "fff"]
         var lastLevel: Int?
+        var spans = [StaffSlur]()
+        var span = [StaffColumn]()
+        var explicit = false
+        var extra: CGFloat = 0
+        var directionSpace: CGFloat = 0
         for tick in grouped.keys.sorted() {
             let index = tick / bar
             if index != currentBar {
                 currentBar = index
                 state.removeAll(keepingCapacity: true)
             }
-            var chord = grouped[tick]!.sorted { $0.note.pitch < $1.note.pitch }
+            var chord = grouped[tick]!.sorted { $0.step == $1.step ? $0.note.pitch < $1.note.pitch : $0.step < $1.step }
             for i in chord.indices {
                 let step = chord[i].step
                 let sign = chord[i].note.pitch - key.naturalPitch(step)
@@ -179,6 +227,31 @@ struct EngravedPart {
                 }
             }
             var column = StaffColumn(tick: tick, heads: chord)
+            let marks = column.marks
+            let stacked = marks.intersection([.staccato, .tenuto, .accent, .marcato]).count
+            extra = max(extra, CGFloat(max(0, stacked - 1)))
+            if column.direction != nil || marks.contains(.pizzicato) { directionSpace = 2 }
+            let starts = chord.contains { $0.first && $0.note.slurStart }
+            let ends = chord.contains { $0.first && $0.note.slurEnd }
+            if !explicit, let last = span.last,
+               starts || !marks.contains(.legato) || last.tick + last.value.ticks != tick || last.tick / bar != index {
+                if span.count > 1 { spans.append(StaffSlur(span[...])) }
+                span.removeAll(keepingCapacity: true)
+            }
+            if explicit {
+                span.append(column)
+                if ends {
+                    if span.count > 1 { spans.append(StaffSlur(span[...])) }
+                    span.removeAll(keepingCapacity: true)
+                    explicit = false
+                }
+            }
+            if starts {
+                explicit = true
+                span = [column]
+            } else if !explicit && !ends && marks.contains(.legato) {
+                span.append(column)
+            }
             if let velocity = chord.filter(\.first).map(\.note.velocity).max() {
                 let level = [23, 39, 54, 71, 89, 105, 118].filter { velocity > $0 }.count
                 if lastVelocity == nil || lastEnd + bar <= tick
@@ -207,9 +280,12 @@ struct EngravedPart {
                 }
             }
         }
+        if !explicit, span.count > 1 { spans.append(StaffSlur(span[...])) }
+        slurs = spans
         self.measures = measures
-        highSpace = CGFloat(high - middle) * 0.5
-        lowSpace = CGFloat(middle - low) * 0.5
+        let gap = max(extra, spans.map(\.clearance).max() ?? 0)
+        highSpace = CGFloat(high - middle) * 0.5 + gap + directionSpace
+        lowSpace = CGFloat(middle - low) * 0.5 + gap
     }
 
     func y(_ step: Int, space: CGFloat) -> CGFloat {
@@ -251,7 +327,7 @@ struct StaffGeometry {
         length = barCount * barTicks
         space = max(5.75, 8.2 * sqrt(zoom))
         beatWidth = max(2, CGFloat(barTicks) / CGFloat(Score.ppq)) * 51 * zoom
-        labelWidth = 160
+        labelWidth = 188
         header = score.markers.isEmpty ? 29 : 46
         prefixWidth = 8.75 + CGFloat(abs(score.key)) * 1.12 + (score.numerator > 9 || score.denominator > 9 ? 1.1 : 0)
     }
@@ -265,7 +341,8 @@ struct StaffGeometry {
                     let count = chord.filter { $0.accidental != nil }.count
                     let second = zip(chord, chord.dropFirst()).contains { $1.step - $0.step < 2 }
                     let left = 0.72 + (second ? 1.13 : 0) + CGFloat(count) * 1.23
-                    let right = 0.72 + (second ? 1.1 : 0) + CGFloat(column.value.dots) * 0.61
+                    let flag = column.value.flags > 0 && column.low + column.high < row.middle * 2
+                    let right = max(flag ? 1.85 : 0.72, 0.72 + (second ? 1.1 : 0) + CGFloat(column.value.dots) * 0.61)
                     let previous = shifts[index]?[column.tick] ?? (0, 0)
                     shifts[index, default: [:]][column.tick] = (max(previous.0, left), max(previous.1, right))
                 }

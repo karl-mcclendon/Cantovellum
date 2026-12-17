@@ -19,6 +19,26 @@ private final class StaffDocument: NSView {
 }
 
 private final class StaffScrollView: NSScrollView {
+    private struct EntryState: Equatable {
+        let tick: Int
+        let duration: Int
+        let accidental: Int?
+        let marks: [Articulation]
+        let chord: Bool
+        let rest: Bool
+        let step: StepSource
+
+        @MainActor init(_ workspace: Workspace) {
+            tick = workspace.entryTick
+            duration = workspace.duration
+            accidental = workspace.accidental
+            marks = workspace.nextMarks
+            chord = workspace.chord
+            rest = workspace.restSelected
+            step = workspace.stepSource
+        }
+    }
+
     let canvas: StaffCanvas
     private var document = StaffDocument()
     private var positioning = false
@@ -28,6 +48,7 @@ private final class StaffScrollView: NSScrollView {
     private var cursor: Int = -1
     private var snap: Int
     private var tool: EditorTool
+    private var entry: EntryState
     private var anchor: CGPoint?
 
     init(_ workspace: Workspace) {
@@ -37,6 +58,7 @@ private final class StaffScrollView: NSScrollView {
         noteIDs = workspace.selectedNoteIDs
         snap = workspace.snap
         tool = workspace.tool
+        entry = EntryState(workspace)
         super.init(frame: .zero)
         borderType = .noBorder
         horizontalScrollElasticity = .none
@@ -64,6 +86,8 @@ private final class StaffScrollView: NSScrollView {
         positioning = true
         if canvas.staff.fit(height: contentSize.height) {
             canvas.targets.removeAll()
+            canvas.restTargets.removeAll()
+            canvas.markTargets.removeAll()
             if canvas.drag == nil { canvas.clearGuide() }
             canvas.needsDisplay = true
             window?.invalidateCursorRects(for: canvas)
@@ -109,6 +133,10 @@ private final class StaffScrollView: NSScrollView {
         let oldSelected = selected
         let selectionChanged = oldSelected != workspace.selectedTrackID || noteIDs != workspace.selectedNoteIDs
         let toolChanged = tool != workspace.tool || snap != workspace.snap
+        let newEntry = EntryState(workspace)
+        let entryChanged = entry != newEntry
+        let caretMoved = entry.tick != newEntry.tick
+        entry = newEntry
         selected = workspace.selectedTrackID
         noteIDs = workspace.selectedNoteIDs
         tool = workspace.tool
@@ -118,6 +146,8 @@ private final class StaffScrollView: NSScrollView {
             zoom = workspace.zoom
             canvas.staff = EngravingLayout(score: next, zoom: zoom, height: contentSize.height)
             canvas.targets.removeAll()
+            canvas.restTargets.removeAll()
+            canvas.markTargets.removeAll()
             canvas.clearGuide()
             if fresh {
                 offset = .zero
@@ -138,7 +168,7 @@ private final class StaffScrollView: NSScrollView {
             resizeDocument()
         }
         let current = canvas.staff.geometry
-        if toolChanged {
+        if toolChanged || entryChanged && canvas.drag == nil {
             canvas.clearGuide()
             window?.invalidateCursorRects(for: canvas)
         }
@@ -155,20 +185,28 @@ private final class StaffScrollView: NSScrollView {
                 }
             }
         }
+        if caretMoved, canvas.showsEntry, canvas.drag == nil, !workspace.isPlaying {
+            let x = current.x(entry.tick)
+            let span = contentSize.width - current.origin
+            if span > 80, x < offset.x + current.origin || x > offset.x + contentSize.width - 16 {
+                offset.x = x - current.origin - span * 0.2
+            }
+        }
         if cursor != workspace.playhead || fresh {
             cursor = workspace.playhead
             let x = current.cursorX(cursor)
             let span = contentSize.width - current.origin
-            if workspace.followPlayhead, canvas.drag == nil, span > 80,
+            if workspace.followPlayhead, !canvas.showsEntry || workspace.isPlaying, canvas.drag == nil, span > 80,
                x < offset.x + current.origin || x > offset.x + contentSize.width - 16 {
                 offset.x = x - current.origin - span * 0.15
             }
         }
         if offset != contentView.bounds.origin { scrollTo(offset) }
         canvas.updateCursor()
-        if changed || resized || toolChanged || selectionChanged {
+        if changed || resized || toolChanged || selectionChanged || entryChanged {
             canvas.needsDisplay = true
             window?.invalidateCursorRects(for: canvas)
+            canvas.announceSelection()
         }
     }
 }
@@ -192,11 +230,47 @@ final class StaffCursor: NSView {
     }
 }
 
+@MainActor
+private final class AccessibleHead: NSAccessibilityElement {
+    struct ID: Hashable {
+        let part: String
+        let note: String
+    }
+
+    let id: ID
+    weak var canvas: StaffCanvas?
+
+    init(id: ID, parent: StaffCanvas) {
+        self.id = id
+        canvas = parent
+        super.init()
+        setAccessibilityParent(parent)
+        setAccessibilityRole(.button)
+        setAccessibilityHelp("Select this note. Option and the left or right arrow select adjacent notes.")
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let canvas,
+              let part = canvas.workspace.score.tracks.first(where: { $0.id == id.part }),
+              let note = part.notes.first(where: { $0.id == id.note }) else { return false }
+        canvas.focusNote(note, in: part)
+        return true
+    }
+}
+
 final class StaffCanvas: NSView {
+    struct MarkTarget {
+        let rect: CGRect
+        let note: Note
+        let mark: Articulation
+    }
+
     let workspace: Workspace
     var score: Score
     var staff: EngravingLayout
     var targets = [Int: [StaffTarget]]()
+    var restTargets = [Int: [(rect: CGRect, tick: Int)]]()
+    var markTargets = [Int: [MarkTarget]]()
     var drag: ScoreGesture?
     var guide: StaffGuide?
     var marquee: CGRect?
@@ -204,11 +278,14 @@ final class StaffCanvas: NSView {
     var erased = Set<String>()
     var tracking: NSTrackingArea?
     private let cursor = StaffCursor()
+    private var accessibleHeads = [AccessibleHead.ID: AccessibleHead]()
+    private var lastAnnouncement: String?
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override var isOpaque: Bool { true }
     var grid: StaffGeometry { staff.geometry }
+    var showsEntry: Bool { workspace.tool == .pencil || workspace.restSelected || workspace.stepSource != .off }
     var offset: CGPoint { frame.origin }
     var visibleBars: Range<Int> {
         let first = max(0, grid.barAt(offset.x + grid.origin) - 1)
@@ -225,13 +302,119 @@ final class StaffCanvas: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("Score")
-        setAccessibilityHelp("Double-click to write a note. Drag notes to change pitch or time. Click the ruler to seek or drag to cycle.")
+        setAccessibilityHelp("Option and the left or right arrow select notes. Drag vertically for pitch or horizontally for time. In Select, click a mark to open its playback mapping.")
     }
 
     required init?(coder: NSCoder) { nil }
 
+    override func keyDown(with event: NSEvent) {
+        guard event.modifierFlags.intersection([.option, .command, .shift, .control]) == .option,
+              event.keyCode == 123 || event.keyCode == 124 else { return super.keyDown(with: event) }
+        navigateNote(forward: event.keyCode == 124)
+    }
+
+    fileprivate func focusNote(_ note: Note, in track: Track) {
+        window?.makeFirstResponder(self)
+        workspace.chooseTool(.pointer)
+        workspace.selectNote(note.id, trackID: track.id)
+        workspace.entryTick = note.start + note.duration
+        announceSelection()
+    }
+
+    func navigateNote(forward: Bool) {
+        guard let track = workspace.selectedTrack, !track.notes.isEmpty else { return }
+        let notes = track.notes.sorted { ($0.start, $0.pitch, $0.id) < ($1.start, $1.pitch, $1.id) }
+        let selection = notes.indices.filter { workspace.selectedNoteIDs.contains(notes[$0].id) }
+        let target: Int?
+        if let current = forward ? selection.last : selection.first {
+            target = current + (forward ? 1 : -1)
+        } else if forward {
+            target = notes.firstIndex { $0.start >= workspace.entryTick } ?? notes.indices.last
+        } else {
+            target = notes.lastIndex { $0.start < workspace.entryTick } ?? notes.indices.first
+        }
+        guard let target, notes.indices.contains(target) else { return }
+        focusNote(notes[target], in: track)
+    }
+
+    private func positionLabel(_ tick: Int) -> String {
+        if tick >= grid.length { return "End of score" }
+        let offset = tick % grid.beatTicks
+        let beat = (tick % grid.barTicks) / grid.beatTicks + 1
+        return "Bar \(tick / grid.barTicks + 1), beat \(beat)" + (offset == 0 ? "" : ", tick \(offset)")
+    }
+
+    private func noteLabel(_ note: Note, in track: Track) -> String {
+        let pitch = grid.key.name(note)
+            .replacingOccurrences(of: "♯", with: " sharp ")
+            .replacingOccurrences(of: "♭", with: " flat ")
+        var details = [track.name, positionLabel(note.start), pitch, Workspace.durationName(note.duration)]
+        details += note.marks.map(\.rawValue)
+        if let direction = note.direction { details.append(direction.rawValue) }
+        if note.slurStart { details.append("slur starts") }
+        if note.slurEnd { details.append("slur ends") }
+        if note.tieToNext { details.append("tied to next") }
+        return details.joined(separator: ", ")
+    }
+
+    override func accessibilityValue() -> Any? {
+        guard let track = workspace.selectedTrack else { return "No parts" }
+        let selection = workspace.selectedNotes
+        if let first = selection.min(by: { $0.start < $1.start }) {
+            let count = selection.count == 1 ? "Selected" : "\(selection.count) notes selected, starting at"
+            return "\(count), \(noteLabel(first, in: track))"
+        }
+        let status = workspace.restSelected ? "Rest selected" : "No notes selected"
+        return "\(track.name), \(status), \(positionLabel(workspace.entryTick)), next length \(Workspace.durationName(workspace.duration))"
+    }
+
+    func announceSelection() {
+        guard window?.firstResponder === self, let message = accessibilityValue() as? String,
+              message != lastAnnouncement else { return }
+        lastAnnouncement = message
+        NSAccessibility.post(element: self, notification: .valueChanged)
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+    }
+
+    override func accessibilityChildren() -> [Any]? {
+        let visible = CGRect(x: offset.x + grid.origin, y: offset.y + grid.header,
+                             width: max(0, bounds.width-grid.origin), height: max(0, bounds.height-grid.header))
+        var current = [AccessibleHead.ID: AccessibleHead]()
+        var children = [AccessibleHead]()
+        for i in targets.keys.sorted() where score.tracks.indices.contains(i) {
+            let track = score.tracks[i]
+            let entries = (targets[i] ?? []).sorted { ($0.tick, $0.note.pitch) < ($1.tick, $1.note.pitch) }
+            for hit in entries where visible.contains(hit.anchor) {
+                let id = AccessibleHead.ID(part: track.id, note: hit.note.id)
+                guard current[id] == nil else { continue }
+                let child = accessibleHeads[id] ?? AccessibleHead(id: id, parent: self)
+                child.setAccessibilityLabel(noteLabel(hit.note, in: track))
+                child.setAccessibilitySelected(workspace.selectedTrackID == track.id && workspace.selectedNoteIDs.contains(hit.note.id))
+                let radius = grid.space * 0.75
+                child.setAccessibilityFrameInParentSpace(CGRect(x: hit.anchor.x - offset.x - radius,
+                    y: hit.anchor.y - offset.y - radius, width: radius*2, height: radius*2))
+                current[id] = child
+                children.append(child)
+            }
+        }
+        accessibleHeads = current
+        return children
+    }
+
+    func openArticulation(at point: CGPoint, row index: Int) -> Bool {
+        guard workspace.tool == .pointer, score.tracks.indices.contains(index),
+              let mark = markTargets[index]?.first(where: { $0.rect.contains(point) }),
+              workspace.score.tracks.contains(where: { $0.id == score.tracks[index].id && $0.notes.contains(mark.note) })
+        else { return false }
+        workspace.selectNote(mark.note.id, trackID: score.tracks[index].id)
+        workspace.editSound(trackID: score.tracks[index].id, mark: mark.mark)
+        return true
+    }
+
     func updateCursor() {
-        let x = grid.cursorX(workspace.playhead) - offset.x
+        let inset = workspace.isPlaying ? 0 : grid.space * 1.45
+        let x = grid.cursorX(workspace.playhead) - offset.x - inset
         cursor.isHidden = x < grid.origin || x > bounds.width
         let top = grid.header - 7
         cursor.frame = CGRect(x: x - 7, y: top, width: 14, height: max(0, bounds.height - top))
@@ -246,6 +429,8 @@ final class StaffCanvas: NSView {
         context.clip(to: CGRect(x: 0, y: grid.header, width: bounds.width, height: max(0, bounds.height - grid.header)))
         context.translateBy(x: 0, y: -offset.y)
         targets.removeAll(keepingCapacity: true)
+        restTargets.removeAll(keepingCapacity: true)
+        markTargets.removeAll(keepingCapacity: true)
         let solo = score.tracks.contains(where: \.solo)
         for i in staff.rows.indices {
             let row = staff.rows[i]
@@ -255,10 +440,11 @@ final class StaffCanvas: NSView {
             let muted = track.mute || solo && !track.solo
             if selected {
                 pen.fill(.init(x: grid.labelWidth, y: row.top, width: bounds.width, height: row.bottom-row.top),
-                         NSColor.selectedInk.withAlphaComponent(0.047))
+                         NSColor(srgbRed: 0.91, green: 0.95, blue: 0.98, alpha: 1))
             }
             drawLabel(i, pen, row, track, selected)
             drawStaff(i, pen, row, track, muted: muted, selected: selected)
+            pen.line(grid.labelWidth, row.bottom, bounds.width, row.bottom, NSColor.scoreInk.withAlphaComponent(0.095))
         }
         context.restoreGState()
         drawGuide(pen)
@@ -274,13 +460,24 @@ final class StaffCanvas: NSView {
         let color = NSColor(Color.trackColor(i))
         let rect = CGRect(x: 0, y: row.top, width: w, height: row.bottom-row.top)
         p.fill(rect, NSColor(selected ? Color.studioRaised : Color.studioPanel))
-        if selected { p.fill(rect, color.withAlphaComponent(0.085)) }
+        if selected { p.fill(rect, color.withAlphaComponent(0.17)) }
         p.fill(CGRect(x: 0, y: row.top, width: 4, height: rect.height), color)
-        let sub = NSColor(white: 0.75, alpha: 1)
-        p.text(String(format: "%02d", i + 1), 23, row.center-13,
+        let sub = NSColor(white: selected ? 0.94 : 0.79, alpha: 1)
+        let more = moreButton(row: row)
+        p.text(String(format: "%02d", i + 1), 22, more.midY,
                .monospacedDigitSystemFont(ofSize: 10, weight: .medium), selected ? color : sub)
-        p.text(track.name, 41, row.center-13, .systemFont(ofSize: 12, weight: .semibold),
-               .headerInk, centered: false, limit: w-48)
+        p.text(track.name, 37, more.midY, .systemFont(ofSize: 13, weight: .semibold),
+               .headerInk, centered: false, limit: more.minX - 38)
+        for offset in -1...1 { p.dot(more.midX + CGFloat(offset)*5, more.midY, 1.4, sub) }
+        let sound = soundButton(row: row)
+        let font = NSFont.systemFont(ofSize: 11.5, weight: .medium)
+        let name = track.currentSound.name
+        let limit = sound.width - 21
+        let titleWidth = min(limit, (name as NSString).size(withAttributes: [.font: font]).width)
+        p.text(name, 15, sound.midY, font, sub, centered: false, limit: limit)
+        let x = 23 + titleWidth
+        p.line(x, sound.midY-3.5, x+3.5, sound.midY, sub, 1.2)
+        p.line(x, sound.midY+3.5, x+3.5, sound.midY, sub, 1.2)
         for (slot, active) in [track.mute, track.solo].enumerated() {
             let rect = button(row: row, slot: slot)
             let on = NSColor(slot == 0 ? Color.studioAccent : Color.studioLoop)
@@ -292,12 +489,32 @@ final class StaffCanvas: NSView {
         p.line(w - 0.5, row.top, w - 0.5, row.bottom, .black)
     }
 
+    private func labelSpacing(_ row: EngravedPart) -> CGFloat {
+        min(27, (row.bottom - row.top - 2) / 3)
+    }
+
+    func moreButton(row: EngravedPart) -> CGRect {
+        let height = labelSpacing(row)
+        return CGRect(x: grid.labelWidth - 38, y: (row.top + row.bottom) / 2 - height * 1.5 + 0.5, width: 32, height: height - 1)
+    }
+
+    func soundButton(row: EngravedPart) -> CGRect {
+        let height = labelSpacing(row)
+        return CGRect(x: 9, y: (row.top + row.bottom - height) / 2, width: grid.labelWidth - 18, height: height)
+    }
+
     func button(row: EngravedPart, slot: Int) -> CGRect {
-        CGRect(x: 41 + CGFloat(slot)*27, y: row.center + 3, width: 24, height: 19)
+        let height = min(22, labelSpacing(row) - 1)
+        return CGRect(x: 15 + CGFloat(slot)*31, y: soundButton(row: row).maxY + (labelSpacing(row) - height)/2,
+                      width: 26, height: height)
     }
 
     var plusButton: CGRect {
-        CGRect(x: grid.labelWidth-31, y: (grid.header-22)*0.5, width: 23, height: 22)
+        CGRect(x: grid.labelWidth-111, y: (grid.header-26)*0.5, width: 74, height: 26)
+    }
+
+    var minusButton: CGRect {
+        CGRect(x: grid.labelWidth-33, y: (grid.header-26)*0.5, width: 28, height: 26)
     }
 
     private func drawStaff(_ index: Int, _ p: StaffInk, _ row: EngravedPart,
@@ -326,19 +543,59 @@ final class StaffCanvas: NSView {
         ctx.saveGState()
         ctx.clip(to: CGRect(x: grid.origin, y: row.top, width: max(0, bounds.width-grid.origin), height: row.bottom-row.top))
         ctx.translateBy(x: -offset.x, y: 0)
+        if selected, showsEntry { drawEntry(p, row: row) }
+        var marks = [MarkTarget]()
         let painter = StaffMeasurePainter(pen: p, row: row, grid: grid,
-                                          selected: selected ? workspace.selectedNoteIDs : [], ink: ink)
+                                          selected: selected ? workspace.selectedNoteIDs : [], ink: ink,
+                                          restTick: selected && workspace.restSelected ? workspace.entryTick : nil) {
+            marks.append(MarkTarget(rect: $0, note: $1, mark: $2))
+        }
         var hits = [StaffTarget]()
+        var rests = [(rect: CGRect, tick: Int)]()
         for bar in visibleBars {
             let x = grid.barX(bar)
             if bar > 0 { p.line(x, y-2*s, x, y+2*s, lineColor, max(0.88, s*0.115)) }
-            painter.render(bar, targets: &hits)
+            painter.render(bar, targets: &hits, rests: &rests)
         }
+        painter.drawSlurs(in: visibleBars)
         targets[index] = hits
+        restTargets[index] = rests
+        markTargets[index] = marks
         let right = grid.end
         p.line(right-0.51*s, y-2*s, right-0.51*s, y+2*s, ink, 0.12*s)
         p.line(right, y-2*s, right, y+2*s, ink, 0.33*s)
         ctx.restoreGState()
+    }
+
+    private func drawEntry(_ p: StaffInk, row: EngravedPart) {
+        let s = grid.space
+        let ink = NSColor.selectedInk
+        let unit = max(1, workspace.snap)
+        let y = row.center
+        let ctx = p.context
+        ctx.saveGState()
+        ctx.setLineDash(phase: 0, lengths: [2, 3])
+        for bar in visibleBars {
+            let first = bar * grid.barTicks
+            var lastX = -CGFloat.infinity
+            for tick in stride(from: first, to: first + grid.barTicks, by: unit) {
+                let x = grid.x(tick)
+                guard x - lastX > 7 else { continue }
+                let strong = (tick - first).isMultiple(of: grid.beatTicks)
+                p.line(x, y - s*3.2, x, y + s*3.2, ink.withAlphaComponent(strong ? 0.24 : 0.15), 0.8)
+                lastX = x
+            }
+        }
+        ctx.restoreGState()
+        let tick = min(grid.length, max(0, workspace.entryTick))
+        let x = grid.x(tick) - s * 0.87
+        let top = y - 3.25*s
+        let bottom = y + 3.25*s
+        let width = min(6, s*0.74)
+        p.line(x, top, x, bottom, ink, 1.6)
+        for edge in [top, bottom] {
+            p.line(x - 0.8, edge, x + width, edge, ink, 1.6)
+        }
     }
 
     private func drawRuler(_ p: StaffInk) {
@@ -352,8 +609,13 @@ final class StaffCanvas: NSView {
         p.text(String(score.tracks.count), 54, h*0.5, .monospacedDigitSystemFont(ofSize: 11, weight: .medium),
                NSColor(white: 0.7, alpha: 1), centered: false)
         let add = plusButton
-        p.line(add.midX-5, add.midY, add.midX+5, add.midY, .headerInk, 1.45)
-        p.line(add.midX, add.midY-5, add.midX, add.midY+5, .headerInk, 1.45)
+        let accent = NSColor(Color.studioAccent)
+        p.line(add.minX+6, add.midY, add.minX+16, add.midY, accent, 1.45)
+        p.line(add.minX+11, add.midY-5, add.minX+11, add.midY+5, accent, 1.45)
+        p.text("Add part", add.minX+21, add.midY, .systemFont(ofSize: 11.5, weight: .semibold), accent, centered: false)
+        let remove = minusButton
+        p.line(remove.midX-5, remove.midY, remove.midX+5, remove.midY,
+               .headerInk.withAlphaComponent(workspace.selectedTrack == nil ? 0.31 : 1), 1.45)
         p.text("Bars", (grid.origin + grid.labelWidth) * 0.5, h*0.5,
                .systemFont(ofSize: 10.5, weight: .medium), NSColor(white: 0.75, alpha: 1))
         c.saveGState()

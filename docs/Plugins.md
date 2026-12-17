@@ -1,9 +1,91 @@
-# Audio Unit instruments and effects
+# Sounds and Audio Units
 
-Choose an instrument or add an insert on a track. Open its editor, select a
-patch, audition it, close the editor and save the score. A score stores the
-plug-in settings the Audio Unit provides. Other Macs need the same Audio
-Units, licenses and sample libraries.
+The part name identifies a line in the score. **Instrument** sets its written
+instrument and default clef. **Sound** sets playback. For example, Bob can
+play Flute through built-in General MIDI or a sampled flute. Changing Bob's
+sound keeps his notes, marks, clef, mix, automation and insert effects.
+
+## Configure a sound
+
+1. Select a part and click **Sounds** or choose **Edit → Configure Sound…**.
+   In Select, clicking a printed staccato dot opens its row directly.
+2. Choose a compatible sound under **My Library**. To start from an installed
+   instrument, choose **New Audio Unit Sound**, load the patch in its editor,
+   wait for the samples and click **Capture Patch**. The patch or edition
+   field is a label. Use **Edit Patch…** to change the actual patch.
+3. Select a symbol or row. **As Written** identifies the marking. **Plays
+   As** names the technique. **Match** describes the intended result as
+   **Exact**, **Near match** or **Simulated**. Enter playback values or a
+   [patch trigger](#map-a-patch) to control the sound.
+4. Pause playback and click **Audition**. Listen for Normal, the selected
+   technique and Normal again. Check that the last note returns to the
+   original sound. No notes are added to the score.
+5. Choose **Use for Bob** to apply the draft to Bob alone, then **⌘S**.
+   To reuse it elsewhere, save it to the library before applying it.
+
+## Save and compare versions
+
+| Action in Sound Library | Effect |
+| --- | --- |
+| **Save As…** | Creates version 1 with a unique name for this instrument. |
+| **Save Version…** | Updates a current library sound. The library keeps the latest version. Each score keeps the patch and map it used. |
+| **Make Default** | Sets the sound for new parts of this instrument across projects. Choose the built-in sound to reset it. |
+| **Review Updates…** | Compares the library sound against parts using the same sound ID, including local changes. |
+| **Remove from Library…** | Removes the entry and its default, if any. Saved scores retain their copies. |
+
+Select the latest library sound and open **Review Updates…**. Check the
+patch, trigger and playback differences for each part. **Update Selected
+Parts** replaces the checked parts' patches and maps, including local edits.
+**⌘Z** undoes the score update as one action. Library saves, defaults and
+removals persist independently of score undo.
+
+The app and CLI share `~/Library/Application Support/Cantovellum/Sounds.json`
+unless `CANTOVELLUM_SOUND_LIBRARY` specifies another file. Reopen the library
+after a conflicting external edit. [MCP](CLI.md#mcp-over-stdio) uses a
+separate library inside its root by default.
+
+## Map a patch
+
+**Map Templates** replaces the map. For a Flute part with an Audio Unit,
+the **BBCSO Core · Solo Flute** example suggests Staccatissimo as a near
+match for Staccato. **Shorten Long instead** simulates the dot at 40% of
+the written length. The **Berlin Orchestra Created with Berklee · Flute**
+example suggests Staccato. Both templates start with **Unverified**
+switches. They supply technique names without testing the installed patch.
+
+1. Check the loaded patch's own assignments. Configure **Normal** first
+   so playback can restore the ordinary sound after a marked note.
+2. Choose **Keyswitch** and enter a MIDI pitch and velocity, or choose
+   **Controller** and enter a CC number and value. All active rows need
+   the same switch type and, for controllers, the same CC number.
+   **Lead ticks** allows up to 480 ticks of advance.
+3. Configure the marked rows. For a sampled short note, use **Length %**
+   of 100. Leave **Repeat attacks** off for sampled tremolo. **Velocity ±**
+   offsets the note's velocity. Changing the saved instrument state returns
+   active triggers to **Unverified**. Confirm the assignments again.
+4. Audition, start playback on the marked note and bounce the passage.
+   Listen for stray low notes and check the return to Normal.
+   `canto analyze FILE --playback` reports the effective techniques, timing
+   and conflicts without running plug-ins.
+
+Unverified rows use built-in articulation timing. A **No switch** row uses
+its own playback adjustments. In either case the Normal trigger can restore
+the ordinary patch. A keyswitch pitch cannot also be a written note. Reserve
+a separate CC for switching. Split parts that need different simultaneous
+switches. See [playback behavior](AUDIO.md) for combined marks and limits.
+
+## Edit a part or bypass a missing plug-in
+
+Press **⌘U** to edit an assigned Audio Unit instrument. Use **Add Effect**
+for a stereo insert. Audition, close the editor and save the score. The
+score stores the settings each Audio Unit supplies. Other Macs need the
+same plug-ins, licenses and sample libraries.
+
+**Sound → Use Built-in Temporarily** bypasses the instrument and its
+switches while retaining the patch and map. Choose **Restore** after the
+instrument becomes available. Bypass missing effects separately. Selecting
+the built-in sound as a replacement overwrites the current assignment.
+For a preview without any plug-ins, use `canto render FILE preview.wav --builtin`.
 
 ## Reviewing shared scores
 
@@ -11,6 +93,11 @@ When you open a score with Audio Units, the editor asks for **Trust and Open**
 before accepting any plug-in references. This includes bypassed instruments
 and effects. Each open requires a new decision. The editor keeps no global
 list of trusted projects or plug-ins.
+
+Library presets have a separate **Trust Sound** prompt. Approval applies
+to that Audio Unit and its settings for the current session. A different
+preset may require another decision. Opening a saved score still requires
+its own review.
 
 Review each part and slot. The dialog shows the component type, subtype and
 manufacturer codes, the locally installed name when available, the name
@@ -90,6 +177,7 @@ The host allows 30 seconds for the checks after compilation. It sends no audio
 to the device and the script removes its temporary files.
 
 The check verifies process isolation for the editor and playback, the first
-note, a fresh export and an export with a saved patch and an opening rest. The
-default patch must respond to C4 through C5. The other checks use built-in
-Audio Units and synthetic data.
+note, a fresh export and an export with a saved patch and an opening rest.
+The default patch must respond to C4 through C5. This check does not verify
+flute switches. The regular suite exercises controller switching and reset
+with Apple's sampler and checks keyswitch timing using synthetic events.

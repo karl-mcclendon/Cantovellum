@@ -65,7 +65,9 @@ extension Workspace {
 
     func newProject(demo: Bool = false) {
         guard prepareToReplace() else { return }
-        replace(with: demo ? Score.demo() : Score.empty())
+        var next = demo ? Score.demo() : Score.empty()
+        if !demo { next.tracks = [sounds.makePart(Instrument.lookup(0))] }
+        replace(with: next)
     }
 
     func newFromEnsemble() {

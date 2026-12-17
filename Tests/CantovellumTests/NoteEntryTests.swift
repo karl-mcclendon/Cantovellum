@@ -1,0 +1,152 @@
+import AppKit
+import ScoreCore
+import XCTest
+@testable import Cantovellum
+
+final class NoteEntryTests: XCTestCase {
+    @MainActor
+    func testGridAndLengthRespectBarBoundaries() async {
+        let w = Workspace(score: Score(numerator: 6, denominator: 8, bars: 4, tracks: [Track()]))
+        XCTAssertEqual(w.tool, .pointer)
+        w.snap = 960
+        XCTAssertEqual(w.snapped(1440), 1440)
+        XCTAssertEqual(w.snapped(1290), 1440)
+        XCTAssertEqual(w.snapped(2060), 2400)
+        XCTAssertEqual(w.snapped(2840), 2880)
+        XCTAssertEqual(w.snapped(7000), w.score.lengthTicks)
+        w.placeCaret(at: 1680)
+        w.setLength(480)
+        w.toggleDot()
+        w.snap = 120
+        XCTAssertEqual(w.duration, 720)
+        XCTAssertEqual(w.entryTick, 1680)
+        XCTAssertEqual(w.tool, .pencil)
+        w.setLength(240)
+        XCTAssertEqual(w.duration, 240)
+        XCTAssertEqual(w.snap, 120)
+        XCTAssertFalse(w.isDirty)
+    }
+
+    @MainActor
+    func testDottedNaturalAndCrossBarSharp() async throws {
+        let w = Workspace(score: Score(numerator: 6, denominator: 8, key: 2, bars: 4, tracks: [Track()]))
+        defer { w.conductor.stop() }
+        w.placeCaret(at: 1680)
+        w.setLength(480)
+        w.toggleDot()
+        w.setAccidental(0)
+        w.stepLetter("f", shift: false)
+        XCTAssertNil(w.accidental)
+        let first = try XCTUnwrap(w.selectedNotes.first)
+        XCTAssertEqual(first.pitch, 65)
+        XCTAssertEqual(first.spelling, "F4")
+        XCTAssertEqual(first.start, 1680)
+        XCTAssertEqual(first.duration, 720)
+        XCTAssertEqual(w.entryTick, 2400)
+        w.setLength(240)
+        w.writeRest()
+        XCTAssertEqual(w.entryTick, 2640)
+        w.setLength(480)
+        w.stepLetter("f", shift: false)
+        let last = try XCTUnwrap(w.selectedNotes.first)
+        XCTAssertEqual(last.pitch, 66)
+        XCTAssertEqual(last.start, 2640)
+        XCTAssertEqual(last.duration, 480)
+        XCTAssertEqual(w.playhead, 0)
+        XCTAssertEqual(w.selectedTrack?.performanceNotes.count, 2)
+        w.undo()
+        XCTAssertEqual(w.entryTick, 2640)
+        w.redo()
+        XCTAssertEqual(w.entryTick, 3120)
+        try w.score.validate()
+    }
+
+    @MainActor
+    func testChordCorrectionCancellationAndRemoval() async throws {
+        let part = Track(name: "Bob", program: 73, controls: [Control(tick: 1, number: 11, value: 88)])
+        let w = Workspace(score: Score(tracks: [part]))
+        defer { w.conductor.stop() }
+        w.setLength(480)
+        w.stepLetter("c", shift: false)
+        w.stepLetter("d", shift: true)
+        XCTAssertEqual(w.selectedTrack?.notes.map(\.pitch), [60, 62])
+        XCTAssertEqual(w.selectedTrack?.notes.map(\.start), [0, 0])
+        XCTAssertEqual(w.entryTick, 480)
+        let selected = w.selectedNoteIDs
+        w.resolveConflict = { conflict, _, _, _ in
+            XCTAssertEqual(conflict.held.count, 2)
+            XCTAssertFalse(conflict.canAdd)
+            return .cancel
+        }
+        w.write([68: 92], at: 240, length: 480)
+        XCTAssertEqual(w.selectedNoteIDs, selected)
+        XCTAssertEqual(w.entryTick, 480)
+        w.tool = .pointer
+        w.setLength(240)
+        XCTAssertEqual(w.selectedTrack?.notes.map(\.duration), [480, 240])
+        w.undo()
+        XCTAssertEqual(w.selectedNotes.first?.duration, 480)
+        w.redo()
+        XCTAssertEqual(w.selectedNotes.first?.duration, 240)
+        let before = w.score
+        w.removeTrack(part.id)
+        XCTAssertNil(w.selectedTrack)
+        w.undo()
+        XCTAssertEqual(w.score, before)
+        XCTAssertEqual(w.selectedNoteIDs, selected)
+        XCTAssertEqual(w.entryTick, 480)
+        XCTAssertEqual(w.selectedTrack?.controls, part.controls)
+    }
+
+    @MainActor
+    func testInspectorNoteUsesCaretAndHonorsCancel() async throws {
+        let w = Workspace()
+        defer { w.conductor.stop() }
+        let original = w.score
+        var prompts = 0
+        w.resolveConflict = { _, _, tick, _ in
+            prompts += 1
+            XCTAssertEqual(tick, 0)
+            return .cancel
+        }
+        w.addNoteAtCaret()
+        XCTAssertEqual(prompts, 1)
+        XCTAssertEqual(w.score, original)
+        w.placeCaret(at: 4 * w.score.ticksPerBar)
+        w.addNoteAtCaret()
+        XCTAssertEqual(w.playhead, 0)
+        XCTAssertEqual(w.selectedNotes.first?.start, 5760)
+        XCTAssertEqual(w.entryTick, 6000)
+        XCTAssertEqual(prompts, 1)
+    }
+
+    @MainActor
+    func testReplacementProtectsLaterAttacks() async {
+        let part = Track(notes: [Note(start: 0, duration: 480), Note(start: 480, duration: 240)])
+        let w = Workspace(score: Score(tracks: [part]))
+        defer { w.conductor.stop() }
+        w.resolveConflict = { _, _, _, _ in .replace }
+        w.write([72: 92], at: 240, length: 480)
+        XCTAssertEqual(w.selectedTrack?.notes.map(\.duration), [240, 240, 240])
+        XCTAssertEqual(w.selectedTrack?.notes[1], part.notes[1])
+        w.undo()
+        XCTAssertEqual(w.selectedTrack, part)
+    }
+
+    @MainActor
+    func testStepUsesWritingPositionAndDuration() async {
+        let w = Workspace(score: .empty())
+        w.placeCaret(at: 960)
+        w.setLength(480)
+        w.snap = 120
+        w.setStepSource(.keyboard)
+        w.enterStep([60: 91, 64: 79])
+        XCTAssertEqual(w.selectedNotes.map(\.duration), [480,480])
+        XCTAssertEqual(w.selectedNotes.map(\.start), [960,960])
+        XCTAssertEqual(w.entryTick, 1440)
+        w.setStepSource(.off)
+        w.undo()
+        XCTAssertEqual(w.entryTick, 960)
+        XCTAssertEqual(w.playhead, 960)
+    }
+}

@@ -90,6 +90,11 @@ struct StaffInk {
 
     func accidental(_ sign: Int, x: CGFloat, y: CGFloat, ink: NSColor) {
         let s = space
+        if sign == -2 {
+            accidental(-1, x: x - s*0.68, y: y, ink: ink)
+            accidental(-1, x: x + s*0.12, y: y, ink: ink)
+            return
+        }
         if sign == 2 {
             if symbol("𝄪", x: x, y: y, height: s, ink: ink) { return }
             for dx in [-0.5, 0.5] as [CGFloat] {
@@ -171,13 +176,18 @@ struct StaffInk {
         }
     }
 
-    func rest(_ value: StaffRhythm, x: CGFloat, y: CGFloat, ink: NSColor) {
+    @discardableResult
+    func rest(_ value: StaffRhythm, x: CGFloat, y: CGFloat, ink: NSColor) -> CGRect {
         let s = space
+        let target: CGRect
         if value.power < 2 {
-            fill(CGRect(x: x - s*0.66, y: y - (value.power == 0 ? 1 : 0.55) * s, width: 1.32*s, height: 0.55*s), ink)
+            let rect = CGRect(x: x - s*0.66, y: y - (value.power == 0 ? 1 : 0.55) * s, width: 1.32*s, height: 0.55*s)
+            fill(rect, ink)
+            target = rect.insetBy(dx: -1, dy: -2)
         } else {
             let mark = Array("𝄽𝄾𝄿𝅀𝅁")[min(4, value.power - 2)]
             let height = value.power == 2 ? 3.05 : CGFloat(value.flags) * 0.85 + 1.1
+            target = CGRect(x: x - s*0.72, y: y - height*s/2, width: s*1.44, height: height*s)
             if !symbol(mark, x: x, y: y, height: height*s, ink: ink) {
                 context.saveGState()
                 context.translateBy(x: x, y: y)
@@ -213,6 +223,7 @@ struct StaffInk {
             }
         }
         dots(value, x: x, y: y - s*0.5, ink: ink)
+        return target
     }
 
     func dots(_ value: StaffRhythm, x: CGFloat, y: CGFloat, ink: NSColor) {

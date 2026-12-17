@@ -8,11 +8,23 @@ import SwiftUI
 extension Workspace {
     func auditionPart(_ track: Track) {
         let note = (selectedTrackID == track.id ? selectedNotes.first : nil) ?? track.notes.first
-        audition(pitch: note?.pitch ?? 60, trackID: track.id, velocity: note?.velocity ?? 96)
+        if let note {
+            audition(note: note, trackID: track.id)
+        } else {
+            audition(pitch: 60, trackID: track.id)
+        }
     }
 
     func editPlugin(in track: Track, effectIndex: Int? = nil) {
+        if effectIndex == nil, track.instrument != nil, track.sound != nil {
+            editSound(trackID: track.id, editPatch: true)
+            return
+        }
         PluginEditors.shared.open(track: track, effect: effectIndex, in: self)
+    }
+
+    func finishPluginEdits(for trackID: String) -> Bool {
+        PluginEditors.shared.finish(trackID: trackID)
     }
 
     func changePlugins(on trackID: String, _ name: String, _ change: (inout Track) -> Void) {

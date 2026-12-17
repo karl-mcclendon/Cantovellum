@@ -4,7 +4,7 @@ import ScoreCore
 struct Timeline: View {
     @EnvironmentObject private var w: Workspace
     @State private var cycle: Range<Int>?
-    private let headerWidth: CGFloat = 160
+    private let headerWidth: CGFloat = 188
 
     var body: some View {
         GeometryReader { geo in
@@ -24,6 +24,13 @@ struct Timeline: View {
                         .buttonStyle(.plain)
                         .help("Add part  ⌥⌘N")
                         .accessibilityLabel("Add part")
+                        Button { w.requestTrackRemoval(w.selectedTrackID) } label: {
+                            Image(systemName: "minus").frame(width: 20, height: 20).contentShape(Rectangle())
+                        }
+                        .disabled(w.selectedTrack == nil)
+                        .buttonStyle(.plain)
+                        .help("Remove selected part…")
+                        .accessibilityLabel("Remove selected part")
                     }
                     .padding(.horizontal, 9)
                     .frame(width: headerWidth)
@@ -130,7 +137,7 @@ private struct PartHeader: View {
             Button("Select \(track.name)") { w.selectTrack(track.id) }
             Button("Bounce Part…") { w.export(.wav, part: track) }.disabled(w.renderJob != nil)
             Divider()
-            Button("Remove Part", role: .destructive) { w.removeTrack(track.id) }
+            Button("Remove Part…", role: .destructive) { w.requestTrackRemoval(track.id) }
         }
     }
 

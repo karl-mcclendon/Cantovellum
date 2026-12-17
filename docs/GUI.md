@@ -1,181 +1,180 @@
-# Editor integration
+# Editor guide
 
-Each editor uses a zero-argument SwiftUI view and receives the single shared
-`@EnvironmentObject var workspace: Workspace`. Contributing views are
-`ScoreView()`, `PianoRollView()`, `InspectorView()`, and `MixerView()`.
-The shell owns window controls, menus, transport, overview, editor tabs,
-and the inspector toggle. Each editor owns its own internal scrolling.
+Scores open in **Select**. The writing caret marks the next insertion.
+The playhead marks where playback and paste begin. Click a rest to place
+the caret or the ruler to seek. Writing a melody leaves the playhead in
+place. Step entry moves both positions together.
 
-## Workspace API
+## Starting a cue
 
-The following members belong to `@MainActor final class Workspace: ObservableObject`.
-All document mutations pass through one synchronous transaction. Commit
-a drag on release so that Undo reverses the entire operation. The workspace
-validates edits and updates playback and the document's dirty state.
+**⌘N** starts a piano score. **⇧⌘N** reuses the current part order, IDs,
+names, clefs, sounds, inserts, mix, tempo, meter, key and length. It creates
+a new project and clears notes, controllers, markers, phrase templates,
+mute, solo and cycle.
 
-```swift
-@Published private(set) var score: Score
-@Published var selectedTrackID: String
-@Published var selectedNoteIDs: Set<String>
-var selectedTrack: Track? { get }
-var selectedNotes: [Note] { get }
-@Published private(set) var playhead: Int
-@Published private(set) var isPlaying: Bool
-@Published var snap: Int = 240
-@Published var tool: EditorTool = .pointer
-@Published var zoom: Double = 1
-@Published var panel: EditorPanel = .score
-@Published var showInspector: Bool = true
-@Published var showTimeline: Bool = true
-@Published var followPlayhead: Bool = true
+Click **Tempo**, **Meter** or **Key** in the transport to change it for the
+whole score. Click the bar count or press **⌘,** to set the title and
+length. Shortening the score cannot discard musical events.
 
-func edit(_ name: String, recordPosition: Bool = false,
-          _ change: (inout Score) -> Void)
-func editTrack(_ id: String, _ name: String, recordPosition: Bool = false,
-               _ change: (inout Track) -> Void)
-func editSelectedNotes(_ name: String, _ change: (inout Note) -> Void)
-func selectTrack(_ id: String)
-func selectNote(_ id: String, trackID: String, extending: Bool = false)
-func addNote(pitch: Int, start: Int, duration: Int? = nil,
-             velocity: Int = 96, trackID: String? = nil)
-func moveSelectedNotes(ticks: Int, semitones: Int)
-func deleteSelection()
-func snapped(_ tick: Int) -> Int
-func seek(to tick: Int)
-func addTrack()
-func removeTrack(_ id: String)
-func togglePlayback()
-func stop()
-func report(_ message: String)
-```
+## Write on the staff
 
-- `EditorTool` cases are `.pointer`, `.pencil`, and `.eraser`.
-- `EditorPanel` cases are `.score`, `.pianoRoll`, and `.mixer`.
-- `Color.trackColor(_ index: Int)` uses the zero-based index in the score.
-- Selection is confined to the active track. Extending selection toggles a
-  note. Select the track before assigning a new set of note IDs.
-- Snap is in ticks. Call `snapped(_:)` before adding or moving notes unless
-  the requested operation deliberately bypasses the grid.
-- The workspace receives all playhead positions in absolute score ticks.
-- Use `report(_:)` for errors that require user acknowledgement.
+1. Click a rest and choose **Write here** or press **N**. With nothing
+   selected, choosing a duration also starts Write.
+2. Choose **1–6** for whole, half, quarter, eighth, sixteenth or
+   thirty-second notes. Press **.** to add or remove a duration dot.
+   The dot stays active until cleared or a base duration is chosen.
+3. Hover to check pitch, position, length and possible overlap. Click to
+   write or type **A–G** at the caret. Letters follow the key and choose
+   a nearby octave. The caret advances by the entered duration.
+4. Press **0** or click **Rest** to advance through silence. At the end of
+   the score, extend it with **⌘,** to keep writing.
 
-## Plugins
+**Grid** sets the spacing for snapped positions within each bar. Changing
+it leaves the duration and existing notes unchanged. For example, a dotted
+quarter on an eighth grid advances three divisions.
 
-- `workspace.conductor` is the shared playback and audition host.
-- The plugin editor registers `workspace.commitPluginEdits: (() -> Bool)?`
-  to snapshot open units before saving, switching or closing. Return false
-  to cancel the action on snapshot failure.
-- The plugin editor registers `workspace.closePluginEditors: (() -> Void)?`
-  to close all editors when the score is replaced. Clear these hooks after
-  closing the last editor. Automatic reload waits until editors close.
-- The inspector receives 280 points of horizontal space.
+**♭**, **♮** and **♯** apply to the next note in Write. For a relative
+change, **⌥**-click raises the in-key pitch one semitone and **⇧⌥**-click
+lowers it. Enter a name like `Db4` in the inspector to keep that spelling
+across key changes. A pitch change clears the previous spelling.
 
-## Appearance
+**⇧** plus a letter adds a tone to the selected note's onset. **⇧**-click
+at an existing onset to add a pitch there. **Chord** keeps this behavior
+active until toggled off or you leave Write. Clicking an existing notehead
+selects and auditions it.
 
-Use the shared SwiftUI colors `Color.studioBase`, `.studioPanel`,
-`.studioRaised`, `.studioLine`, `.studioAccent`, `.studioLoop`,
-and `.studioCursor`. Zoom ranges from 0.5 to 2.0.
+If entry overlaps music, review the proposed change. **Replace** shortens
+held notes at the insertion point and removes attacks there. A later attack
+limits the new duration. **Shorten to Fit** preserves that later attack.
+**Add to Chord** is available for distinct pitches sharing the same start.
+**Cancel** leaves the music intact.
 
-`workspace.audition(pitch: Int, trackID: String? = nil, velocity: Int = 96)`
-previews a key while stopped. Adding or transposing notes auditions automatically.
+## Correct a note or phrase
+
+Press **Esc** to return to Select. Click one notehead, **⇧**-click to
+toggle additional notes, or drag a selection rectangle within one part.
+The palette reads **Selected** when it edits those notes. **Next** applies
+to future entries in Write or Step.
+
+- Start a drag vertically to change pitch or horizontally to move in time.
+  A diagonal drag can change both. With one note selected, drag the blue
+  handle below the staff to change length. **Delete** leaves silence.
+- Use the inspector (**⌘I**) for pitch, position, length and velocity.
+  Bar and beat start at 1. Ticks start at 0, with 480 per quarter.
+- Combine **Staccato** and **Accent** under **Marks** or the inspector's
+  **Articulation** menu. **Normal** clears the marks. In Select, click a
+  staccato dot on the staff to open its [playback map](Plugins.md).
+- For a **Tie**, select the first of two adjacent notes of the same pitch.
+  They sound as one attack. A single note crossing a barline displays a
+  tie automatically.
+- For a **Slur**, select notes at two or more onsets. The span includes
+  intervening notes and keeps separate attacks. Slurs apply across the
+  part, one active span at a time.
+- **Direction → Pizzicato** lasts until **Arco**. Use **Articulation →
+  Pizzicato** for one note. **Direction → None** removes a direction at
+  the start of the selection.
+
+## Parts and sounds
+
+Use **Add part** or **⌥⌘N** to choose an instrument. Double-click a part
+name to rename it. The row menu includes **Duplicate Part** and **Remove
+Part…**. The **−** beside Add removes the selected part after confirmation.
+**⌘Z** restores its position, music, selection and settings. You can remove
+the last part and add another.
+
+In the inspector, **Instrument** changes the written instrument, default
+clef and sound. Existing pitches stay at concert pitch. **Sound** changes
+playback while keeping the name, clef, notes, marks, controllers, mix and
+inserts. Click the sound name beside a staff, **Sounds** in the transport
+or **Edit → Configure Sound…** to [edit and reuse sounds](Plugins.md).
+
+## Step entry
+
+Press **⌘K** or click **Step**. Use **A W S E D F T G Y H U J K** to enter
+a chromatic octave from C to C. **Z** and **X** lower and raise the octave.
+**R** advances one rest. Set duration with **1–6**. Hold notes together and
+release the final key to insert a chord and advance by the chosen duration.
+Undo restores the previous insertion point. **Esc** leaves Step.
+
+For a controller, click the arrow beside **Step**, choose **Find MIDI
+sources** and select one device. A private Core MIDI port receives notes
+and velocities while the main editor has focus. Text fields, other windows
+and dialogs suspend input. Switching projects or starting playback exits
+Step. The app publishes no MIDI source or destination. Physical controller
+input remains unverified.
+
+## Arrangement and piano roll
+
+Press **⌘T** to show the arrangement. Drag across the score or arrangement
+ruler to set a cycle. Drag within a part lane to select the part and scrub.
+Mute and solo affect playback.
+
+In **Piano Roll** (**⌘2**), click a key to audition a pitch. Double-click
+an empty cell to add a note or drag in Write to set its duration. In Select,
+drag across empty cells to select notes. Drag a note to move the group or
+its right edge to resize. **⌥** bypasses snapping for moves and resizes.
+Drag stems in the bottom lane to change velocity.
 
 ## Desktop shortcuts
 
 | Keys | Action |
 | --- | --- |
-| ⌘N / ⌘O | Create or open a score |
-| ⇧⌘N | Create a score using the current ensemble |
-| ⌘, | Set the title and length |
-| ⌘K | Toggle step entry |
-| ⌘E | Open [Expression & Markers](COMPOSITION.md) |
-| ⌘S / ⇧⌘S | Save or Save As |
-| ⇧⌘R | Reload from disk |
-| ⇧⌘I | Import MIDI or MusicXML |
-| ⌘B | Bounce the full score to WAV |
-| ⌘1 / ⌘2 / ⌘3 | Show score, piano roll or mixer |
+| ⌘N / ⇧⌘N / ⌘O | New score, new with current ensemble or open |
+| ⌘, / ⌥⌘N | Score Settings or Add Part |
+| ⌘K / ⌘E / ⌘U | Step input, [Expression & Markers](COMPOSITION.md) or the selected Audio Unit instrument editor |
+| ⌘S / ⇧⌘S / ⇧⌘R | Save, Save As or Reload from Disk |
+| ⇧⌘I / ⌘B | Import MIDI or MusicXML, or bounce the full score to WAV |
+| ⌘1 / ⌘2 / ⌘3 | Score, Piano Roll or Mixer |
 | ⌘T / ⌘I | Toggle arrangement or inspector |
 | ⌘− / ⌘= / ⌘0 | Zoom out, zoom in or restore 100% |
-| ⌥⌘N | Add a part |
-| ⌘U | Open the selected part’s instrument editor |
-| Space / Return | Play or pause / stop and rewind |
+| Space / Return | Play or pause, or stop and rewind |
 | [ / ] | Move back or forward by one bar |
-| C / ⌘L | Toggle cycle |
-| ⇧⌘L | Cycle the selected notes |
-| ⇧⌘F | Follow the playhead |
-| V / P / E | Select, draw or erase |
-| 1 / 2 / 3 / 4 / 5 / 6 | Set whole, half, quarter, eighth, sixteenth or thirty-second duration |
-| ← / → | Move selected notes by one grid step, or by a bar with Shift |
-| ↑ / ↓ | Transpose selected notes by semitone, or by octave with Shift |
+| ⌘L / ⇧⌘L / ⇧⌘F | Toggle cycle, cycle selected notes or follow playhead |
+| V / N or P | Select or Write |
+| E / C in Select | Erase or toggle cycle. In staff Write these letters enter pitches. |
+| 1–6 / . / 0 in Write | Choose duration, toggle the dot or advance a rest |
+| ⌥← / ⌥→ | Visit the previous or next note with the score focused |
+| ← / → | Move selection by a grid step, or a bar with Shift |
+| ↑ / ↓ | Transpose by semitone, or octave with Shift |
 | ⌘A / ⇧⌘A | Select all notes in the active part or clear selection |
 | ⌘X / ⌘C / ⌘V | Cut, copy or paste notes at the playhead |
-| ⌘D | Duplicate selected notes immediately after the selection |
-| ⌘Z / ⇧⌘Z | Undo or redo one transaction |
+| ⌘D | Duplicate notes immediately after the selection |
+| ⌘Z / ⇧⌘Z | Undo or redo |
 
-The File menu also includes the demo score, recent files, MIDI and
-MusicXML export, WAV export of one part and WAV export of a cycle.
-
-## Starting a cue
-
-File → New Score opens an empty piano score with the pencil selected.
-File → New Score with Current Ensemble copies the part order and IDs,
-sounds, inserts, levels, pan, sends, key, meter, tempo and length. It
-resets mute, solo and cycle, and starts without notes, controllers or
-markers. The new project has its own ID and revision.
-
-Click the bar count or choose File → Score Settings to retitle the score
-and adjust its length. Shortening is rejected if it would drop musical
-events. Click KEY in the transport to choose a major or minor tonic.
-
-## Step entry
-
-Press ⌘K or click Step. Use A W S E D F T G Y H U J K to enter a chromatic
-octave from C to C. Z and X move the keyboard down and up an octave. R
-advances one rest. Set the duration with 1–6 or Grid & Length. Hold notes
-together and release all keys to insert a chord and advance one step.
-Undo restores the previous insertion point. Esc leaves step mode.
-
-To use a controller, click the arrow beside Step, choose Find MIDI sources,
-then select a connected source. One private input port receives note-on
-and note-off events from that source. Velocity is preserved. Only the
-frontmost editor accepts input. Text fields, other windows and dialogs
-do not accept MIDI notes. Switching projects or starting playback turns
-step mode off. The app publishes no MIDI source or destination.
-
-## Arrangement and piano roll
-
-Click the ruler to move the playhead. Drag across the arrangement ruler
-to enable a cycle on the current grid. Drag within a part lane to select
-that part and scrub. Mute and solo buttons apply to playback.
-
-In the piano roll, click a key to audition a pitch. Double-click an empty
-cell to add a note, or choose the pencil and drag to set the duration.
-With the pointer, drag across empty cells to select multiple notes. Drag
-a selected note to move the group, or its right edge to resize. Option
-bypasses snapping when moving or resizing. Drag stems in the bottom lane
-to change velocity.
+The File menu also includes the demo, recent files, MIDI and MusicXML
+export and WAV export of a selected part or the cycle.
 
 ## External edits
 
-Opening a score that references Audio Units requires **Trust and Open**.
-Review the component identifiers, installed names, parts and presets in the
-[Audio Unit confirmation](Plugins.md#reviewing-shared-scores).
+Save manually. There is no crash recovery. Keep a copy for older builds
+before using [schema 2 features](API.md). Opening a score with Audio Units
+requires [Trust and Open](Plugins.md#reviewing-shared-scores).
 
-A clean score automatically reloads ordinary disk edits without resetting
-the playhead. External Audio Unit changes wait for **Review…** in the status
-bar. **Trust and Reload** accepts the displayed revision. Cancel leaves
-the active score intact. Automatic reload and approval via Review each
-create one External Revision action for a clean score with the same ID.
-Undo restores the previous music in memory while preserving the latest
-revision. Redo returns to the clean disk version. Saving an undo creates
-another revision. File → Reload from Disk and replacement by a different
-project clear undo history.
+A clean score reloads ordinary disk edits without rewinding. External Audio
+Unit changes wait for **Review…** in the status bar. **Trust and Reload**
+accepts the displayed revision. Cancel keeps the active score. Each automatic
+or approved reload of the same clean project adds one undo step. Undo
+restores the previous music in memory and keeps the latest revision number.
+Redo returns to the disk version. Saving the restored music creates another
+revision. Manual reload and a different project ID clear undo history.
 
-Unsaved edits and open plug-in editors defer reload. Save As keeps local
-edits in a separate file. Reload from Disk requests confirmation before
-discarding unsaved edits. Save checks the disk
-version against the last loaded or saved score, then checks its revision
-under the project store lock. A conflict leaves the current score untouched.
+Unsaved changes and open plug-in editors defer reload. Save checks the disk
+contents, project ID and revision. A conflict leaves the current score
+untouched. Use **Save As** for a separate copy. **Reload from Disk** requests
+confirmation before discarding edits. Open the original file to update a
+score accessed through a symbolic link. Saving through a link fails.
 
-Open the original project file to update a score accessed through a symbolic
-link. Saving through a link is rejected to preserve both the link and the
-original file. Save As can write a separate copy at a new path.
+## Editor integration
+
+The [main window](../Sources/Cantovellum/Transport.swift) supplies one
+[shared workspace](../Sources/Cantovellum/Workspace.swift) to the editors.
+Each editor owns its scrolling. The inspector occupies 280 points. Zoom
+ranges from 50% to 200%. Use the [shared palette](../Sources/Cantovellum/Palette.swift)
+for studio colors.
+
+Commit a drag on release as one validated edit. Keep selection within the
+active part. Use absolute ticks for the caret and playhead. The undo snapshot
+includes selection and caret. Step entry also records the playhead. The
+[plug-in editor](../Sources/Cantovellum/PluginEditors.swift) captures open
+units before a save or document replacement. A failed capture can cancel
+the action. Close the affected part's editors before changing its sound.

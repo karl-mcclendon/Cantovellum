@@ -36,6 +36,7 @@ struct PluginReview {
     let revision: Int
     let reload: Bool
     let assignments: [Assignment]
+    var librarySound: String?
 
     init?(_ incoming: Score, comparingTo previous: Score?, url: URL?, reload: Bool) {
         let tracks = Dictionary(uniqueKeysWithValues: (previous?.tracks ?? []).map { ($0.id, $0) })
@@ -63,12 +64,16 @@ struct PluginReview {
     func confirm() -> Bool {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = reload ? "Review Audio Unit changes before reloading" : "Review Audio Units before opening"
+        alert.messageText = librarySound != nil ? "Review Audio Unit from Sound Library" :
+            reload ? "Review Audio Unit changes before reloading" : "Review Audio Units before opening"
         alert.informativeText = """
         “\(fileName)”   ·   Revision \(revision)
 
         Playing, auditioning, editing or exporting audio can run installed plug-ins and apply saved presets. Continue only if you trust the source of this score and its changes.
         """
+        if let librarySound {
+            alert.informativeText = "“\(clean(librarySound))” can run an installed plug-in and apply its saved settings. Trust this preset only if you recognize its source. Approval lasts for this session."
+        }
         let installed = AUHost.available()
         let details = NSTextView()
         details.isEditable = false
@@ -91,7 +96,7 @@ struct PluginReview {
         details.sizeToFit()
         alert.accessoryView = pane
         alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: reload ? "Trust and Reload" : "Trust and Open")
+        alert.addButton(withTitle: librarySound != nil ? "Trust Sound" : reload ? "Trust and Reload" : "Trust and Open")
         return alert.runModal() == .alertSecondButtonReturn
     }
 }

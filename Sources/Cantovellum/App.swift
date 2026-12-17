@@ -33,13 +33,12 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
         workspace.stepInputFocused = { [weak window] in
             guard let window else { return false }
             return NSApp.isActive && window.isKeyWindow && window.attachedSheet == nil
-                && !(window.firstResponder is NSTextView) && NSApp.modalWindow == nil
+                && !window.isEditingText && NSApp.modalWindow == nil
         }
         window.delegate = self
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua)
         window.contentMinSize = NSSize(width: 900, height: 580)
-        workspace.showTimeline = frame.height >= 800
         window.contentView = NSHostingView(rootView: StudioView().environmentObject(workspace))
         window.center()
         window.setFrameAutosaveName("CantovellumEditor")
@@ -58,8 +57,8 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
         }
         fileMonitor = Timer.publish(every: 1, on: .main, in: .default).autoconnect().sink { [weak self] _ in
             guard let self, NSApp.modalWindow == nil, self.window?.attachedSheet == nil,
-                  !self.workspace.showComposition, !self.workspace.showSettings,
-                  !(self.window?.firstResponder is NSTextView) else { return }
+                  !self.workspace.showComposition, !self.workspace.showSettings, self.workspace.soundEditor == nil,
+                  self.window?.isEditingText != true else { return }
             self.workspace.checkForChanges()
         }
     }
@@ -182,7 +181,8 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
         edit.command("Deselect All", "a", [.command, .shift]) { w.selectedNoteIDs = [] }
         edit.addItem(.separator())
         edit.command("Add Part", "n", [.command, .option]) { w.addTrack() }
-        edit.command("Remove Selected Part", enabled: { w.selectedTrack != nil }) { w.removeTrack(w.selectedTrackID) }
+        edit.command("Remove Selected Part…", enabled: { w.selectedTrack != nil }) { w.requestTrackRemoval(w.selectedTrackID) }
+        edit.command("Configure Sound…", enabled: { w.selectedTrack != nil && w.soundEditor == nil }) { w.editSound() }
 
         edit.command("Step Input", "k", enabled: { w.selectedTrack != nil && !w.showComposition },
                      checked: { w.stepSource != .off }) { w.toggleStep() }
@@ -224,24 +224,49 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
     }
 }
 
-private final class EditorWindow: NSWindow {
+final class EditorWindow: NSWindow {
     weak var workspace: Workspace?
+    var isEditingText: Bool { firstResponder is NSText || firstResponder is NSTextField }
+
+    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        let changed = super.makeFirstResponder(responder)
+        if changed, isEditingText { workspace?.stepChord = StepChord() }
+        return changed
+    }
 
     override func sendEvent(_ event: NSEvent) {
-        guard event.type == .keyDown || event.type == .keyUp, let w = workspace, !(firstResponder is NSTextView),
+        if event.type == .keyUp || event.type == .flagsChanged,
+           isEditingText || !event.modifierFlags.intersection([.control, .command, .option]).isEmpty {
+            workspace?.stepChord = StepChord()
+        }
+        guard event.type == .keyDown || event.type == .keyUp, let w = workspace, !isEditingText,
               event.modifierFlags.intersection([.control, .command, .option]).isEmpty,
-              NSApp.modalWindow == nil, attachedSheet == nil else { return super.sendEvent(event) }
+              NSApp.modalWindow == nil, attachedSheet == nil, w.soundEditor == nil,
+              !w.showSettings, !w.showComposition else { return super.sendEvent(event) }
         if let key = event.charactersIgnoringModifiers?.lowercased(),
            w.handleStepKey(key, down: event.type == .keyDown, repeating: event.isARepeat) { return }
         guard event.type == .keyDown else { return super.sendEvent(event) }
         let shift = event.modifierFlags.contains(.shift)
+        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if w.panel != .mixer, let number = Int(key), (1...6).contains(number) {
+            w.setLength(Workspace.noteLengths[number - 1])
+            return
+        }
+        if w.panel == .score, w.stepSource == .off, w.tool == .pencil, "abcdefg0".contains(key), key.count == 1 {
+            if !event.isARepeat {
+                if key == "0" { w.writeRest() }
+                else { w.stepLetter(key, shift: shift) }
+            }
+            return
+        }
         switch event.keyCode {
         case 49: if !event.isARepeat { w.togglePlayback() }
         case 36, 76: w.stop()
         case 51, 117: w.deleteSelection()
         case 53:
             if w.stepSource != .off { w.setStepSource(.off) }
-            w.selectedNoteIDs = []
+            if w.tool == .pointer { w.selectedNoteIDs = [] }
+            w.restSelected = false
             w.tool = .pointer
         case 123, 124, 125, 126:
             if w.selectedNoteIDs.isEmpty { return super.sendEvent(event) }
@@ -249,19 +274,14 @@ private final class EditorWindow: NSWindow {
             let y = event.keyCode == 125 ? -1 : event.keyCode == 126 ? 1 : 0
             w.moveSelectedNotes(ticks: x * (shift ? w.score.ticksPerBar : w.snap), semitones: y * (shift ? 12 : 1))
         default:
-            switch event.charactersIgnoringModifiers?.lowercased() {
-            case "v": w.tool = .pointer
-            case "p": w.tool = .pencil
-            case "e": w.tool = .eraser
+            switch key {
+            case "v": w.chooseTool(.pointer)
+            case "n", "p": w.chooseTool(.pencil)
+            case "e": w.chooseTool(.eraser)
             case "c": w.toggleLoop()
             case "[": w.seek(to: w.playhead - w.score.ticksPerBar)
             case "]": w.seek(to: w.playhead + w.score.ticksPerBar)
-            case "1": w.snap = 1920
-            case "2": w.snap = 960
-            case "3": w.snap = 480
-            case "4": w.snap = 240
-            case "5": w.snap = 120
-            case "6": w.snap = 60
+            case ".": w.toggleDot()
             default: super.sendEvent(event)
             }
         }
@@ -288,7 +308,7 @@ private extension Workspace {
 }
 
 @MainActor
-private final class ActionItem: NSMenuItem, NSMenuItemValidation {
+final class ActionItem: NSMenuItem, NSMenuItemValidation {
     var handler: () -> Void = {}
     var available: () -> Bool = { true }
     var checked: () -> Bool = { false }
@@ -304,7 +324,7 @@ private final class ActionItem: NSMenuItem, NSMenuItemValidation {
 }
 
 @MainActor
-private extension NSMenu {
+extension NSMenu {
     func section(_ name: String) -> NSMenu {
         let menu = NSMenu(title: name)
         addItem(withTitle: name, action: nil, keyEquivalent: "").submenu = menu

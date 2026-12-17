@@ -4,7 +4,7 @@ The [quick start](../README.md) covers the editor and agent workflows.
 For this experimental source release, **P0** identifies the current scope.
 **Implemented** means the code path exists. **Partial** indicates a gap
 or unverified hardware. **Unavailable** marks a missing feature.
-The last column gives a reproducible check.
+The last column gives acceptance criteria for each reproducible check.
 
 **P1** and **P2** group possible future work by priority. They carry no
 release commitments. See the [release guide](RELEASE.md) for build checks.
@@ -15,27 +15,48 @@ release commitments. See the [release guide](RELEASE.md) for build checks.
 | --- | --- | --- |
 | Project time | Implemented. 480 ticks per quarter, one tempo, meter and major or minor key. | At 88 BPM in 6/8, bar 2 begins at tick 1440. Switching between F major and D minor changes spelling without transposing notes. |
 | Score Settings | Implemented. Set title and length with `⌘,`. Shrinking cannot discard notes, CC events or markers. | Extend a four-bar score to eight bars. Add a note in bar 8, then verify that shrinking to four bars fails without data loss. |
-| Orchestral parts | Implemented. Each part has a GM program, clef, notes and controllers. | Move cello above violin and verify both parts retain IDs, clefs and notes on reopen. |
+| Orchestral parts | Implemented. Name, written instrument, clef and playback sound are separate. | Rename Flute to Bob. Move it above Violin and reopen. Verify the names, programs, IDs and notes. Duplicate Bob and check for new part and note IDs. |
+| Removal | Implemented. **−** and **Remove Part…** request confirmation by name. | Cancel removal, then remove the last part. Verify Add remains available. Undo once and check the selection, music, controls, mix and sound. |
 | Ensemble reuse | Implemented. **New Score with Current Ensemble** and `new --template` copy part IDs, sounds, inserts, mix and musical settings. `new --meter N/D` sets or overrides the meter. | Start a fresh 6/8 score, then reuse its ensemble in 7/8. Expect 1440 and 1680 ticks per bar respectively. Check new score IDs, empty parts and reset mute, solo and cycle. |
-| Staff input | Implemented. Concert pitch in treble, bass, alto and tenor clefs. Pencil and double-click follow the key. | In D major, enter F♯. Lower it with ⇧⌥ for F natural. Raise the in-key pitch with ⌥ for G. Compare the piano roll. |
-| Step entry | Implemented. ⌘K enables chromatic computer keyboard input. Release the final key to advance one grid step. | At octave 4, play A and D together. Check C4 and E4 share an onset. Undo and confirm the insertion point returns. |
+| Staff input | Implemented. Scores open in Select. Write accepts clicks or A–G at concert pitch in treble, bass, alto and tenor clefs. | Click a rest, press N, then type C and E. Check both pitches, an advancing caret and a stationary playhead. Esc returns to Select. |
+| Rhythm and spelling | Implemented. Grid starts at each bar. Length and dot persist separately from the one-use accidental. | Set 6/8 and D major. On an eighth grid enter a dotted quarter F♮ on bar 2 beat 2. Expect tick 1680 and length 720. Rest one eighth, then enter a quarter F. Expect F♯ at 2640 with one attack across the barline. |
+| Chords and correction | Implemented. Shift adds a tone in Write. Select edits individual heads or groups. | At 50% zoom write C, then ⇧D. Click D again and verify two notes remain. Shorten D, undo and redo. C and controller data must stay unchanged. |
+| Overlap handling | Implemented for staff and step entry. Replacement can shorten held notes and preserves later attacks. | Insert at tick 240 across a held quarter and an attack at 480. Cancel and check the caret and selection. Repeat with Replace. Both the held and inserted notes should last 240 ticks. |
+| Step entry | Implemented. ⌘K enables chromatic computer keyboard input. Release the final key to advance by the chosen duration. | Choose quarter notes on a sixteenth grid. At octave 4, play A and D together. Check C4 and E4 share an onset and the caret advances 480 ticks. Undo to restore both positions. |
 | Optional MIDI input | Partial. Core MIDI note events and velocity feed step entry. Tests use synthetic events. Physical hardware is unverified. | Select a controller via **Step → Find MIDI sources**. Enter a chord at different velocities, then unplug the controller and verify step input stops. |
 | Staff rendering | Partial. Continuous staves show rests, chords, dots, beams, ties and articulations. Display approximates irregular timing. | Place a note across a barline. Confirm tied display, one stored note and unchanged ticks after switching views. |
-| Inspector | Implemented. Edit pitch, onset, duration, velocity and articulation. | Select a chord, switch to tenuto and reopen. Verify all three pitches keep their intervals. |
+| Inspector and phrases | Implemented. Edit pitch, position, length, velocity, multiple marks, ties, slurs and directions. One active slur per part. | Combine Accent and Staccato. Slur two attacks and tie the second to an adjacent identical pitch. Reopen and check both marks, three written notes and two sounding attacks. |
 | Piano roll | Implemented. Drag, resize, marquee, velocity, keyboard audition and fine movement. | Option-drag off grid, resize, then adjust velocity. Read back onset, duration and velocity by note ID. |
 | Selection and clipboard | Implemented. Select within one part, copy to another, paste at the playhead, duplicate, delete, undo or redo. | Paste a chord into another part. Confirm unique IDs and equal intervals. Undo once to remove the chord. |
 | Arrangement | Implemented. Overview, seek, markers, follow, zoom and cycle selection. | Select two notes, cycle them and confirm the range starts at the earliest onset and ends at the last release tick. |
 | Optional phrase templates | Implemented through CLI and MCP. Placing a template writes ordinary notes with fresh IDs. | Place a phrase, then add a stretched inversion. Edit or remove the template and confirm both copies retain their pitches and timing. |
 | Orchestration review | Partial. CLI checks pitch range for selected GM programs, unison overlaps and likely solo wind or brass polyphony. | Give a flute a chord and an out-of-range note. Verify warnings with track context and continued save access. |
 
+## P0 · Sounds and articulation maps
+
+Use the [sound guide](Plugins.md) for patch capture. Choose a disposable
+library for checks that change defaults. The [CLI example](CLI.md#sounds-and-written-marks)
+isolates its library in a temporary directory.
+
+| Capability | State and boundary | Acceptance gate |
+| --- | --- | --- |
+| Sound assignment | Implemented. Switching sounds preserves the written part, automation, mix and inserts. | Click a staccato dot in Select. Change Length to 30% and use the draft for Bob. Check the written dot and timing, then undo and verify the original map. |
+| Library defaults | Implemented. Each instrument can have a default across projects. Each score stores its assigned versions. | Save a flute sound as version 1, make it the default and apply it to Bob. Save the project. Add Flute in a new project and verify v1. Remove the entry and reopen Bob. Expect v1 for Bob and built-in playback for new flutes. |
+| Version updates | Implemented. The library keeps the latest version. Compare parts and replace the checked copies in one edit. | Assign v1 to three flutes. Change Staccato locally on one. Save a v2 from another. Review the differing rows, update two parts and verify the third stays at v1. Undo the update and verify the local edit returns. |
+| Library conflicts | Implemented. Library and score revisions are independent. | Save v2 externally, then attempt an update using v1. Expect rejection with the library and score unchanged. Reload and check the current revision. |
+| Flute templates | Partial. BBCSO Core and Berlin Orchestra Created with Berklee supply suggested techniques. Patch switches need manual verification. | Apply the BBCSO example. Verify Staccatissimo is unverified and playback simulates the dot. Select **Shorten Long instead** and verify 40% length with the dot intact. |
+| Patch triggers | Implemented. Keyswitches or CCs with a Normal reset and up to 480 ticks of lead. One switch channel per part. | Configure a known patch. Audition Normal → Staccato → Normal. Seek to each note, cycle and bounce. Check technique order, reset and absence of stray notes. Verify generated switches are absent from MIDI and MusicXML. |
+| Collision detection | Implemented. Reserved pitches, switching CCs used by automation and incompatible simultaneous techniques block playback. | Trigger each conflict separately. Check `analyze --playback` for the affected part. Remap the trigger or separate the parts, then render. |
+| Missing instruments | Partial. Temporary bypass preserves the patch and map. Sample availability depends on the plug-in. | Open a trusted fixture with an unavailable instrument. Choose **Use Built-in Temporarily**. Verify no switches, retained preset data and audible General MIDI playback. |
+
 ## P0 · Perform, mix and render
 
 | Capability | State and boundary | Acceptance gate |
 | --- | --- | --- |
 | Transport | Implemented. Play, pause, seek, rewind, cycle and audition. Seeking restarts held notes and restores controller values. | Seek into a sustained chord after a CC11 change. Hear the chord at the new expression. Cycle twice without stuck notes. |
-| Orchestral preview | Implemented. The preview uses 128 macOS General MIDI programs. Eight articulation values drive gate length, attack or repeated notes. Selected string programs switch to a pizzicato patch. | Render the same string phrase with staccato, tenuto, pizzicato and tremolo. Check attack counts and audible differences. |
+| Orchestral preview | Implemented. The 128 macOS General MIDI programs use length, attack and repetition adjustments. Selected strings have a separate pizzicato patch. | Start midway through a Pizzicato direction, then pass Arco. Verify the return to bowed playback. Confirm a single Pizzicato mark affects only one note. |
 | Expression & Markers | Implemented. ⌘E opens controller drawing, ramps and rehearsal marks. CLI and MCP accept points and ramps. | Draw a CC11 ramp, inspect its values, then undo in one action. Add a marker and seek from its flag. |
-| Keyswitches | Partial. Low MIDI notes can trigger patches. They remain ordinary score notes. Library mappings and hidden switches are unavailable. | Send a low trigger before the first note to a known patch. Verify its pitch and order in MIDI export and its visibility in the score. |
+| Combined marks | Implemented. Velocity offsets add. Sampled techniques can replace simulated shortening or repetition. | With the built-in map, apply Staccato and Accent to a 480-tick note at velocity 90. Expect 192 ticks and velocity 108 in playback. With a sampled tremolo switch expect a single attack. |
 | Mix | Implemented in the mixer, inspector and CLI. Part gain, pan, mute, solo, ordered inserts and shared hall send. | Solo a dry hard-left part. Right channel stays silent. Mute the soloist and check both channels. |
 | Master meter | Implemented. Wide windows show sample peaks in dBFS. WAV bounces report peak level and clipped sample count. | Play a dry hard-left part and verify only the left meter responds. Render the passage and check `clippedSamples`. |
 | Automation | Partial. MIDI CC points persist. Faders, sends and AU parameters have static saved values. | Compare a CC11 swell with a fixed fader after reopening. Verify the CC events in MIDI export. |
@@ -47,7 +68,8 @@ release commitments. See the [release guide](RELEASE.md) for build checks.
 
 | Capability | State and boundary | Acceptance gate |
 | --- | --- | --- |
-| Native project | Implemented. Schema 1 JSON holds stable IDs, revision, mode, markers, cycle and AU state. | Reopen a project with no `mode` and verify major. Reject duplicate note IDs, invalid bounds and a future schema without rewriting the source. |
+| Native project | Implemented. Schema 1 and 2 JSON preserve IDs, revision, mode, markers, cycle and AU state. | Open a schema 1 file without `mode`. Verify major and unchanged bytes. Reject duplicate note IDs, invalid bounds and schema 3 without writing the file. |
+| File upgrades | Implemented. Saving a pinned sound, explicit spelling, multiple marks, slur endpoint, tie or direction promotes the file to schema 2. Older builds reject it. | Save a title change to a schema 1 score. Check it stays at 1. Add two marks to one note, save in the editor and read with the CLI. Remove both marks via CLI. Reopen and check schema 2 persists. |
 | Safe saves | Implemented. Manual saves check revision and identity under a local lock, reject symbolic link destinations and replace files atomically. | Race two writers at the same revision. Exactly one succeeds. Try saving through a symlink and check the link and target remain unchanged. |
 | Crash recovery | Unavailable. Unsaved edits and undo history reside in memory. | Work on a disposable copy. After a forced exit, reopen the last saved revision and verify that it remains readable. |
 | External revisions | Implemented. Each detected automatic reload of the same clean score adds a separate undo action. Manual reload and replacement by another project clear undo history. | Save a local edit, then load revision 2 automatically. Undo only the external edit. Check the local edit remains, disk is still at 2, and saving creates revision 3. |
@@ -55,13 +77,14 @@ release commitments. See the [release guide](RELEASE.md) for build checks.
 | CLI inspection | Implemented. List projects, inspect operations with `schema operations` and read by track or bar. `--compact` replaces AU state with presence flags. | Check `schema note.set` returns an example and the input schema. Read the canon’s echo part in bar 3 and confirm A4 at tick 3840. |
 | Bar reads | Implemented. Within each part, notes sort by onset, pitch and ID. CC events sort by tick and controller. `openingControls` reports the last event per controller strictly before the range. | Read part `hn` in bars 24–27 of [Brookwake](../Examples/Brookwake.canto). Verify CC11 enters at 62 from tick 44138 and the first event in the range is at tick 44618. |
 | Batch operations | Implemented. Ordered edits, dry-run summary, optional full preview and atomic save. `--revision` is required. Optional `--project-id` checks both preview and commit. | Pass the wrong ID at a matching revision. Expect conflict exit 3 on preview and commit. An invalid final operation must leave the file unchanged. |
-| Local MCP | Implemented. Stdio tools share CLI validation. `canto_edit` accepts `projectId`, `revision` and `dryRun`. | Read a score and preview an edit. Reject parent paths, symlinks, hidden files, mismatched IDs and stale revisions. |
+| Local MCP | Implemented. Stdio tools share CLI validation. The default sound library stays within the root. | Preview a score edit. Reject parent paths, symlinks, hidden project files, mismatched IDs and stale revisions. Save a default with MCP and verify the app's library is unchanged. |
 | Plug-in review | Implemented. Opening a score with Audio Units requires review, including bypassed units. Newly assigned plug-ins and changed presets block automatic reload. | Change a preset externally. Verify the editor keeps its current score. Choose **Review…**, inspect the component and decline. Check the score remains unchanged. |
-| Render permissions | Implemented. The CLI requires `--trust-plugins` when a score contains Audio Units. MCP has no override. | Try an AU render from MCP and from the shell without the flag. Both must fail without publishing a WAV. |
+| Render permissions | Implemented. Rendering Audio Units requires CLI `--trust-plugins`. MCP only supports a built-in preview of such scores. | Request an AU render from MCP and the shell without trust. Both fail without a WAV. Retry with `builtin` enabled and confirm a new WAV with no score changes. |
 | MIDI | Implemented. Import format 0 or 1 with metrical timing. Export format 1. Rescale to 480 ticks per quarter. | Split a two-channel format 0 file, export and reimport. Check pitch, velocity, CC, program, bar count and rounding. Reject SMPTE timing. |
 | MusicXML | Implemented for uncompressed partwise and timewise input and partwise concert-pitch output. Grace notes, layout and repeat expansion are omitted. | Import a transposing part with tied notes and multiple voices. Reimport the export and compare concert pitches and durations. |
-| Transfer limits | Partial. First tempo, key and meter apply throughout. Other applications may drop custom metadata. | Round-trip D minor through MIDI and MusicXML. Retain the native score for revisions, loops and plug-in state. |
-| Accessibility | Partial. Menu shortcuts, tool labels, mute and solo state, editor groups and zoom. Individual note navigation needs verification. | Use keyboard commands to switch views, move a selected note and undo. With VoiceOver, check the selected part and mute state. Record unreachable actions. |
+| Written notation | Implemented for Cantovellum round trips. MIDI uses sequencer metadata. MusicXML distinguishes written ties from automatic barline splits. | Export and reimport Bob playing Flute with D♭, Accent and Staccato, a slur, an explicit tie and Pizzicato followed by Arco. Check the name, instrument, spelling, marks and attack count. |
+| Transfer limits | Partial. First tempo, key and meter apply throughout. Other applications may drop custom metadata. | Round-trip D minor through MIDI and MusicXML. Retain the native score for revisions, loops, sound maps and plug-in state. |
+| Accessibility | Partial. Keyboard navigation, note labels, menu shortcuts and zoom. End-to-end VoiceOver use needs verification. | Focus the staff and press ⌥→ through a chord. Expect ascending pitches at the same tick. With VoiceOver check the part, pitch, position, length and marks. |
 | Local distribution | Implemented. Build a local CLI and an ad hoc signed app for the current Mac. The deployment target is macOS 14. | Run `make package`, verify the app signature, open a saved score in Finder and query its revision with `dist/canto`. |
 
 ## P0 · Verification
@@ -73,7 +96,8 @@ part and bar numbers when reporting a failure.
 | Check | Evidence required |
 | --- | --- |
 | Automated suite | With `jq` installed, `make check` runs [score and storage](../Tests/ScoreCoreTests), [editing](../Tests/CantovellumTests), [audio](../Tests/OrchestraTests) and [interchange](../Tests/InterchangeTests) checks. |
-| CLI and MCP | After `make package`, run `/bin/zsh scripts/cli-smoke.zsh dist/canto` with `jq`. Require clean exit and the smoke success message. |
+| CLI and MCP | After `make package`, run `/bin/zsh scripts/cli-smoke.zsh dist/canto` with `jq`. Require clean exit including [isolated sound library checks](../scripts/sound-smoke.zsh). |
+| Audio mapping | The [playback checks](../Tests/OrchestraTests/PlaybackPlanTests.swift) use Apple’s sampler for CC switching. Verify audible outer notes, a suppressed middle note and matching frame counts in the live rendering path and offline WAV. |
 | Optional BBC verification | With [BBC Symphony Orchestra](Plugins.md) configured, run `CANTOVELLUM_TEST_BBC=1 swift test --filter AUReadinessTests`. Check separate hosting, the initial attack, a fresh render and a render from a saved patch. |
 | Human to agent to audio | Create the [canon](../Examples/canon.json) via the [quick start](../README.md). Change one velocity by hand and save. Read the ID and revision and use both for a different note edit via CLI. Observe reload and check both notes. Bounce and listen. |
 | Failed writes | Try malformed input, an existing CLI output path and an unavailable AU. Verify the existing score and output remain byte-identical. |
@@ -87,7 +111,7 @@ part and bar numbers when reporting a failure.
 | Musical time | Tempo curves, meter and key changes, pickup measures | Change 6/8 to 4/4 under a tempo ramp. Verify bar positions, click, WAV frame count and interchange timing. |
 | MIDI recording | Count-in, metronome, real-time recording and multichannel routing | Capture a chord with sustain and velocity. Quantize a copy while retaining original performance ticks. |
 | Performance | Separate written rhythm from onset, gate, dynamics and controller curves | Delay a horn entrance and shape expression without moving its printed beat. Reopen and repeat the bounce. |
-| Articulation profiles | Per-library keyswitch, CC and channel rules with lead times | Map two articulations. Start midway through a phrase and verify the correct switch precedes the attack without appearing on the staff. |
+| Articulation routing | Independent channels and combined techniques within one part | Play a chord with different sampled techniques per note. Check the channel and reset for each attack. |
 | Orchestra setup | Transposing instruments, per-player ranges and mapped percussion | Add a B♭ clarinet and mapped percussion. Written D sounds as C. A percussion hit retains its sound and staff position. |
 | Arrangement | Named regions and section editing | Move an eight-bar section to a new position. Verify its markers, notes and controller changes stay aligned. |
 | Automation and mix | Fader and AU lanes, buses, sends, per-bus metering and latency compensation | Automate a bus and insert an effect with known latency. Verify aligned impulses and matching live and offline gain changes. |
@@ -95,18 +119,18 @@ part and bar numbers when reporting a failure.
 | Delivery | Batch stems, named cycle exports, configurable tails and loudness report | Export all parts on one common timeline. Verify file duration, channel format and peak report for each. |
 | Exchange | Compressed MusicXML, tempo maps and import diagnostics | Read a multipart `.mxl` with unsupported markings. Identify omitted elements by part and measure before saving. |
 | Agent review | Scoped permissions and selective reversal of prior edits | Limit an agent to viola bars 5–8. Reject out-of-range operations. Revert one accepted batch without disturbing a later independent edit. |
-| Accessibility | Note-level VoiceOver, focus restoration and high contrast | Enter, inspect and change a chord without a pointer. Announce pitch, position, length and dynamics. Keep focus after undo. |
+| Accessibility | Complete keyboard access, focus restoration and high contrast | Enter, inspect and change a chord without a pointer. Announce pitch, position, length and dynamics. Keep focus after undo. |
 | Performance QA | Large-score fixtures, event timing and memory regression checks | Measure a 64-part, 100,000-note fixture on a named reference Mac. Record open time, peak memory, edit latency and underruns across ten cycles. |
 
 ## P2 · Advanced proposals
 
 | Area | Proposed capability | Acceptance gate |
 | --- | --- | --- |
-| Engraving | Independent voices, nested tuplets, grace notes, cross-staff beams, enharmonic spelling and custom slurs | Compare a reference passage in the editor, MusicXML and PDF. Preserve voice assignments and manual spelling after reopening. |
+| Engraving | Independent voices, nested tuplets, grace notes, cross-staff beams and per-voice slurs | Compare a reference passage in the editor, MusicXML and PDF. Preserve voice assignments and manual spelling after reopening. |
 | Parts and printing | Page layout, rehearsal marks, cues, multimeasure rests and transposed part extraction | Produce a conductor PDF and individual parts. Match bar numbers, page turns and sounding pitches across outputs. |
 | Studio routing | Multi-output instruments, sidechains, surround buses and external MIDI | Route a drum instrument to independent outputs and duck a bus. Export and verify isolated returns and timing. |
 | Picture and game cues | Timecode, picture sync, hit points, alternate sections and synchronized layers | Align a hit point to a chosen frame. Render adjacent loops and verify all layers switch at the same sample. |
-| Project portability | Schema migration, asset manifests and library version checks | Open an older project on a second Mac. Preserve its original bytes and report every missing external dependency. |
+| Project portability | Asset manifests and sample dependency checks | Open an older project on a second Mac. Preserve its original bytes and report every missing external dependency. |
 | Collaboration | Named change sets, concurrent edits and explicit conflict resolution | Merge independent part edits. Require a decision for conflicting edits of the same note and preserve both proposals. |
 | Distribution | Signed and notarized builds, upgrade checks and rollback | Launch on a clean supported Mac, open an existing project and confirm a previous build can still read the original file. |
 

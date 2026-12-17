@@ -97,8 +97,10 @@ extension Workspace {
         stepChord = StepChord()
         stepConnection = nil
         guard source != .off else { return }
+        tool = .pointer
         if isPlaying || isLoading { conductor.stop() }
         if panel == .mixer { panel = .score }
+        conductor.seek(to: entryTick)
         if case .midi(let device) = source {
             do {
                 stepConnection = try StepConnection(device: device) { [weak self] in
@@ -128,6 +130,11 @@ extension Workspace {
         setStepSource(stepSource == .off ? .keyboard : .off)
     }
 
+    func chooseTool(_ next: EditorTool) {
+        if stepSource != .off { setStepSource(.off) }
+        tool = next
+    }
+
     func handleStepKey(_ key: String, down: Bool, repeating: Bool) -> Bool {
         guard stepSource == .keyboard else { return false }
         if ["z", "x", "r"].contains(key) {
@@ -135,7 +142,7 @@ extension Workspace {
                 switch key {
                 case "z": stepOctave = max(-1, stepOctave - 1)
                 case "x": stepOctave = min(8, stepOctave + 1)
-                default: seek(to: playhead + snap)
+                default: writeRest()
                 }
             }
             return true
@@ -155,22 +162,13 @@ extension Workspace {
     }
 
     func enterStep(_ notes: [Int: Int]) {
-        guard !notes.isEmpty, let part = selectedTrack else { return }
-        guard playhead < score.lengthTicks else {
-            showNotice("End of score. Rewind or extend the score to continue.")
-            return
-        }
-        let duration = min(snap, score.lengthTicks - playhead)
-        let chord = notes.sorted { $0.key < $1.key }.map {
-            Note(pitch: $0.key, start: playhead, duration: duration, velocity: $0.value)
-        }
-        editTrack(part.id, "Step Entry", recordPosition: true) { $0.notes.append(contentsOf: chord) }
-        selectedNoteIDs = Set(chord.map(\.id))
-        seek(to: playhead + duration)
+        guard !notes.isEmpty else { return }
+        write(notes, at: entryTick, length: duration, step: true)
     }
 }
 
 struct StepControl: View {
+    var compact = false
     @EnvironmentObject private var w: Workspace
     @State private var options = false
     @State private var devices: [StepDevice]?
@@ -180,17 +178,20 @@ struct StepControl: View {
             Button(action: w.toggleStep) {
                 HStack(spacing: 4) {
                     Image(systemName: "pianokeys")
-                    Text("Step")
+                    if !compact { Text("Step") }
                 }
                 .padding(.horizontal, 6)
-                .frame(height: 21)
+                .frame(minWidth: 24, minHeight: 26)
+                .contentShape(Rectangle())
                 .background(w.stepSource == .off ? Color.studioRaised : .studioAccent)
                 .foregroundStyle(w.stepSource == .off ? Color.white : .studioBase)
             }
             .help("Step entry  ⌘K")
+            .accessibilityLabel("Step input")
             Button { options = true } label: {
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
-                    .frame(width: 17, height: 21)
+                    .frame(width: 22, height: 26)
+                    .contentShape(Rectangle())
                     .background(Color.studioRaised)
             }
             .help("Choose step input source")
@@ -198,7 +199,7 @@ struct StepControl: View {
             .popover(isPresented: $options) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Step input").font(.headline)
-                    Text("Play notes together for a chord. Release all keys to advance by one grid step.")
+                    Text("Play notes together for a chord. Release all keys to advance by the note duration.")
                         .fixedSize(horizontal: false, vertical: true)
                     Button("Computer keyboard") { choose(.keyboard) }
                     Text("A W S E D F T G Y H U J K").monospaced()

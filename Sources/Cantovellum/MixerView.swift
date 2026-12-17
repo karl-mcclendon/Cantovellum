@@ -9,7 +9,7 @@ struct MixerView: View {
             let tracks = workspace.score.tracks
             let rows = tracks.map(\.effects.count).max() ?? 0
             let solo = tracks.contains { $0.solo }
-            let height = max(424 + CGFloat(rows) * 27, proxy.size.height)
+            let height = max(458 + CGFloat(rows) * 27, proxy.size.height)
             let width = min(224, max(176, proxy.size.width / CGFloat(max(1, tracks.count))))
             ScrollViewReader { scroll in
                 ScrollView([.horizontal, .vertical]) {
@@ -60,6 +60,7 @@ private struct ChannelStrip: View {
             .buttonStyle(.plain)
             .help("Select \(track.name)")
             InstrumentSlot(track: track)
+            SoundPicker(track: track)
             InsertSlots(track: track)
                 .frame(height: CGFloat(rows) * 27 + 24, alignment: .top)
             Divider()

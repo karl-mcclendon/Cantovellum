@@ -1,9 +1,9 @@
 # Cantovellum
 
 Cantovellum is an experimental, open-source orchestration editor for macOS.
-Write a melody on the staff, shape its performance in the piano roll and
-bounce a mix or individual parts. An agent can read the same score, arrange
-a passage and return it as editable notes.
+Write a melody on the staff, map its markings to a sound and bounce a mix
+or individual parts. An agent can read the same score, arrange a passage
+and return it as editable notes.
 
 ![Kestrel at Dawn in the six-part score editor](docs/images/score.png)
 
@@ -21,8 +21,8 @@ open dist/Cantovellum.app
 ```
 
 Run the locally signed app and CLI directly from `dist/`. The package has
-no external Swift dependencies. Playback uses the macOS General MIDI bank.
-Agents and plug-ins are optional.
+no external Swift dependencies. Built-in playback uses the macOS General
+MIDI bank. Agents and plug-ins are optional.
 
 The deployment target is macOS 14. The package declares Swift tools 5.10.
 Local checks used Apple silicon, macOS 27.2.1, Xcode 27.3 and Swift 6.4.4.
@@ -31,16 +31,37 @@ Local checks used Apple silicon, macOS 27.2.1, Xcode 27.3 and Swift 6.4.4.
 
 Choose **File → Open Demo Score** and press **Space** to hear
 *Kestrel at Dawn*. Drag across the score ruler to repeat a passage.
-Press **C** to toggle cycling. The [example scores](Examples/README.md)
+Press **⌘L** to toggle cycling. The [example scores](Examples/README.md)
 include three eight-bar loops and a four-minute orchestral piece.
 
-| Task | Controls |
-| --- | --- |
-| Start a score | **⌘N** starts with piano. **⇧⌘N** keeps the current ensemble and mix in a fresh score. **⌘,** opens Score Settings for title and length. |
-| Write on the staff | In **Score** (**⌘1**), press **P** and click to draw. Choose quarter notes with **3** or eighths with **4**. **⌥** raises the in-key pitch a semitone and **⇧⌥** lowers it. |
-| Play in notes | Press **⌘K** for step entry. Hold **A D G** together for C, E and G. Release to advance one grid step. **Esc** exits. |
-| Refine a part | In **Piano Roll** (**⌘2**), drag notes to move, right edges to resize and velocity stems to change attack. **⌘E** opens [Expression & Markers](docs/COMPOSITION.md). |
-| Listen and export | Open **Mixer** with **⌘3**. **⌘B** bounces a stereo WAV. The File menu also exports a cycle, a single part, MIDI or MusicXML. |
+1. Press **⌘N** for a piano score or **⇧⌘N** to reuse the current ensemble
+   and mix. Both open in **Select**. Use **⌘,** for title and length.
+2. Click a rest and choose **Write here**. Press **3** for quarters, then
+   type **C D E**. Each letter writes a note and advances the caret.
+   **Grid** controls where clicks snap, independently of duration.
+3. Press **Esc**, select D and choose **Articulation → Staccato** in the
+   inspector. Drag the note vertically for pitch or horizontally for time.
+   Use the blue handle for length.
+4. Press **Space** to hear the phrase. Adjust velocity in **Piano Roll**
+   (**⌘2**) or draw a swell in [Expression & Markers](docs/COMPOSITION.md)
+   (**⌘E**). Open **Mixer** with **⌘3** and bounce a stereo WAV with **⌘B**.
+
+For chromatic step entry, press **⌘K**. Hold **A D G** together for a C
+major chord. Release all keys to advance by the chosen note duration.
+See the [editor guide](docs/GUI.md) for MIDI input and other shortcuts.
+
+## Reuse a sound
+
+Add a Flute part and double-click its name to rename it Bob. Click
+**Sounds** and select **Built-in Flute**. Choose **Staccato**, set
+**Length %** to 30 and click **Audition**. The middle note plays shorter.
+Its written duration stays the same.
+
+Choose **Save As…** in the Sound Library to name the sound. **Make Default**
+sets it for new flutes across projects. Choose **Use for Bob** to apply it
+to this part, then save the score. Each part keeps its own copy when the
+library changes. See [sounds and Audio Units](docs/Plugins.md) for patch
+capture, version updates and keyswitches.
 
 ## Run an agent edit
 
@@ -55,6 +76,7 @@ apply a [four-bar canon](Examples/canon.json) in a temporary directory.
   batch="$PWD/Examples/canon.json"
   scratch=$(mktemp -d)
   echo "$scratch"
+  export CANTOVELLUM_SOUND_LIBRARY="$scratch/Sounds.json"
   score="$scratch/canon.canto"
   created=$("$canto" new "$score" --blank --meter 4/4)
   project=$(jq -er .id <<<"$created")
@@ -67,6 +89,7 @@ apply a [four-bar canon](Examples/canon.json) in a temporary directory.
 )
 ```
 
+The temporary library keeps personal sound defaults out of this example.
 Expect three string parts, 26 notes and revision 2. The WAV contains bars
 3–4. Use a fresh output path for each render.
 
@@ -93,18 +116,22 @@ restores the previous music in memory. Saving creates another revision.
 
 ## Compatibility and limits
 
-- Keep the `.canto` master. [MIDI and MusicXML](docs/INTERCHANGE.md) omit
-  project IDs, loop settings and plug-in state. Each score uses one tempo,
-  meter and major or minor key. Staff notation is concert pitch.
+- Keep the `.canto` master. Saving a custom sound, explicit spelling,
+  combined marks, slur, tie or playing direction upgrades the file to
+  [schema 2](docs/API.md). Older builds cannot open it.
+- [MIDI and MusicXML](docs/INTERCHANGE.md) omit sound maps, plug-in state,
+  project IDs and loops. Each score uses one tempo, meter and major or
+  minor key. Staff notation is concert pitch.
 - Step entry accepts Core MIDI notes. Physical controllers remain unverified.
   Real-time MIDI recording and print-ready parts are outside this preview.
 - Install [Audio Units](docs/Plugins.md) and sample libraries separately.
   Opening a score that references plug-ins requires a trust decision.
   External edits that introduce a plug-in or change a preset pause reload
   for review. Use **Review…** to inspect the changes.
-- The CLI requires `--trust-plugins` for Audio Unit renders. MCP cannot
-  enable it. Read [Security](SECURITY.md) before sharing scores or
-  configuring an agent.
+- The CLI requires `--trust-plugins` to render Audio Units. MCP cannot
+  enable it. Use `--builtin` or MCP's `"builtin":true` for a General MIDI
+  preview without plug-ins. Read [Security](SECURITY.md) before sharing
+  scores or configuring an agent.
 
 [Editor guide](docs/GUI.md) · [CLI and MCP](docs/CLI.md) ·
 [Project schema](docs/API.md) · [Audio](docs/AUDIO.md) ·

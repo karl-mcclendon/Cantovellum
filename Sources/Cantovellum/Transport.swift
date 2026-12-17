@@ -65,14 +65,14 @@ struct StudioView: View {
     var body: some View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
-                TransportBar(showMeter: geometry.size.width >= 1060)
+                TransportBar(showMeter: geometry.size.width >= 1150, compact: geometry.size.width < 965)
                 if workspace.showTimeline {
                     Timeline()
                         .frame(height: min(geometry.size.height * 0.225,
                                            22 + 24 * CGFloat(min(7, max(1, workspace.score.tracks.count)))))
                     Divider()
                 }
-                EditorBar()
+                EditorBar(width: geometry.size.width)
                 Divider()
                 HStack(spacing: 0) {
                     Group {
@@ -103,6 +103,9 @@ struct StudioView: View {
         }
         .sheet(isPresented: $workspace.showComposition) {
             CompositionView().environmentObject(workspace)
+        }
+        .sheet(item: $workspace.soundEditor) { editor in
+            SoundLibraryView(workspace: workspace, editor: editor).environmentObject(workspace)
         }
         .tint(Color.studioAccent)
         .preferredColorScheme(.dark)
@@ -145,6 +148,7 @@ private struct ControlButton: View {
 
 private struct TransportBar: View {
     let showMeter: Bool
+    let compact: Bool
     @EnvironmentObject private var w: Workspace
 
     var body: some View {
@@ -162,12 +166,23 @@ private struct TransportBar: View {
                 ControlButton(icon: w.isPlaying || w.isLoading ? "pause.fill" : "play.fill",
                               hint: "Play or pause  Space", active: w.isPlaying ? .mint : nil, width: 44,
                               action: w.togglePlayback)
-                ControlButton(icon: "repeat", hint: "Cycle  C", active: w.score.loopEnabled ? .studioLoop : nil,
+                ControlButton(icon: "repeat", hint: "Cycle  ⌘L", active: w.score.loopEnabled ? .studioLoop : nil,
                               action: w.toggleLoop)
             }
             LCD()
             Spacer(minLength: 0)
             if showMeter { MasterMeterView(meter: w.conductor.meter) }
+            if compact {
+                ControlButton(icon: "music.note.list", hint: "Sounds", enabled: w.selectedTrack != nil) { w.editSound() }
+            } else {
+                Button { w.editSound() } label: {
+                    Label("Sounds", systemImage: "music.note.list").padding(.horizontal, 9).frame(height: 31)
+                }
+                .buttonStyle(StudioButton())
+                .fixedSize()
+                .disabled(w.selectedTrack == nil)
+                .help("Configure the selected part’s sound and articulation map")
+            }
             ViewThatFits(in: .horizontal) {
                 Button { w.export(.wav) } label: {
                     Label("Bounce", systemImage: "waveform").padding(.horizontal, 10).frame(height: 31)
@@ -353,78 +368,6 @@ private struct MeterEntry: View {
     }
 }
 
-private struct EditorBar: View {
-    @EnvironmentObject private var w: Workspace
-    private let tools = ["cursorarrow", "pencil", "eraser"]
-    private let hints = ["Select and move  V", "Draw notes  P", "Erase notes  E"]
-    private let lengths = [(1920, "1/1"), (960, "1/2"), (480, "1/4"), (240, "1/8"), (120, "1/16"),
-                           (60, "1/32"), (320, "1/4 T"), (160, "1/8 T"), (80, "1/16 T")]
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Picker("Editor", selection: $w.panel) {
-                ForEach(EditorPanel.allCases, id: \.self) { panel in Text(panel.rawValue).tag(panel) }
-            }
-            .labelsHidden()
-            .frame(width: 224)
-            .help("Score  ⌘1    Piano Roll  ⌘2    Mixer  ⌘3")
-            if w.panel != .mixer {
-                Divider().frame(height: 20)
-                Picker("Editing tool", selection: $w.tool) {
-                    ForEach(EditorTool.allCases.indices, id: \.self) { i in
-                        Image(systemName: tools[i]).accessibilityLabel(hints[i])
-                            .tag(EditorTool.allCases[i])
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 111)
-                .help(hints.joined(separator: "    "))
-                HStack(spacing: 5) {
-                    Text("Grid & Length").foregroundStyle(.secondary)
-                    Picker("Snap and note duration", selection: $w.snap) {
-                        ForEach(lengths, id: \.0) { value, label in Text(label).tag(value) }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .frame(width: 80)
-                }
-                .help("Grid and note length  1–6    T indicates triplets")
-                StepControl()
-                Spacer(minLength: 2)
-                ViewThatFits(in: .horizontal) {
-                    Button("Expression & Markers", systemImage: "slider.horizontal.3") { w.showComposition = true }
-                        .labelStyle(.titleAndIcon).fixedSize()
-                    Button { w.showComposition = true } label: { Image(systemName: "slider.horizontal.3") }
-                }
-                .help("Expression & Markers  ⌘E")
-                .accessibilityLabel("Expression & Markers")
-                Button { w.followPlayhead.toggle() } label: {
-                    Image(systemName: "arrow.right.to.line").foregroundStyle(w.followPlayhead ? Color.studioAccent : Color.secondary)
-                }
-                .buttonStyle(.plain)
-                .help("Follow playhead  ⇧⌘F")
-                .accessibilityLabel("Follow playhead")
-                HStack(spacing: 5) {
-                    Image(systemName: "minus.magnifyingglass").foregroundStyle(.secondary)
-                    Slider(value: $w.zoom, in: 0.5...2, step: 0.05).frame(minWidth: 55, idealWidth: 100, maxWidth: 100)
-                        .accessibilityLabel("Editor zoom")
-                    Button("\(Int((w.zoom * 100).rounded()))%") { w.zoom = 1 }
-                        .frame(width: 37).monospacedDigit().buttonStyle(.plain)
-                        .help("Reset zoom  ⌘0")
-                }
-            } else {
-                Spacer()
-                Button("Add Part", systemImage: "plus", action: w.addTrack)
-            }
-        }
-        .pickerStyle(.segmented)
-        .font(.system(size: 12, weight: .medium))
-        .controlSize(.small)
-        .padding(.horizontal, 12)
-        .frame(height: 38)
-        .background(Color.studioPanel)
-    }
-}
 
 private struct StatusStrip: View {
     @EnvironmentObject private var w: Workspace
@@ -443,28 +386,43 @@ private struct StatusStrip: View {
                 Text("Loading instruments…")
             } else if let notice = w.notice {
                 Text(notice).foregroundStyle(Color.studioAccent)
+                if w.undoName == "Remove Part" {
+                    Button("Undo", action: w.undo).help("Restore removed part  ⌘Z")
+                }
             } else if w.stepSource == .keyboard {
                 Text("Step   C\(w.stepOctave)").foregroundStyle(Color.studioAccent)
                 Text("A W S E D F T G Y H U J K     Z / X   Octave     R   Rest     Esc   Exit")
             } else if case .midi(let device) = w.stepSource {
                 Text("Step   \(device.name)").foregroundStyle(Color.studioAccent)
                 Text("Release notes to advance     Esc   Exit")
-            } else if w.panel != .mixer && w.selectedTrack?.notes.isEmpty == true {
-                Text(w.tool == .pencil ? "Click to enter a note. Drag to set its length." : "Double-click to add a note or press P to draw.")
-                    .foregroundStyle(Color.studioAccent)
-                Text("1–6  Length       V  Select       Space  Play")
+            } else if w.panel == .score && w.selectedTrack == nil {
+                Button("Add a part to start writing", action: w.addTrack)
+            } else if w.panel == .score && w.entryTick == w.score.lengthTicks && w.tool == .pencil {
+                Button("End of score · Extend…") { w.showSettings = true }
+            } else if w.panel == .score && w.tool == .pencil {
+                Text("Write   \(Workspace.durationName(w.duration))").foregroundStyle(Color.studioAccent)
+                Text("Click or A–G to enter    ⇧ Add to chord    0 Rest    Drag to correct    Esc Select")
+            } else if w.panel == .score && w.restSelected {
+                Button("Write here") { w.tool = .pencil }
+                Text("Choose a duration or press N, then click or type A–G.")
+            } else if w.panel != .mixer && w.tool == .eraser {
+                Text("Erase").foregroundStyle(Color.studioAccent)
+                Text("Click a note to remove it. Esc returns to Select.")
             } else if !w.selectedNoteIDs.isEmpty {
                 Text("\(w.selectedNoteIDs.count) selected")
-                Text("← → Move   ↑ ↓ Transpose   ⇧ Coarse   ⌫ Delete")
+                Text("Drag note to move    Drag blue handle to resize    ↑ ↓ Transpose    ⌫ Delete")
+            } else if w.panel == .score {
+                Text("Select").foregroundStyle(Color.studioAccent)
+                Text("Choose a duration to write    N Write    V Select    E Erase    Space Play / Pause")
             } else {
-                Text("Space  Play / Pause      ↩  Stop      C  Cycle")
-                if w.panel != .mixer { Text("V  Select      P  Draw      E  Erase") }
+                Text("Space  Play / Pause      ↩  Stop      ⌘L  Cycle")
+                if w.panel != .mixer { Text("V  Select      N  Write      E  Erase") }
             }
             Spacer(minLength: 8)
             Button("\(w.score.bars) bars") { w.showSettings = true }
                 .buttonStyle(.plain).foregroundStyle(Color.studioAccent)
                 .help("Score settings  ⌘,")
-            Text("\(w.score.tracks.count) parts")
+            Text(w.score.tracks.count == 1 ? "1 part" : "\(w.score.tracks.count) parts")
             if let url = w.fileURL {
                 Label("Rev \(w.score.revision)", systemImage: "doc")
                     .help("\(url.path)  •  Last saved revision \(w.score.revision)")

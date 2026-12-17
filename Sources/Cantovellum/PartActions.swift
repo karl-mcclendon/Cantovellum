@@ -1,0 +1,96 @@
+import AppKit
+import ScoreCore
+
+extension Workspace {
+    func addTrack() {
+        let menu = NSMenu(title: "Add Part")
+        let popular = [0, 73, 68, 60, 46, 40, 42]
+        for program in popular {
+            menu.command(Instrument.lookup(program).name) { self.addTrack(program: program) }
+        }
+        menu.addItem(.separator())
+        var family: NSMenu?
+        for instrument in Instrument.all {
+            if family?.title != instrument.family { family = menu.section(instrument.family) }
+            family?.command(instrument.name) { self.addTrack(program: instrument.program) }
+        }
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    }
+
+    func addTrack(program: Int) {
+        var part = makePart(Instrument.lookup(program))
+        let name = part.name
+        var suffix = 2
+        while score.tracks.contains(where: { $0.name == part.name }) {
+            part.name = "\(name) \(suffix)"
+            suffix += 1
+        }
+        insertTrack(part, after: selectedTrackID)
+    }
+
+    private func insertTrack(_ part: Track, after id: String) {
+        let index = score.tracks.firstIndex { $0.id == id }.map { $0 + 1 } ?? score.tracks.count
+        edit("Add Part") { $0.tracks.insert(part, at: index) }
+        selectTrack(part.id)
+        restSelected = true
+    }
+
+    func duplicateTrack(_ id: String) {
+        guard commitPluginEdits?() != false, var copy = score.tracks.first(where: { $0.id == id }) else { return }
+        copy.id = UUID().uuidString
+        copy.name += " copy"
+        for i in copy.notes.indices { copy.notes[i].id = UUID().uuidString }
+        insertTrack(copy, after: id)
+    }
+
+    func renameTrack(_ track: Track) {
+        let alert = NSAlert()
+        alert.messageText = "Rename “\(track.name)”"
+        alert.informativeText = "The instrument and sound stay the same."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 270, height: 25))
+        field.stringValue = track.name
+        field.setAccessibilityLabel("Part name")
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.addButton(withTitle: "Rename")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !name.isEmpty { editTrack(track.id, "Rename Part") { $0.name = name } }
+    }
+
+    func requestTrackRemoval(_ id: String) {
+        guard let track = score.tracks.first(where: { $0.id == id }) else { return }
+        let alert = NSAlert()
+        alert.messageText = "Remove “\(track.name)”?"
+        let notes = track.notes.count == 1 ? "1 note" : "\(track.notes.count) notes"
+        alert.informativeText = "This removes \(notes), automation and sound settings from this score. You can undo the removal."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Remove Part").hasDestructiveAction = true
+        if alert.runModal() == .alertSecondButtonReturn { removeTrack(id) }
+    }
+
+    func removeTrack(_ id: String) {
+        guard finishPluginEdits(for: id), let index = score.tracks.firstIndex(where: { $0.id == id }) else { return }
+        let track = score.tracks[index]
+        let selected = selectedTrackID == id
+        edit("Remove Part") { $0.tracks.remove(at: index) }
+        if selected, !score.tracks.isEmpty { selectTrack(score.tracks[min(index, score.tracks.count - 1)].id) }
+        showNotice("Removed “\(track.name)”")
+    }
+
+    func partMenu(_ track: Track) -> NSMenu {
+        let menu = NSMenu(title: track.name)
+        menu.command("Rename Part…") { self.renameTrack(track) }
+        menu.command("Change Sound…") { self.editSound(trackID: track.id) }
+        menu.command("Duplicate Part") { self.duplicateTrack(track.id) }
+        menu.command("Select All Notes") {
+            self.selectTrack(track.id)
+            self.selectedNoteIDs = Set(track.notes.map(\.id))
+        }
+        menu.command("Bounce Part…", enabled: { self.renderJob == nil }) { self.export(.wav, part: track) }
+        menu.addItem(.separator())
+        menu.command("Remove Part…") { self.requestTrackRemoval(track.id) }
+        return menu
+    }
+}

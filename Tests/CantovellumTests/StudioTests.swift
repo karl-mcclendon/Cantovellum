@@ -8,8 +8,9 @@ final class StudioTests: XCTestCase {
     @MainActor
     private func studio(_ workspace: Workspace) -> NSWindow {
         _ = NSApplication.shared
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900),
-                              styleMask: .borderless, backing: .buffered, defer: false)
+        let window = EditorWindow(contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900),
+                                  styleMask: .borderless, backing: .buffered, defer: false)
+        window.workspace = workspace
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua)
         let view = NSHostingView(rootView: StudioView().environmentObject(workspace))
@@ -82,6 +83,160 @@ final class StudioTests: XCTestCase {
         window.setContentSize(composition.fittingSize)
         try snapshot(composition, "Expression")
         XCTAssertFalse(window.isVisible)
+    }
+
+    @MainActor
+    func testReturnInPartNameCommitsWithoutRewinding() async throws {
+        let workspace = Workspace()
+        workspace.seek(to: 720)
+        let window = studio(workspace)
+        defer { window.close() }
+        let host = try XCTUnwrap(window.contentView)
+        let field = try XCTUnwrap(view(NSTextField.self, in: host, label: "Part name"))
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        editor.insertText("Bob", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+            isARepeat: false, keyCode: 36))
+        window.sendEvent(event)
+        await Task.yield()
+        host.layoutSubtreeIfNeeded()
+        XCTAssertEqual(workspace.playhead, 720)
+        XCTAssertEqual(workspace.selectedTrack?.name, "Bob")
+        XCTAssertEqual(field.stringValue, "Bob")
+        XCTAssertNil(field.currentEditor())
+        XCTAssertTrue(window.makeFirstResponder(try XCTUnwrap(view(StaffCanvas.self, in: host))))
+        XCTAssertEqual(workspace.selectedTrack?.name, "Bob")
+    }
+
+    @MainActor
+    func testPaletteWidths() async throws {
+        _ = NSApplication.shared
+        let states = [Workspace(), Workspace(), Workspace(), Workspace()]
+        states[0].placeCaret(at: 720)
+        states[1].selectNote("flute-1-0", trackID: "flute")
+        states[2].setLength(480)
+        states[2].toggleDot()
+        states[2].setAccidental(0)
+        states[3].setStepSource(.keyboard)
+        states[3].snap = 80
+        XCTAssertTrue(states[1].correcting)
+        XCTAssertEqual(states[3].stepSource, .keyboard)
+        let edges: [CGFloat] = [980, 1090, 1300, 1310, 1410, 1510]
+        let widths = (edges.flatMap { [$0 - 1, $0, $0 + 1] } + [900, 1024, 1260, 1330, 1440, 1450]).sorted()
+        for width in widths {
+            for (index, workspace) in states.enumerated() {
+                let bar = NSHostingView(rootView: EditorBar(width: width).environmentObject(workspace))
+                XCTAssertLessThanOrEqual(bar.fittingSize.width, width, "Palette \(index) exceeds \(width) pt")
+            }
+        }
+        if ProcessInfo.processInfo.environment["CANTOVELLUM_PREVIEW_DIR"] != nil {
+            let stack = VStack(alignment: .leading, spacing: 2) {
+                ForEach([CGFloat(900)] + edges, id: \.self) { width in
+                    ForEach(states.indices, id: \.self) { index in
+                        EditorBar(width: width).environmentObject(states[index]).frame(width: width)
+                    }
+                }
+            }
+            let host = NSHostingView(rootView: stack.preferredColorScheme(.dark))
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),
+                                  styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            window.contentView = host
+            try snapshot(host, "Palettes")
+        }
+    }
+
+    @MainActor
+    func testPointerEntryChordAndResize() async throws {
+        let workspace = Workspace(score: Score(numerator: 6, denominator: 8, key: 2, bars: 6, tracks: [Track()]))
+        workspace.zoom = 0.5
+        workspace.resolveConflict = { _, _, _, _ in
+            XCTFail("Unexpected collision while placing or selecting a chord tone")
+            return .cancel
+        }
+        let window = studio(workspace)
+        defer { workspace.conductor.stop(); window.close() }
+        window.setContentSize(NSSize(width: 900, height: 580))
+        let host = try XCTUnwrap(window.contentView)
+        let staff = try XCTUnwrap(view(StaffCanvas.self, in: host))
+        func event(_ kind: NSEvent.EventType, _ point: NSPoint, flags: NSEvent.ModifierFlags = []) throws -> NSEvent {
+            XCTAssertTrue(staff.bounds.contains(point))
+            return try XCTUnwrap(NSEvent.mouseEvent(with: kind, location: staff.convert(point, to: nil),
+                modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 1, clickCount: 1, pressure: 1))
+        }
+        func click(_ point: NSPoint, flags: NSEvent.ModifierFlags = []) throws {
+            staff.mouseDown(with: try event(.leftMouseDown, point, flags: flags))
+            staff.mouseUp(with: try event(.leftMouseUp, point, flags: flags))
+        }
+        func position(_ tick: Int, _ step: Int) -> NSPoint {
+            NSPoint(x: staff.grid.x(tick), y: staff.staff.rows[0].y(step, space: staff.grid.space))
+        }
+        try snapshot(host, "ScoreMinimum")
+        let rest = try XCTUnwrap(staff.restTargets[0]?.first(where: { $0.tick == 1440 }))
+        try click(NSPoint(x: rest.rect.midX, y: rest.rect.midY))
+        XCTAssertEqual(workspace.entryTick, 1440)
+        XCTAssertTrue(workspace.restSelected)
+        XCTAssertTrue(workspace.selectedNotes.isEmpty)
+        workspace.setLength(480)
+        workspace.toggleDot()
+        workspace.setAccidental(0)
+        await Task.yield()
+        host.layoutSubtreeIfNeeded()
+        let natural = position(1680, 31)
+        staff.mouseMoved(with: try event(.mouseMoved, natural))
+        XCTAssertEqual(staff.guide?.pitch, 65)
+        XCTAssertEqual(staff.guide?.duration, 720)
+        try snapshot(host, "ScoreHover")
+        try click(natural)
+        let written = try XCTUnwrap(workspace.selectedNotes.first)
+        XCTAssertEqual(written.start, 1680)
+        XCTAssertEqual(written.duration, 720)
+        XCTAssertEqual(written.spelling, "F4")
+        XCTAssertNil(workspace.accidental)
+        XCTAssertEqual(workspace.entryTick, 2400)
+        workspace.setLength(240)
+        workspace.writeRest()
+        workspace.setLength(480)
+        try click(position(2640, 31))
+        let sustained = try XCTUnwrap(workspace.selectedNotes.first)
+        XCTAssertEqual(sustained.start, 2640)
+        XCTAssertEqual(sustained.pitch, 66)
+        XCTAssertEqual(sustained.duration, 480)
+        await Task.yield()
+        try snapshot(host, "ScoreWrite")
+        let tied = staff.targets[0]?.filter { $0.note.id == sustained.id }
+        XCTAssertEqual(tied?.map(\.tick), [2640, 2880])
+        try click(position(0, 28))
+        await Task.yield()
+        try snapshot(host, "ScoreSingle")
+        try click(position(0, 29), flags: .shift)
+        await Task.yield()
+        try snapshot(host, "ScoreChord")
+        let chord = try XCTUnwrap(staff.targets[0]?.filter { $0.tick == 0 })
+        XCTAssertEqual(Set(chord.map(\.note.pitch)), [61, 62])
+        let second = try XCTUnwrap(chord.first(where: { $0.note.pitch == 62 }))
+        try click(second.anchor)
+        XCTAssertEqual(workspace.selectedNotes.map(\.pitch), [62])
+        XCTAssertEqual(workspace.selectedTrack?.notes.count, 4)
+        let handle = NSPoint(x: staff.grid.cursorX(480), y: staff.staff.rows[0].bottom - 9)
+        let end = NSPoint(x: staff.grid.x(240), y: handle.y)
+        staff.mouseDown(with: try event(.leftMouseDown, handle))
+        staff.mouseDragged(with: try event(.leftMouseDragged, end))
+        staff.mouseUp(with: try event(.leftMouseUp, end))
+        XCTAssertEqual(workspace.selectedNotes.first?.duration, 240)
+        XCTAssertEqual(workspace.selectedTrack?.notes.first(where: { $0.pitch == 61 })?.duration, 480)
+        workspace.undo()
+        XCTAssertEqual(workspace.selectedNotes.first?.duration, 480)
+        workspace.redo()
+        XCTAssertEqual(workspace.selectedNotes.first?.duration, 240)
+        workspace.tool = .pointer
+        await Task.yield()
+        try snapshot(host, "ScoreSelected")
+        try workspace.score.validate()
     }
 
     @MainActor

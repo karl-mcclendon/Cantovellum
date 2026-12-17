@@ -82,7 +82,7 @@ private struct PartInspector: View {
                     Button("Move Part Down") { move(1) }.disabled(index + 1 >= workspace.score.tracks.count)
                     Divider()
                     Button("Bounce Part…") { workspace.export(.wav, part: track) }.disabled(workspace.renderJob != nil)
-                    Button("Remove Part", role: .destructive) { workspace.removeTrack(track.id) }
+                    Button("Remove Part…", role: .destructive) { workspace.requestTrackRemoval(track.id) }
                 } label: {
                     Image(systemName: "ellipsis.circle").font(.system(size: 15))
                 }
@@ -91,7 +91,7 @@ private struct PartInspector: View {
                 .fixedSize()
                 .help("Part actions")
             }
-            InstrumentSlot(track: track)
+            SoundInspector(track: track)
             HStack(spacing: 8) {
                 Picker("Clef", selection: Binding(get: { track.clef }, set: { clef in
                     workspace.editTrack(track.id, "Change Clef") { $0.clef = clef }
@@ -129,6 +129,7 @@ private struct NoteInspector: View {
     private var barTicks: Int { workspace.score.ticksPerBar }
     private var pitchName: String {
         guard let pitch = common(\.pitch) else { return "" }
+        if let spelling = common(\.spelling) ?? nil { return spelling }
         return workspace.score.pitchName(pitch)
     }
 
@@ -140,8 +141,8 @@ private struct NoteInspector: View {
                     Spacer()
                     Button("Select All") { workspace.selectedNoteIDs = Set(track.notes.map(\.id)) }
                         .disabled(track.notes.isEmpty)
-                    Button("Add Note") { workspace.addNote(pitch: track.notes.first?.pitch ?? 60, start: workspace.playhead) }
-                        .help("Insert a note at the playhead")
+                    Button("Add Note") { workspace.addNoteAtCaret() }
+                        .help("Insert a note at the writing position")
                 }
             } else {
                 pitch
@@ -149,6 +150,7 @@ private struct NoteInspector: View {
                 duration
                 dynamics
                 articulation
+                phrase
                 actions
             }
         }
@@ -161,8 +163,11 @@ private struct NoteInspector: View {
                     workspace.showNotice("Enter a pitch like C4, F♯3 or MIDI 0–127.")
                     return
                 }
-                workspace.editSelectedNotes("Set Pitch") { $0.pitch = value }
-                workspace.audition(pitch: value, velocity: notes.first?.velocity ?? 96)
+                workspace.editSelectedNotes("Set Pitch") {
+                    $0.pitch = value
+                    $0.spelling = Int(text) == nil ? text : nil
+                }
+                if let note = workspace.selectedNotes.first { workspace.audition(note: note) }
             }
             .help("Enter a note name with octave or MIDI pitch")
             HStack(spacing: 2) {
@@ -240,14 +245,44 @@ private struct NoteInspector: View {
     }
 
     private var articulation: some View {
-        row("Articulation") {
-            Menu(common(\.articulation)?.rawValue.capitalized ?? "Mixed") {
+        let marks = common(\.marks)
+        let title = marks.map { $0.isEmpty ? "Normal" : $0.map { $0.rawValue.capitalized }.joined(separator: " + ") } ?? "Mixed"
+        return row("Articulation") {
+            Menu(title) {
                 ForEach(Articulation.allCases, id: \.self) { style in
-                    Button(style.rawValue.capitalized) {
-                        workspace.editSelectedNotes("Set Articulation") { $0.articulation = style }
-                    }
+                    Toggle(style.rawValue.capitalized, isOn: Binding(
+                        get: { notes.allSatisfy { style == .normal ? $0.marks.isEmpty : $0.marks.contains(style) } },
+                        set: { _ in workspace.toggleWrittenMark(style) }
+                    ))
                 }
             }
+            .help("Toggle marks independently. Normal clears the selected markings.")
+            Button {
+                workspace.editSound(trackID: track.id, mark: notes.first?.articulation)
+            } label: { Image(systemName: "waveform") }
+            .help("Map the selected articulation")
+        }
+    }
+
+    @ViewBuilder private var phrase: some View {
+        row("Phrase") {
+            let ordered = notes.sorted { $0.start < $1.start }
+            let slurred = ordered.first?.slurStart == true && ordered.last?.slurEnd == true
+            Button(slurred ? "Remove Slur" : "Slur", action: workspace.toggleSlur)
+                .disabled(ordered.first?.start == ordered.last?.start)
+                .help("Select two or more successive notes to add or remove a slur.")
+            Button(ordered.first?.tieToNext == true ? "Untie" : "Tie", action: workspace.toggleTie)
+                .help("Tie to the next adjacent note of the same pitch.")
+        }
+        row("Direction") {
+            let direction = track.notes.first { $0.start == firstTick && $0.direction != nil }?.direction
+            Menu(direction?.rawValue.capitalized ?? "None") {
+                Button("None") { workspace.setDirection(nil) }
+                ForEach(PlayingDirection.allCases, id: \.self) { choice in
+                    Button(choice.rawValue.capitalized) { workspace.setDirection(choice) }
+                }
+            }
+            .help("At the start of the selection, sustained until another direction.")
         }
     }
 
@@ -349,6 +384,12 @@ struct InspectorValue: View {
             var parent: ValueField
             init(_ parent: ValueField) { self.parent = parent }
 
+            func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+                guard commandSelector == #selector(NSResponder.insertNewline(_:)) ||
+                      commandSelector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)) else { return false }
+                return control.window?.makeFirstResponder(nil) == true
+            }
+
             func controlTextDidEndEditing(_ notification: Notification) {
                 guard let field = notification.object as? NSTextField else { return }
                 let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -356,6 +397,57 @@ struct InspectorValue: View {
                 guard text != parent.value else { return }
                 parent.change(text)
             }
+        }
+    }
+}
+
+extension Workspace {
+    func setDirection(_ direction: PlayingDirection?) {
+        guard let first = selectedNotes.min(by: { $0.start < $1.start }) else { return }
+        editTrack(selectedTrackID, "Set Playing Direction") { part in
+            for index in part.notes.indices where part.notes[index].start == first.start {
+                part.notes[index].direction = part.notes[index].id == first.id ? direction : nil
+            }
+        }
+    }
+
+    func toggleWrittenMark(_ style: Articulation) {
+        let remove = selectedNotes.allSatisfy { $0.marks.contains(style) }
+        editSelectedNotes("Change Articulation") { note in
+            if style == .normal {
+                note.marks = []
+            } else if remove {
+                note.marks.removeAll { $0 == style }
+            } else if !note.marks.contains(style) {
+                note.marks.insert(style, at: 0)
+            }
+        }
+        if let note = selectedNotes.first { audition(note: note) }
+    }
+
+    func toggleSlur() {
+        let ordered = selectedNotes.sorted { $0.start < $1.start }
+        guard let first = ordered.first, let last = ordered.last, first.start < last.start else {
+            showNotice("Select two or more successive notes to slur.")
+            return
+        }
+        let remove = first.slurStart && last.slurEnd
+        editSelectedNotes(remove ? "Remove Slur" : "Add Slur") { note in
+            if note.id == first.id { note.slurStart = !remove }
+            if note.id == last.id { note.slurEnd = !remove }
+        }
+    }
+
+    func toggleTie() {
+        guard let first = selectedNotes.min(by: { $0.start < $1.start }) else { return }
+        guard first.tieToNext || selectedTrack?.notes.contains(where: {
+            $0.start == first.start + first.duration && $0.pitch == first.pitch
+        }) == true else {
+            showNotice("A tie needs an adjacent note of the same pitch.")
+            return
+        }
+        editSelectedNotes(first.tieToNext ? "Remove Tie" : "Add Tie") {
+            if $0.id == first.id { $0.tieToNext.toggle() }
         }
     }
 }

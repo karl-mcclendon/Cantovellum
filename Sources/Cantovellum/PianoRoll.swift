@@ -258,10 +258,11 @@ private final class RollCanvas: NSView {
 
     private func entry(at start: NSPoint, through end: NSPoint, w: Workspace) -> Note {
         let snap = max(1, w.snap)
-        let a = min(w.score.lengthTicks - 1, tickAt(start.x)) / snap * snap
+        let startTick = min(w.score.lengthTicks - 1, tickAt(start.x))
+        let a = startTick - startTick % w.score.ticksPerBar % snap
         let b = w.snapped(tickAt(end.x))
         let onset = end.x + 4 < start.x ? min(a, b) : a
-        let length = min(w.score.lengthTicks - onset, max(snap, abs(b - a)))
+        let length = min(w.score.lengthTicks - onset, abs(end.x - start.x) < 4 ? w.duration : max(1, abs(b - a)))
         return Note(pitch: pitchAt(start), start: onset, duration: length, velocity: 96)
     }
 
@@ -296,7 +297,7 @@ private final class RollCanvas: NSView {
             guard w.selectedNoteIDs.contains(target.id) else { return }
             anchorNote = target
             dragMode = rect(target).maxX - start.x < min(rect(target).width / 3, 7) ? .resize : .move
-            w.audition(pitch: target.pitch, velocity: target.velocity)
+            w.audition(note: target)
         } else if start.x < xAt(w.score.lengthTicks), w.tool == .pencil || event.clickCount == 2 {
             dragMode = .draw
         } else if w.tool == .pointer {

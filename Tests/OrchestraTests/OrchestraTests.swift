@@ -21,25 +21,25 @@ final class OrchestraTests: XCTestCase {
         }
     }
 
-    func testPlaybackChasesControllersAndNotesAtSeek() {
+    func testPlaybackChasesControllersAndNotesAtSeek() throws {
         let track = Track(notes: [
             Note(start: 0, duration: 480, articulation: .tenuto),
             Note(start: 480, duration: 480, articulation: .staccato)
         ], controls: [Control(tick: 120, number: 11, value: 62), Control(tick: 0, number: 11, value: 30)])
         let time = MusicalTime(Score(tempo: 120), cycling: false)
-        let events = Performance([track], range: 240..<960, time: time).events
+        let events = try Performance([track], range: 240..<960, time: time).events
         XCTAssertEqual(events.map(\.frame), [0, 0, 12000, 12000, 21600])
         XCTAssertEqual(events.map(\.status), [0xb0, 0x90, 0x80, 0x90, 0x80])
         XCTAssertEqual(events.first?.value, 62)
     }
 
-    func testTremoloAndAccents() {
+    func testTremoloAndAccents() throws {
         let track = Track(notes: [
             Note(pitch: 60, duration: 480, articulation: .tremolo),
             Note(pitch: 65, start: 480, velocity: 120, articulation: .marcato)
         ])
         let time = MusicalTime(Score(), cycling: false)
-        let events = Performance([track], range: 0..<960, time: time).events
+        let events = try Performance([track], range: 0..<960, time: time).events
         let attacks = events.filter { $0.status == 0x90 }
         XCTAssertEqual(attacks.count, 9)
         XCTAssertEqual(attacks.last?.value, 127)

@@ -48,13 +48,23 @@ import ScoreCore
     }
 
     public func audition(_ track: Track, pitch: Int, velocity: Int = 90) {
+        let context = score ?? Score(tracks: [track])
+        let note = Note(pitch: pitch, start: min(tick, context.lengthTicks - 1), duration: 420,
+                        velocity: max(1, min(velocity, 127)))
+        audition(track, note: note, in: context)
+    }
+
+    public func audition(_ track: Track, note: Note, in score: Score) {
+        guard !isPlaying, !isLoading, (0...127).contains(note.pitch),
+              (0..<score.lengthTicks).contains(note.start) else { return }
+        let excerpt = Audition.note(note, on: track, in: score)
+        launch(excerpt, from: note.start, audition: true)
+    }
+
+    public func auditionPassage(_ track: Track, articulation: Articulation, in score: Score, pitch: Int = 72) {
         guard !isPlaying, !isLoading, (0...127).contains(pitch) else { return }
-        var preview = track
-        preview.notes = [Note(pitch: pitch, duration: 420, velocity: max(1, min(velocity, 127)))]
-        preview.controls = []
-        preview.mute = false
-        let score = Score(tempo: 160, numerator: 1, bars: 1, tracks: [preview])
-        launch(score, from: 0, audition: true)
+        let passage = Audition.passage(track, articulation: articulation, pitch: pitch, in: score, at: tick)
+        launch(passage, from: 0, audition: true)
     }
 
     public func update(_ score: Score) {
@@ -120,6 +130,7 @@ private extension Score {
               loopEnabled == other.loopEnabled, tracks.count == other.tracks.count else { return false }
         return zip(tracks, other.tracks).allSatisfy { a, b in
             a.id == b.id && a.program == b.program && a.instrument == b.instrument && a.effects == b.effects
+                && a.sound == b.sound
                 && a.notes == b.notes && a.controls == b.controls
         }
     }
@@ -137,7 +148,8 @@ private actor Player {
         try score.validate()
         if !audition { await rack.discardUnused(score) }
         let session = try await RenderSession(score, start: start, cycling: score.loopEnabled, rack: rack,
-                                              offline: false, release: audition ? 24_000 : MusicalTime.release)
+                                              offline: false, release: audition ? 24_000 : MusicalTime.release,
+                                              end: audition ? Audition.end(of: score) : nil)
         try Task.checkCancellation()
         self.session = session
         let engine = AVAudioEngine()

@@ -188,7 +188,9 @@ private final class Channel {
                 instrument(timestamp, 0, 3, pointer)
                 if event.status == 0xb0 { pizzicato?(timestamp, 0, 3, pointer) }
             }
-            for effect in effects { effect(timestamp, 0, 3, pointer) }
+            if !event.generated {
+                for effect in effects { effect(timestamp, 0, 3, pointer) }
+            }
         }
     }
 }

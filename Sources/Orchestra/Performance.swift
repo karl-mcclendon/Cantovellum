@@ -29,35 +29,40 @@ struct MusicalTime {
 }
 
 struct Performance {
-    struct Event {
-        let frame: Int
+    struct Event: Equatable {
+        var frame: Int
         let track: Int
         let status: UInt8
         let key: UInt8
         let value: UInt8
         let pizzicato: Bool
+        let generated: Bool
 
         var priority: Int {
             if status == 0x80 { return 0 }
-            if status == 0xb0 { return 1 }
-            return 2
+            if generated { return 2 }
+            return status == 0xb0 ? 1 : 3
         }
     }
 
     let range: Range<Int>
     let frames: Int
-    let events: [Event]
+    private(set) var events: [Event]
 
-    init(_ tracks: [Track], range: Range<Int>, time: MusicalTime) {
+    init(_ tracks: [Track], range: Range<Int>, time: MusicalTime) throws {
         self.range = range
         let frames = time.frames(range.count)
         self.frames = frames
         var events: [Event] = []
 
         for (index, track) in tracks.enumerated() {
-            func event(_ frame: Int, _ status: UInt8, _ key: Int, _ value: Int, _ pizzicato: Bool = false) {
+            let plan = track.playbackPlan
+            if let conflict = track.playbackIssues(in: plan, from: range.lowerBound).first { throw AudioFailure(conflict.message) }
+
+            func event(_ frame: Int, _ status: UInt8, _ key: Int, _ value: Int,
+                       pizzicato: Bool = false, generated: Bool = false) {
                 events.append(Event(frame: frame, track: index, status: status,
-                                    key: UInt8(key), value: UInt8(value), pizzicato: pizzicato))
+                                    key: UInt8(key), value: UInt8(value), pizzicato: pizzicato, generated: generated))
             }
 
             var initial: [Int: Int] = [:]
@@ -78,51 +83,68 @@ struct Performance {
             }
             if sustain { event(frames - 1, 0xb0, 64, 0) }
 
+            var switches: [Int: SoundTrigger] = [:]
             var next = [Int](repeating: range.upperBound, count: 128)
-            for note in track.notes.sorted(by: { $0.start > $1.start }) where note.start < range.upperBound {
-                let articulation = Gesture(note)
-                let end = min(next[note.pitch], note.start + articulation.duration)
+            for note in plan.reversed() where note.start < range.upperBound {
+                let end = min(next[note.pitch], note.start + note.duration)
                 next[note.pitch] = note.start
                 guard end > max(note.start, range.lowerBound) else { continue }
 
-                let step = note.articulation == .tremolo ? Score.ppq / 8 : articulation.duration
+                let step = note.attackInterval
                 let skip = max(0, range.lowerBound - note.start) / step
+                let pizzicato = note.marks.contains(.pizzicato)
                 for tick in stride(from: note.start + skip * step, to: end, by: step) {
                     let startFrame = time.frames(max(0, tick - range.lowerBound))
                     let stopFrame = min(frames - 1, time.frames(min(tick + step, end) - range.lowerBound))
-                    let pizzicato = note.articulation == .pizzicato
-                    event(startFrame, 0x90, note.pitch, articulation.velocity, pizzicato)
-                    event(stopFrame, 0x80, note.pitch, 0, pizzicato)
+                    if let trigger = note.trigger, !track.builtIn {
+                        switches[startFrame] = trigger
+                    }
+                    event(startFrame, 0x90, note.pitch, note.velocity, pizzicato: pizzicato)
+                    event(stopFrame, 0x80, note.pitch, 0, pizzicato: pizzicato)
                 }
+            }
+
+            var lastAttack: Int?
+            var selected: SoundTrigger?
+            for (attack, trigger) in switches.sorted(by: { $0.key < $1.key }) {
+                defer { lastAttack = attack }
+                guard selected?.selectsSameTechnique(as: trigger) != true else { continue }
+                let requested = attack - time.frames(trigger.leadTicks)
+                let earliest = lastAttack.map { $0 + 1 } ?? requested
+                let start = max(requested, earliest)
+                if trigger.kind == .controller {
+                    event(start, 0xb0, trigger.number, trigger.value, generated: true)
+                } else {
+                    event(start, 0x90, trigger.number, trigger.value, generated: true)
+                    event(attack + 1, 0x80, trigger.number, 0, generated: true)
+                }
+                selected = trigger
             }
         }
 
-        self.events = events.sorted {
-            if $0.frame != $1.frame { return $0.frame < $1.frame }
-            return $0.priority < $1.priority
-        }
+        self.events = events.sorted(by: Self.inOrder)
     }
-}
 
-private struct Gesture {
-    let velocity: Int
-    let duration: Int
+    private static func inOrder(_ lhs: Event, _ rhs: Event) -> Bool {
+        if lhs.frame != rhs.frame { return lhs.frame < rhs.frame }
+        return lhs.priority < rhs.priority
+    }
 
-    init(_ note: Note) {
-        let length: Double
-        let accent: Int
-        switch note.articulation {
-        case .normal: (length, accent) = (0.92, 0)
-        case .legato: (length, accent) = (1.04, 0)
-        case .staccato: (length, accent) = (0.40, 0)
-        case .tenuto: (length, accent) = (1.00, 3)
-        case .accent: (length, accent) = (0.94, 18)
-        case .marcato: (length, accent) = (0.70, 24)
-        case .pizzicato: (length, accent) = (0.48, 6)
-        case .tremolo: (length, accent) = (1.00, 0)
+    func preparing(_ loop: Performance) -> Self {
+        let early = loop.events.prefix { $0.frame < 0 }
+        guard !early.isEmpty else { return self }
+        var lastAttack: [Int: Int] = [:]
+        for event in events where event.status == 0x90 && !event.generated {
+            lastAttack[event.track] = event.frame
         }
-        velocity = min(note.velocity + accent, 127)
-        duration = max(1, Int((Double(note.duration) * length).rounded()))
+        var result = self
+        for var event in early {
+            let earliest = lastAttack[event.track].map { $0 + 1 } ?? 0
+            event.frame = max(earliest, frames + event.frame)
+            result.events.append(event)
+        }
+        result.events.sort(by: Self.inOrder)
+        return result
     }
 }
 
@@ -131,6 +153,6 @@ extension Track {
 
     var needsPizzicato: Bool {
         builtIn && [40, 41, 42, 43, 44, 48, 49, 50, 51].contains(program)
-            && notes.contains(where: { $0.articulation == .pizzicato })
+            && notes.contains { $0.marks.contains(.pizzicato) || $0.direction == .pizzicato }
     }
 }

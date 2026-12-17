@@ -16,19 +16,32 @@ final class RenderSession {
     private var repeating = false
 
     init(_ score: Score, start: Int, cycling: Bool, rack: UnitRack, offline: Bool,
-         release: Int = MusicalTime.release) async throws {
+         release: Int = MusicalTime.release, end: Int? = nil) async throws {
         let time = MusicalTime(score, cycling: cycling)
         self.time = time
         self.release = release
-        let range = start..<(time.loop?.upperBound ?? score.lengthTicks)
-        let first = Performance(score.tracks, range: range, time: time)
-        self.first = first
+        let range = start..<(time.loop?.upperBound ?? end ?? score.lengthTicks)
+        let first = try Performance(score.tracks, range: range, time: time)
         if let loop = time.loop {
-            cycle = range == loop ? first : Performance(score.tracks, range: loop, time: time)
+            let repeated = try range == loop ? first : Performance(score.tracks, range: loop, time: time)
+            let prepared = repeated.preparing(repeated)
+            self.first = range == loop ? prepared : first.preparing(repeated)
+            cycle = prepared
         } else {
+            self.first = first
             cycle = nil
         }
         graph = try await AudioGraph(score, time: time, rack: rack, offline: offline)
+        if let earliest = first.events.first?.frame, earliest < 0 {
+            let scratch = try Self.buffer()
+            var leading = earliest
+            while leading < 0 {
+                try Task.checkCancellation()
+                let count = min(AudioGraph.block, -leading)
+                try graph.render(self.first, from: leading, count: count, eventIndex: &eventIndex, into: scratch)
+                leading += count
+            }
+        }
     }
 
     func tick(at sample: Int) -> Int {
@@ -55,10 +68,10 @@ final class RenderSession {
         block = MasterBlock.process(buffer, remaining: cycle == nil ? remaining : nil, countClips: measure)
         frame += count
         rendered += count
-        if cycle != nil && frame == performance.frames {
+        if let cycle, frame == performance.frames {
             repeating = true
             frame = 0
-            eventIndex = 0
+            eventIndex = cycle.events.prefix { $0.frame < 0 }.count
         }
         return true
     }

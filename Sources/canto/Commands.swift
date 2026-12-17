@@ -1,0 +1,238 @@
+import Foundation
+import ScoreCore
+import Orchestra
+import Interchange
+
+func jsonObject<T: Encodable>(_ value: T) throws -> Any {
+    try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
+}
+
+extension Canto {
+    static func handle(_ name: String, arguments: JSON, root: URL? = nil, trustPlugins: Bool = false) async -> JSON {
+        do {
+            guard let command = commands.first(where: { $0.name == name }) else {
+                throw Failure("Unknown command \(name). See canto --help", code: "usage")
+            }
+            try command.input.check(arguments, name)
+            var result = try await perform(command, arguments, root: root, trustPlugins: trustPlugins)
+            result["ok"] = true
+            return result
+        } catch let failure as Failure {
+            return failure.response
+        } catch let error as ScoreError {
+            switch error {
+            case .invalid(let message):
+                return Failure(message).response
+            case .conflict(let expected, let actual):
+                return Failure(error.localizedDescription, code: "conflict",
+                               details: ["expected": expected as Any, "actual": actual as Any]).response
+            }
+        } catch CocoaError.fileReadNoSuchFile {
+            return Failure("File does not exist", code: "not_found").response
+        } catch {
+            return Failure(error.localizedDescription, code: "io").response
+        }
+    }
+
+    private static func perform(_ command: Command, _ arguments: JSON, root: URL?, trustPlugins: Bool) async throws -> JSON {
+        func path(_ key: String) throws -> URL {
+            guard let raw = arguments[key] as? String, !raw.utf8.contains(0) else { throw Failure("Invalid \(key)") }
+            guard let root else { return URL(fileURLWithPath: raw) }
+            guard !raw.hasPrefix("."), !raw.contains("/") else {
+                throw Failure("MCP requires a file name directly inside its root directory")
+            }
+            let url = root.appendingPathComponent(raw, isDirectory: false)
+            guard (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) == nil else {
+                throw Failure("MCP does not follow symbolic links")
+            }
+            if key == "file" || key == "template", url.pathExtension.lowercased() != "canto" {
+                throw Failure("Expected a .canto project for \(key)")
+            }
+            return url
+        }
+        func metadata(_ score: Score) -> JSON {
+            ["id": score.id, "revision": score.revision, "title": score.title, "bars": score.bars,
+             "key": score.key, "mode": score.mode.rawValue, "meter": "\(score.numerator)/\(score.denominator)",
+             "ticksPerBar": score.ticksPerBar, "tracks": score.tracks.map { ["id": $0.id, "name": $0.name] }]
+        }
+        let name = command.name
+        switch name {
+        case "list":
+            let folder = root ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+            let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
+            let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys),
+                                                                    options: .skipsHiddenFiles)
+            let projects = files.compactMap { file -> String? in
+                guard file.pathExtension.lowercased() == "canto", !file.lastPathComponent.hasPrefix("."),
+                      let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true,
+                      values.isSymbolicLink == false else { return nil }
+                return file.lastPathComponent
+            }
+            return ["files": projects.sorted()]
+        case "schema":
+            return try guide(arguments["command"] as? String)
+        case "plugins":
+            return ["plugins": try jsonObject(AUHost.available())]
+        case "instruments":
+            return ["instruments": try jsonObject(Instrument.all)]
+        default: break
+        }
+        let url = try path("file")
+        switch name {
+        case "demo", "new", "import":
+            var score: Score
+            switch name {
+            case "import":
+                let source = try path("source")
+                try checkFormat(source)
+                score = try InterchangeIO.read(source)
+            case "demo":
+                score = Score.demo()
+            default:
+                let blank = arguments["blank"] as? Bool == true
+                if arguments["template"] != nil {
+                    guard !blank else { throw Failure("Use either blank or template") }
+                    score = try ScoreStore.load(path("template")).newFromEnsemble()
+                } else {
+                    score = blank ? Score() : Score.empty()
+                }
+                if let bars = arguments["bars"] as? Int { score.bars = bars }
+                if let meter = arguments["meter"] as? String {
+                    let parts = meter.split(separator: "/", omittingEmptySubsequences: false)
+                    guard parts.count == 2, let top = Int(parts[0]), let bottom = Int(parts[1]) else {
+                        throw Failure("Use a meter such as 6/8")
+                    }
+                    score.numerator = top
+                    score.denominator = bottom
+                }
+                score.loopEnd = score.lengthTicks
+                if let title = arguments["title"] as? String { score.title = title }
+                if let tempo = arguments["tempo"] as? NSNumber { score.tempo = tempo.doubleValue }
+                if let key = arguments["key"] as? Int { score.key = key }
+                if let value = arguments["mode"] as? String, let mode = Tonality(rawValue: value) { score.mode = mode }
+            }
+            return try metadata(ScoreStore.save(score, to: url, expectedRevision: nil))
+        default: break
+        }
+        let score = try ScoreStore.load(url)
+        switch name {
+        case "validate":
+            return metadata(score)
+        case "read", "analyze":
+            let selection = try Selection(score, arguments: arguments)
+            var result: JSON
+            if name == "read" {
+                if arguments["compact"] as? Bool == true {
+                    result = ["score": try compactScore(selection.score), "compact": true]
+                } else {
+                    result = ["score": try jsonObject(selection.score)]
+                }
+                if arguments["bars"] != nil { result["openingControls"] = selection.openingControls(from: score) }
+            } else {
+                result = selection.analysis
+            }
+            result["id"] = score.id
+            result["revision"] = score.revision
+            result["start"] = selection.ticks.lowerBound
+            result["end"] = selection.ticks.upperBound
+            return result
+        case "edit":
+            guard let revision = arguments["revision"] as? Int, let operations = arguments["operations"] as? [JSON] else {
+                throw Failure("Edit requires revision and operations")
+            }
+            let expectedID = arguments["projectId"] as? String
+            func checkIdentity(_ current: Score) throws {
+                if let expectedID, expectedID != current.id {
+                    throw Failure("A different project occupies this path. Read it again before editing.",
+                                  code: "conflict", details: ["expectedProjectId": expectedID, "actualProjectId": current.id,
+                                                              "expected": revision, "actual": current.revision])
+                }
+            }
+            try checkIdentity(score)
+            guard revision == score.revision else {
+                throw ScoreError.conflict(expected: revision, actual: score.revision)
+            }
+            var editor = Editor(score)
+            let results = try editor.apply(operations)
+            let full = arguments["full"] as? Bool == true
+            if arguments["dryRun"] as? Bool == true {
+                let preview = full ? try jsonObject(editor.score) : try editor.preview(from: score)
+                return ["id": score.id, "revision": revision, "dryRun": true, "full": full, "resultCount": results.count,
+                        "results": full ? results : compact(results),
+                        "preview": preview]
+            }
+            let saved: Score
+            do {
+                saved = try ScoreStore.save(editor.score, to: url, expectedRevision: revision)
+            } catch {
+                if expectedID != nil, let current = try? ScoreStore.load(url) { try checkIdentity(current) }
+                throw error
+            }
+            var result: JSON = ["id": saved.id, "revision": saved.revision, "dryRun": false, "results": results]
+            if full { result["score"] = try jsonObject(saved) }
+            return result
+        case "render", "export":
+            let output = try path("output")
+            if name == "export" {
+                try checkFormat(output)
+            } else {
+                guard output.pathExtension.lowercased() == "wav" else { throw Failure("Expected a .wav destination") }
+                if let id = arguments["track"] as? String, !score.tracks.contains(where: { $0.id == id }) {
+                    throw Failure("Unknown track \(id)", code: "not_found")
+                }
+                if !trustPlugins, score.tracks.contains(where: { $0.instrument != nil || !$0.effects.isEmpty }) {
+                    throw Failure("Audio Units require explicit --trust-plugins in the shell", code: "trust_required")
+                }
+            }
+            var renderScore = score
+            var loop = arguments["loop"] as? Bool == true
+            if let bars = arguments["bars"] as? String {
+                guard !loop else { throw Failure("Choose either bars or loop for a render") }
+                let window = try Selection.barRange(bars, in: score)
+                renderScore.loopStart = window.lowerBound
+                renderScore.loopEnd = window.upperBound
+                loop = true
+            }
+            var stats: RenderStats?
+            try await writeNew(output) { temporary in
+                if name == "export" {
+                    try InterchangeIO.write(score, to: temporary)
+                } else {
+                    stats = try await Mixdown.render(renderScore, to: temporary,
+                                                     trackID: arguments["track"] as? String, loop: loop)
+                }
+            }
+            var result: JSON = ["revision": score.revision, "output": arguments["output"] as Any]
+            if let stats {
+                result["start"] = loop ? renderScore.loopStart : 0
+                result["end"] = loop ? renderScore.loopEnd : score.lengthTicks
+                result["duration"] = stats.duration
+                result["samplePeak"] = stats.samplePeak
+                result["peakDBFS"] = stats.peakDBFS as Any
+                result["clippedSamples"] = stats.clippedSamples
+            }
+            return result
+        default:
+            throw Failure("Unknown command \(name)")
+        }
+    }
+
+    private static func checkFormat(_ url: URL) throws {
+        guard ["mid", "midi", "xml", "musicxml"].contains(url.pathExtension.lowercased()) else {
+            throw Failure("Expected .mid, .midi, .xml or .musicxml")
+        }
+    }
+
+    private static func writeNew(_ output: URL, _ write: (URL) async throws -> Void) async throws {
+        let manager = FileManager.default
+        guard !manager.fileExists(atPath: output.path) else {
+            throw Failure("Output already exists", code: "conflict")
+        }
+        let folder = output.deletingLastPathComponent().appendingPathComponent(".canto-" + UUID().uuidString)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: folder) }
+        let temporary = folder.appendingPathComponent(output.lastPathComponent)
+        try await write(temporary)
+        try manager.moveItem(at: temporary, to: output)
+    }
+}

@@ -1,0 +1,361 @@
+import AppKit
+import ScoreCore
+import SwiftUI
+
+struct InspectorView: View {
+    @EnvironmentObject private var workspace: Workspace
+
+    var body: some View {
+        if let index = workspace.score.tracks.firstIndex(where: { $0.id == workspace.selectedTrackID }) {
+            let track = workspace.score.tracks[index]
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    PartInspector(track: track, index: index)
+                    NoteInspector(track: track, notes: workspace.selectedNotes)
+                        .id(workspace.selectedNoteIDs)
+                    InspectorSection("Channel") {
+                        ChannelSlider(track: track, control: .volume)
+                        ChannelSlider(track: track, control: .pan)
+                        ChannelSlider(track: track, control: .reverb)
+                    }
+                    InspectorSection("Audio FX") {
+                        InsertSlots(track: track)
+                    }
+                }
+                .id(track.id)
+                .font(.system(size: 12))
+                .controlSize(.small)
+            }
+        } else {
+            Button("Add Part", systemImage: "plus", action: workspace.addTrack)
+        }
+    }
+}
+
+private struct InspectorSection<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: () -> Content
+
+    init(_ title: String, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.content = content
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title.uppercased())
+                .font(.system(size: 10, weight: .bold))
+                .tracking(1.15)
+                .foregroundStyle(.secondary)
+                .padding(.bottom, 2)
+            content()
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 13)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .bottom) { Color.studioLine.frame(height: 1) }
+    }
+}
+
+private struct PartInspector: View {
+    @EnvironmentObject private var workspace: Workspace
+    let track: Track
+    let index: Int
+
+    var body: some View {
+        let color = Color.trackColor(index)
+        VStack(spacing: 9) {
+            HStack(spacing: 7) {
+                Text(String(format: "%02d", index + 1))
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color.studioBase)
+                    .padding(.horizontal, 6)
+                    .frame(height: 20)
+                    .background(color, in: RoundedRectangle(cornerRadius: 4))
+                InspectorValue(label: "Part name", value: track.name, name: true) { text in
+                    guard !text.isEmpty else { return }
+                    workspace.editTrack(track.id, "Rename Part") { $0.name = text }
+                }
+                Menu {
+                    Button("Add Part", action: workspace.addTrack)
+                    Button("Move Part Up") { move(-1) }.disabled(index == 0)
+                    Button("Move Part Down") { move(1) }.disabled(index + 1 >= workspace.score.tracks.count)
+                    Divider()
+                    Button("Bounce Part…") { workspace.export(.wav, part: track) }.disabled(workspace.renderJob != nil)
+                    Button("Remove Part", role: .destructive) { workspace.removeTrack(track.id) }
+                } label: {
+                    Image(systemName: "ellipsis.circle").font(.system(size: 15))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Part actions")
+            }
+            InstrumentSlot(track: track)
+            HStack(spacing: 8) {
+                Picker("Clef", selection: Binding(get: { track.clef }, set: { clef in
+                    workspace.editTrack(track.id, "Change Clef") { $0.clef = clef }
+                })) {
+                    ForEach(Clef.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                }
+                Spacer(minLength: 0)
+                ChannelSwitches(track: track)
+                Button {
+                    workspace.auditionPart(track)
+                } label: {
+                    Image(systemName: "speaker.wave.2.fill").frame(width: 18)
+                }
+                .buttonStyle(.plain)
+                .disabled(workspace.isPlaying || workspace.isLoading)
+                .help("Audition instrument")
+            }
+        }
+        .padding(14)
+        .background(Color.studioRaised.opacity(0.44))
+        .overlay(alignment: .bottom) { Color.studioLine.frame(height: 1) }
+    }
+
+    private func move(_ offset: Int) {
+        workspace.edit("Move Part") { $0.tracks.swapAt(index, index + offset) }
+    }
+}
+
+private struct NoteInspector: View {
+    @EnvironmentObject private var workspace: Workspace
+    let track: Track
+    let notes: [Note]
+    private var firstTick: Int { notes.map(\.start).min() ?? 0 }
+    private var beatTicks: Int { Score.ppq * 4 / workspace.score.denominator }
+    private var barTicks: Int { workspace.score.ticksPerBar }
+    private var pitchName: String {
+        guard let pitch = common(\.pitch) else { return "" }
+        return workspace.score.pitchName(pitch)
+    }
+
+    var body: some View {
+        InspectorSection(notes.isEmpty ? "Notes" : notes.count > 1 ? "\(notes.count) Notes" : "Note") {
+            if notes.isEmpty {
+                HStack {
+                    Text(track.notes.count == 1 ? "1 note" : "\(track.notes.count) notes").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Select All") { workspace.selectedNoteIDs = Set(track.notes.map(\.id)) }
+                        .disabled(track.notes.isEmpty)
+                    Button("Add Note") { workspace.addNote(pitch: track.notes.first?.pitch ?? 60, start: workspace.playhead) }
+                        .help("Insert a note at the playhead")
+                }
+            } else {
+                pitch
+                position
+                duration
+                dynamics
+                articulation
+                actions
+            }
+        }
+    }
+
+    private var pitch: some View {
+        row("Pitch") {
+            InspectorValue(label: "Pitch", value: pitchName) { text in
+                guard let value = Pitch.parse(text) else {
+                    workspace.showNotice("Enter a pitch like C4, F♯3 or MIDI 0–127.")
+                    return
+                }
+                workspace.editSelectedNotes("Set Pitch") { $0.pitch = value }
+                workspace.audition(pitch: value, velocity: notes.first?.velocity ?? 96)
+            }
+            .help("Enter a note name with octave or MIDI pitch")
+            HStack(spacing: 2) {
+                ForEach([-12, -1, 1, 12], id: \.self) { amount in
+                    Button {
+                        workspace.moveSelectedNotes(ticks: 0, semitones: amount)
+                    } label: {
+                        Text(amount > 0 ? "+\(amount)" : "−\(-amount)")
+                            .font(.system(size: 10, weight: .medium))
+                            .frame(width: 24, height: 22)
+                            .background(Color.studioRaised, in: RoundedRectangle(cornerRadius: 3))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Transpose \(amount) semitones")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var position: some View {
+        row("Position") {
+            number("Bar", firstTick / barTicks + 1, 1...workspace.score.bars) {
+                move(to: ($0 - 1) * barTicks + firstTick % barTicks)
+            }
+            number("Beat", firstTick % barTicks / beatTicks + 1, 1...workspace.score.numerator) {
+                move(to: firstTick / barTicks * barTicks + ($0 - 1) * beatTicks + firstTick % beatTicks)
+            }
+            number("Tick in beat", firstTick % beatTicks, 0...(beatTicks - 1)) {
+                move(to: firstTick / beatTicks * beatTicks + $0)
+            }
+        }
+        .help("Bar, beat and tick of the earliest selected note")
+        row("Start tick") {
+            number("Absolute start tick", firstTick, 0...(workspace.score.lengthTicks - 1), move)
+        }
+    }
+
+    private var duration: some View {
+        row("Length") {
+            number("Length in ticks", common(\.duration), 1...maxDuration, setLength)
+            Menu("Ticks") {
+                ForEach([1920, 960, 480, 240, 120, 60, 30], id: \.self) { ticks in
+                    Button("1/\(1920 / ticks)   ·   \(ticks)") { setLength(ticks) }
+                        .disabled(ticks > maxDuration)
+                }
+            }
+            .frame(width: 68)
+            .help("Set a rhythmic duration")
+        }
+    }
+
+    private var maxDuration: Int {
+        workspace.score.lengthTicks - (notes.map(\.start).max() ?? 0)
+    }
+
+    private func setLength(_ ticks: Int) {
+        workspace.editSelectedNotes("Set Note Length") { $0.duration = ticks }
+    }
+
+    @State private var velocity: Double?
+    private var dynamics: some View {
+        row("Velocity") {
+            Slider(value: Binding(get: { velocity ?? Double(notes.first?.velocity ?? 96) },
+                                  set: { velocity = $0.rounded() }), in: 1...127) { editing in
+                if !editing, let velocity {
+                    workspace.editSelectedNotes("Set Velocity") { $0.velocity = Int(velocity) }
+                    self.velocity = nil
+                }
+            }
+            number("Velocity", velocity.map { Int($0) } ?? common(\.velocity), 1...127) { value in
+                workspace.editSelectedNotes("Set Velocity") { $0.velocity = value }
+            }
+            .frame(width: 48)
+        }
+    }
+
+    private var articulation: some View {
+        row("Articulation") {
+            Menu(common(\.articulation)?.rawValue.capitalized ?? "Mixed") {
+                ForEach(Articulation.allCases, id: \.self) { style in
+                    Button(style.rawValue.capitalized) {
+                        workspace.editSelectedNotes("Set Articulation") { $0.articulation = style }
+                    }
+                }
+            }
+        }
+    }
+
+    private var actions: some View {
+        HStack(spacing: 7) {
+            Button("Duplicate", action: workspace.duplicateSelection)
+            Button("Cycle", action: workspace.loopSelection)
+            Spacer()
+            Button {
+                workspace.seek(to: firstTick)
+            } label: {
+                Image(systemName: "backward.end")
+            }
+            .help("Move playhead to selection")
+            Button(role: .destructive, action: workspace.deleteSelection) {
+                Image(systemName: "trash")
+            }
+            .help("Delete selected notes")
+        }
+        .padding(.top, 2)
+    }
+
+    private func move(to tick: Int) {
+        workspace.moveSelectedNotes(ticks: tick - firstTick, semitones: 0)
+    }
+
+    private func common<T: Equatable>(_ path: KeyPath<Note, T>) -> T? {
+        guard let first = notes.first?[keyPath: path], notes.allSatisfy({ $0[keyPath: path] == first }) else { return nil }
+        return first
+    }
+
+    private func row<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 5) {
+            Text(title).foregroundStyle(.secondary).frame(width: 70, alignment: .leading)
+            content()
+        }
+    }
+
+    private func number(_ title: String, _ value: Int?, _ range: ClosedRange<Int>,
+                        _ change: @escaping (Int) -> Void) -> some View {
+        InspectorValue(label: title, value: value.map(String.init) ?? "") { text in
+            guard let value = Int(text), range.contains(value) else {
+                workspace.showNotice("\(title) must be \(range.lowerBound)–\(range.upperBound).")
+                return
+            }
+            change(value)
+        }
+        .help(title)
+    }
+}
+
+struct InspectorValue: View {
+    let label: String
+    let value: String
+    var name = false
+    var tint: Color?
+    let change: (String) -> Void
+
+    var body: some View {
+        ValueField(label: label, value: value, name: name, tint: tint, change: change)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 4)
+            .frame(height: 23)
+            .background(Color.studioBase.opacity(name ? 0 : 0.94), in: RoundedRectangle(cornerRadius: 4))
+    }
+
+    private struct ValueField: NSViewRepresentable {
+        let label: String
+        let value: String
+        let name: Bool
+        let tint: Color?
+        let change: (String) -> Void
+
+        func makeNSView(context: Context) -> NSTextField {
+            let field = NSTextField()
+            field.delegate = context.coordinator
+            field.font = name ? .systemFont(ofSize: 14, weight: .semibold) : .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+            field.isBordered = false
+            field.drawsBackground = false
+            field.placeholderString = "Mixed"
+            field.usesSingleLineMode = true
+            field.lineBreakMode = .byTruncatingTail
+            field.alignment = name ? .left : .center
+            field.setAccessibilityLabel(label)
+            field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            return field
+        }
+
+        func updateNSView(_ field: NSTextField, context: Context) {
+            context.coordinator.parent = self
+            field.textColor = tint.map(NSColor.init) ?? .labelColor
+            if field.currentEditor() == nil, field.stringValue != value { field.stringValue = value }
+        }
+
+        func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+        final class Coordinator: NSObject, NSTextFieldDelegate {
+            var parent: ValueField
+            init(_ parent: ValueField) { self.parent = parent }
+
+            func controlTextDidEndEditing(_ notification: Notification) {
+                guard let field = notification.object as? NSTextField else { return }
+                let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                field.stringValue = parent.value
+                guard text != parent.value else { return }
+                parent.change(text)
+            }
+        }
+    }
+}

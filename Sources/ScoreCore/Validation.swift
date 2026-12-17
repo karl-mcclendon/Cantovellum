@@ -1,0 +1,91 @@
+import Foundation
+
+public enum ScoreError: Error, LocalizedError, Equatable, Sendable {
+    case invalid(String)
+    case conflict(expected: Int?, actual: Int?)
+
+    public var errorDescription: String? {
+        switch self {
+        case let .invalid(message):
+            return message
+        case let .conflict(expected, actual):
+            let wanted = expected.map { "revision \($0)" } ?? "a new file"
+            let found = actual.map { "revision \($0)" } ?? "no file"
+            return "Save conflict. Expected \(wanted), found \(found). Reload the project or save a copy."
+        }
+    }
+}
+
+private func require(_ valid: Bool, _ message: @autoclosure () -> String) throws {
+    if !valid { throw ScoreError.invalid(message()) }
+}
+
+private func checkID(_ id: String, kind: String, seen: inout Set<String>) throws {
+    try require(id.contains { !$0.isWhitespace }, "\(kind) ID is blank.")
+    try require(seen.insert(id).inserted, "Duplicate \(kind) ID \(id).")
+}
+
+extension Score {
+    public func validate() throws {
+        try require(schemaVersion == 1, "Unsupported project schema \(schemaVersion). Expected version 1.")
+        try require(id.contains { !$0.isWhitespace }, "Score ID is blank.")
+        try require(revision >= 0, "Project revision must be nonnegative.")
+        try require((20...400).contains(tempo), "Tempo must be between 20 and 400 BPM.")
+        try require((1...32).contains(numerator), "Time signature numerator must be between 1 and 32.")
+        try require([1, 2, 4, 8, 16, 32, 64].contains(denominator),
+                    "Time signature denominator must be a power of two between 1 and 64.")
+        try require((-7...7).contains(key), "Key signature must be between −7 and 7 fifths.")
+        try require((1...10_000).contains(bars), "Project length must be between 1 and 10000 bars.")
+        let end = lengthTicks
+        try require(loopStart >= 0 && loopStart < loopEnd && loopEnd <= end,
+                    "Loop must have a positive length and fit within ticks 0 through \(end).")
+        for marker in markers {
+            try require((0...end).contains(marker.tick), "Marker \(marker.name) lies outside the project.")
+        }
+
+        func checkNotes(_ notes: [Note], from part: String, limit: Int, ids: inout Set<String>) throws {
+            for note in notes {
+                try checkID(note.id, kind: "note", seen: &ids)
+                try require((0...127).contains(note.pitch), "\(part) note \(note.id) needs a MIDI pitch from 0 to 127.")
+                try require((1...127).contains(note.velocity), "\(part) note \(note.id) needs a velocity from 1 to 127.")
+                try require(note.start >= 0 && note.start < limit && note.duration > 0 && note.duration <= limit - note.start,
+                            "\(part) note \(note.id) needs a positive duration within ticks 0 through \(limit).")
+            }
+        }
+
+        var templateIDs = Set<String>()
+        for motif in motifs {
+            try checkID(motif.id, kind: "motif", seen: &templateIDs)
+            var ids = Set<String>()
+            try checkNotes(motif.notes, from: motif.name, limit: 10_000 * ticksPerBar, ids: &ids)
+        }
+        var trackIDs = Set<String>()
+        var noteIDs = Set<String>()
+        for track in tracks {
+            try checkID(track.id, kind: "track", seen: &trackIDs)
+            try require((0...127).contains(track.program), "\(track.name) needs a GM program from 0 to 127.")
+            try require((0...1).contains(track.volume), "\(track.name) volume must be between 0 and 1.")
+            try require((-1...1).contains(track.pan), "\(track.name) pan must be between −1 and 1.")
+            try require((0...1).contains(track.reverb), "\(track.name) reverb must be between 0 and 1.")
+            try checkNotes(track.notes, from: track.name, limit: end, ids: &noteIDs)
+            for point in track.controls {
+                try require((0..<end).contains(point.tick), "\(track.name) controller event lies outside the project.")
+                try require((0...127).contains(point.number) && (0...127).contains(point.value),
+                            "\(track.name) controller number and value must be between 0 and 127.")
+            }
+            if let instrument = track.instrument { try instrument.validate() }
+            for effect in track.effects { try effect.validate() }
+        }
+    }
+}
+
+extension Plugin {
+    private static func validCode(_ code: String) -> Bool {
+        code.utf8.count == 4 && code.utf8.allSatisfy { (32...126).contains($0) }
+    }
+
+    fileprivate func validate() throws {
+        try require(Self.validCode(type) && Self.validCode(subtype) && Self.validCode(manufacturer),
+                    "Audio Unit \(name) needs four printable ASCII characters per component code.")
+    }
+}

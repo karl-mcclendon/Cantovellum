@@ -1,0 +1,32 @@
+name: Bug report
+description: Report a reproducible problem in Cantovellum or canto.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report is public. For vulnerabilities, follow SECURITY.md.
+        Omit private scores, saved plug-in state, samples, local paths and credentials.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Start with a bundled example or blank score if possible. Include the editor steps, commands or MCP calls.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual results
+      description: Include the affected track and bar range if relevant.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Commit and macOS version
+      description: Include the Swift version for build failures.
+  - type: input
+    id: audio
+    attributes:
+      label: Audio Unit or MIDI device, if relevant
+      description: Include the name, version and whether the problem also occurs with built-in General MIDI.

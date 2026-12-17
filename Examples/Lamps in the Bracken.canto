@@ -1,0 +1,1942 @@
+{
+  "bars": 8,
+  "denominator": 8,
+  "id": "BBD11D17-0852-4B1D-8B66-5B36F9F99AF6",
+  "key": 0,
+  "loopEnabled": true,
+  "loopEnd": 11520,
+  "loopStart": 0,
+  "markers": [
+    {
+      "name": "Pool of light",
+      "tick": 0
+    },
+    {
+      "name": "Along the bank",
+      "tick": 2880
+    },
+    {
+      "name": "Lanterns below",
+      "tick": 5760
+    },
+    {
+      "name": "In the reeds",
+      "tick": 8640
+    }
+  ],
+  "mode": "major",
+  "motifs": [],
+  "numerator": 6,
+  "revision": 1,
+  "schemaVersion": 1,
+  "tempo": 80,
+  "title": "Lamps in the Bracken",
+  "tracks": [
+    {
+      "clef": "treble",
+      "controls": [],
+      "effects": [],
+      "id": "fl",
+      "mute": false,
+      "name": "Flute",
+      "notes": [
+        {
+          "articulation": "tenuto",
+          "duration": 461,
+          "id": "E172C18D-BF4A-4DF5-983A-EE5017526921",
+          "pitch": 74,
+          "start": 240,
+          "velocity": 64
+        },
+        {
+          "articulation": "legato",
+          "duration": 351,
+          "id": "E5879E91-91B1-4985-AEA9-12EB7FD9D902",
+          "pitch": 81,
+          "start": 720,
+          "velocity": 79
+        },
+        {
+          "articulation": "legato",
+          "duration": 111,
+          "id": "16948707-9391-4602-95B6-CA12165900DF",
+          "pitch": 79,
+          "start": 1080,
+          "velocity": 68
+        },
+        {
+          "articulation": "normal",
+          "duration": 217,
+          "id": "45D8BBE7-1A27-48EB-B48E-661825E669BA",
+          "pitch": 76,
+          "start": 1200,
+          "velocity": 57
+        },
+        {
+          "articulation": "legato",
+          "duration": 475,
+          "id": "2A785445-5F98-41DA-A68A-94D000146253",
+          "pitch": 77,
+          "start": 1440,
+          "velocity": 71
+        },
+        {
+          "articulation": "normal",
+          "duration": 222,
+          "id": "EA8C570D-E83E-426B-96D4-E096DF908D42",
+          "pitch": 76,
+          "start": 1920,
+          "velocity": 59
+        },
+        {
+          "articulation": "tenuto",
+          "duration": 429,
+          "id": "7024B097-0BE9-4736-A42A-50D1DDB7D571",
+          "pitch": 74,
+          "start": 2160,
+          "velocity": 51
+        },
+        {
+          "articulation": "normal",
+          "duration": 328,
+          "id": "fl-3-1",
+          "pitch": 71,
+          "start": 3000,
+          "velocity": 57
+        },
+        {
+          "articulation": "legato",
+          "duration": 230,
+          "id": "fl-3-2",
+          "pitch": 74,
+          "start": 3360,
+          "velocity": 71
+        },
+        {
+          "articulation": "legato",
+          "duration": 468,
+          "id": "fl-3-3",
+          "pitch": 76,
+          "start": 3600,
+          "velocity": 77
+        },
+        {
+          "articulation": "normal",
+          "duration": 215,
+          "id": "fl-3-4",
+          "pitch": 81,
+          "start": 4080,
+          "velocity": 75
+        },
+        {
+          "articulation": "tenuto",
+          "duration": 664,
+          "id": "fl-4-1",
+          "pitch": 79,
+          "start": 4320,
+          "velocity": 72
+        },
+        {
+          "articulation": "normal",
+          "duration": 217,
+          "id": "fl-4-2",
+          "pitch": 77,
+          "start": 5040,
+          "velocity": 65
+        },
+        {
+          "articulation": "normal",
+          "duration": 355,
+          "id": "fl-4-3",
+          "pitch": 76,
+          "start": 5280,
+          "velocity": 55
+        },
+        {
+          "articulation": "normal",
+          "duration": 701,
+          "id": "fl-5-1",
+          "pitch": 81,
+          "start": 6480,
+          "velocity": 51
+        },
+        {
+          "articulation": "legato",
+          "duration": 459,
+          "id": "fl-6-1",
+          "pitch": 79,
+          "start": 7200,
+          "velocity": 52
+        },
+        {
+          "articulation": "normal",
+          "duration": 212,
+          "id": "fl-6-2",
+          "pitch": 76,
+          "start": 7680,
+          "velocity": 46
+        },
+        {
+          "articulation": "normal",
+          "duration": 526,
+          "id": "fl-6-3",
+          "pitch": 72,
+          "start": 7920,
+          "velocity": 42
+        }
+      ],
+      "pan": -0.16,
+      "program": 73,
+      "reverb": 0.32,
+      "solo": false,
+      "volume": 0.36
+    },
+    {
+      "clef": "treble",
+      "controls": [],
+      "effects": [],
+      "id": "cl",
+      "mute": false,
+      "name": "Clarinet",
+      "notes": [
+        {
+          "articulation": "tenuto",
+          "duration": 461,
+          "id": "0FD0AE34-0A6F-4F7C-ADAA-4AD12C42615C",
+          "pitch": 62,
+          "start": 6000,
+          "velocity": 64
+        },
+        {
+          "articulation": "legato",
+          "duration": 351,
+          "id": "D856B6A3-B9A7-41FC-9BCC-6AE37E13BB7F",
+          "pitch": 69,
+          "start": 6480,
+          "velocity": 79
+        },
+        {
+          "articulation": "legato",
+          "duration": 111,
+          "id": "0ADEE760-C5D5-4F5A-B159-CA4B0491CE1A",
+          "pitch": 67,
+          "start": 6840,
+          "velocity": 68
+        },
+        {
+          "articulation": "normal",
+          "duration": 217,
+          "id": "9E2A8400-E061-4571-B5EB-68A0EE589D84",
+          "pitch": 64,
+          "start": 6960,
+          "velocity": 57
+        },
+        {
+          "articulation": "legato",
+          "duration": 455,
+          "id": "EFDE5A0B-C11C-47ED-A0D3-9640D3EA547A",
+          "pitch": 67,
+          "start": 7200,
+          "velocity": 73
+        },
+        {
+          "articulation": "normal",
+          "duration": 191,
+          "id": "6B1123BE-71B3-4AC8-BDA3-53B04511C07E",
+          "pitch": 64,
+          "start": 7680,
+          "velocity": 62
+        },
+        {
+          "articulation": "tenuto",
+          "duration": 632,
+          "id": "BE6EA72A-00CD-4EF7-9E69-72E7A1623EEE",
+          "pitch": 60,
+          "start": 7920,
+          "velocity": 46
+        },
+        {
+          "articulation": "tenuto",
+          "duration": 892,
+          "id": "cl-3-1",
+          "pitch": 55,
+          "start": 2880,
+          "velocity": 64
+        },
+        {
+          "articulation": "normal",
+          "duration": 420,
+          "id": "cl-3-2",
+          "pitch": 57,
+          "start": 3840,
+          "velocity": 48
+        },
+        {
+          "articulation": "normal",
+          "duration": 655,
+          "id": "cl-4-1",
+          "pitch": 60,
+          "start": 4320,
+          "velocity": 50
+        },
+        {
+          "articulation": "normal",
+          "duration": 645,
+          "id": "cl-4-2",
+          "pitch": 59,
+          "start": 5040,
+          "velocity": 44
+        },
+        {
+          "articulation": "normal",
+          "duration": 464,
+          "id": "cl-7-1",
+          "pitch": 59,
+          "start": 8640,
+          "velocity": 58
+        },
+        {
+          "articulation": "normal",
+          "duration": 229,
+          "id": "cl-7-2",
+          "pitch": 62,
+          "start": 9120,
+          "velocity": 61
+        },
+        {
+          "articulation": "legato",
+          "duration": 679,
+          "id": "cl-7-3",
+          "pitch": 67,
+          "start": 9360,
+          "velocity": 73
+        },
+        {
+          "articulation": "tenuto",
+          "duration": 694,
+          "id": "cl-8-1",
+          "pitch": 64,
+          "start": 10080,
+          "velocity": 59
+        },
+        {
+          "articulation": "normal",
+          "duration": 360,
+          "id": "cl-8-2",
+          "pitch": 60,
+          "start": 10800,
+          "velocity": 51
+        },
+        {
+          "articulation": "normal",
+          "duration": 172,
+          "id": "cl-8-3",
+          "pitch": 57,
+          "start": 11280,
+          "velocity": 44
+        }
+      ],
+      "pan": 0.15,
+      "program": 71,
+      "reverb": 0.3,
+      "solo": false,
+      "volume": 0.38
+    },
+    {
+      "clef": "treble",
+      "controls": [],
+      "effects": [],
+      "id": "ce",
+      "mute": false,
+      "name": "Celesta",
+      "notes": [
+        {
+          "articulation": "normal",
+          "duration": 303,
+          "id": "ce-2-1",
+          "pitch": 81,
+          "start": 2520,
+          "velocity": 53
+        },
+        {
+          "articulation": "normal",
+          "duration": 550,
+          "id": "ce-2-2",
+          "pitch": 86,
+          "start": 2760,
+          "velocity": 45
+        },
+        {
+          "articulation": "normal",
+          "duration": 392,
+          "id": "ce-4-1",
+          "pitch": 83,
+          "start": 4920,
+          "velocity": 52
+        },
+        {
+          "articulation": "normal",
+          "duration": 524,
+          "id": "ce-4-2",
+          "pitch": 88,
+          "start": 5400,
+          "velocity": 41
+        },
+        {
+          "articulation": "normal",
+          "duration": 317,
+          "id": "ce-6-1",
+          "pitch": 79,
+          "start": 8280,
+          "velocity": 48
+        },
+        {
+          "articulation": "normal",
+          "duration": 418,
+          "id": "ce-6-2",
+          "pitch": 84,
+          "start": 8520,
+          "velocity": 50
+        },
+        {
+          "articulation": "normal",
+          "duration": 433,
+          "id": "ce-8-1",
+          "pitch": 76,
+          "start": 10320,
+          "velocity": 48
+        },
+        {
+          "articulation": "normal",
+          "duration": 514,
+          "id": "ce-8-2",
+          "pitch": 81,
+          "start": 10560,
+          "velocity": 41
+        },
+        {
+          "articulation": "normal",
+          "duration": 344,
+          "id": "ce-8-3",
+          "pitch": 88,
+          "start": 11040,
+          "velocity": 35
+        }
+      ],
+      "pan": 0.48,
+      "program": 8,
+      "reverb": 0.53,
+      "solo": false,
+      "volume": 0.55
+    },
+    {
+      "clef": "treble",
+      "controls": [],
+      "effects": [],
+      "id": "hp",
+      "mute": false,
+      "name": "Orchestral Harp",
+      "notes": [
+        {
+          "articulation": "normal",
+          "duration": 726,
+          "id": "hp-1-1",
+          "pitch": 50,
+          "start": 0,
+          "velocity": 53
+        },
+        {
+          "articulation": "normal",
+          "duration": 491,
+          "id": "hp-1-2",
+          "pitch": 57,
+          "start": 240,
+          "velocity": 43
+        },
+        {
+          "articulation": "normal",
+          "duration": 432,
+          "id": "hp-1-3",
+          "pitch": 64,
+          "start": 480,
+          "velocity": 45
+        },
+        {
+          "articulation": "normal",
+          "duration": 713,
+          "id": "hp-1-4",
+          "pitch": 65,
+          "start": 720,
+          "velocity": 54
+        },
+        {
+          "articulation": "normal",
+          "duration": 313,
+          "id": "hp-1-5",
+          "pitch": 69,
+          "start": 1080,
+          "velocity": 48
+        },
+        {
+          "articulation": "normal",
+          "duration": 902,
+          "id": "hp-2-1",
+          "pitch": 53,
+          "start": 1440,
+          "velocity": 52
+        },
+        {
+          "articulation": "normal",
+          "duration": 520,
+          "id": "hp-2-2",
+          "pitch": 60,
+          "start": 1800,
+          "velocity": 47
+        },
+        {
+          "articulation": "normal",
+          "duration": 637,
+          "id": "hp-2-3",
+          "pitch": 69,
+          "start": 1920,
+          "velocity": 45
+        },
+        {
+          "articulation": "normal",
+          "duration": 404,
+          "id": "hp-2-4",
+          "pitch": 64,
+          "start": 2160,
+          "velocity": 49
+        },
+        {
+          "articulation": "normal",
+          "duration": 410,
+          "id": "hp-2-5",
+          "pitch": 60,
+          "start": 2400,
+          "velocity": 39
+        },
+        {
+          "articulation": "normal",
+          "duration": 726,
+          "id": "hp-3-1",
+          "pitch": 55,
+          "start": 2880,
+          "velocity": 53
+        },
+        {
+          "articulation": "normal",
+          "duration": 491,
+          "id": "hp-3-2",
+          "pitch": 62,
+          "start": 3120,
+          "velocity": 43
+        },
+        {
+          "articulation": "normal",
+          "duration": 432,
+          "id": "hp-3-3",
+          "pitch": 69,
+          "start": 3360,
+          "velocity": 45
+        },
+        {
+          "articulation": "normal",
+          "duration": 713,
+          "id": "hp-3-4",
+          "pitch": 71,
+          "start": 3600,
+          "velocity": 54
+        },
+        {
+          "articulation": "normal",
+          "duration": 313,
+          "id": "hp-3-5",
+          "pitch": 74,
+          "start": 3960,
+          "velocity": 48
+        },
+        {
+          "articulation": "normal",
+          "duration": 902,
+          "id": "hp-4-1",
+          "pitch": 57,
+          "start": 4320,
+          "velocity": 52
+        },
+        {
+          "articulation": "normal",
+          "duration": 520,
+          "id": "hp-4-2",
+          "pitch": 64,
+          "start": 4680,
+          "velocity": 47
+        },
+        {
+          "articulation": "normal",
+          "duration": 637,
+          "id": "hp-4-3",
+          "pitch": 72,
+          "start": 4800,
+          "velocity": 45
+        },
+        {
+          "articulation": "normal",
+          "duration": 404,
+          "id": "hp-4-4",
+          "pitch": 71,
+          "start": 5040,
+          "velocity": 49
+        },
+        {
+          "articulation": "normal",
+          "duration": 410,
+          "id": "hp-4-5",
+          "pitch": 64,
+          "start": 5280,
+          "velocity": 39
+        },
+        {
+          "articulation": "normal",
+          "duration": 726,
+          "id": "hp-5-1",
+          "pitch": 50,
+          "start": 5760,
+          "velocity": 53
+        },
+        {
+          "articulation": "normal",
+          "duration": 491,
+          "id": "hp-5-2",
+          "pitch": 57,
+          "start": 6000,
+          "velocity": 43
+        },
+        {
+          "articulation": "normal",
+          "duration": 432,
+          "id": "hp-5-3",
+          "pitch": 64,
+          "start": 6240,
+          "velocity": 45
+        },
+        {
+          "articulation": "normal",
+          "duration": 713,
+          "id": "hp-5-4",
+          "pitch": 65,
+          "start": 6480,
+          "velocity": 54
+        },
+        {
+          "articulation": "normal",
+          "duration": 313,
+          "id": "hp-5-5",
+          "pitch": 69,
+          "start": 6840,
+          "velocity": 48
+        },
+        {
+          "articulation": "normal",
+          "duration": 902,
+          "id": "hp-6-1",
+          "pitch": 48,
+          "start": 7200,
+          "velocity": 52
+        },
+        {
+          "articulation": "normal",
+          "duration": 520,
+          "id": "hp-6-2",
+          "pitch": 55,
+          "start": 7560,
+          "velocity": 47
+        },
+        {
+          "articulation": "normal",
+          "duration": 637,
+          "id": "hp-6-3",
+          "pitch": 64,
+          "start": 7680,
+          "velocity": 45
+        },
+        {
+          "articulation": "normal",
+          "duration": 404,
+          "id": "hp-6-4",
+          "pitch": 62,
+          "start": 7920,
+          "velocity": 49
+        },
+        {
+          "articulation": "normal",
+          "duration": 410,
+          "id": "hp-6-5",
+          "pitch": 55,
+          "start": 8160,
+          "velocity": 39
+        },
+        {
+          "articulation": "normal",
+          "duration": 726,
+          "id": "hp-7-1",
+          "pitch": 55,
+          "start": 8640,
+          "velocity": 53
+        },
+        {
+          "articulation": "normal",
+          "duration": 491,
+          "id": "hp-7-2",
+          "pitch": 62,
+          "start": 8880,
+          "velocity": 43
+        },
+        {
+          "articulation": "normal",
+          "duration": 432,
+          "id": "hp-7-3",
+          "pitch": 69,
+          "start": 9120,
+          "velocity": 45
+        },
+        {
+          "articulation": "normal",
+          "duration": 713,
+          "id": "hp-7-4",
+          "pitch": 71,
+          "start": 9360,
+          "velocity": 54
+        },
+        {
+          "articulation": "normal",
+          "duration": 313,
+          "id": "hp-7-5",
+          "pitch": 74,
+          "start": 9720,
+          "velocity": 48
+        },
+        {
+          "articulation": "normal",
+          "duration": 902,
+          "id": "hp-8-1",
+          "pitch": 57,
+          "start": 10080,
+          "velocity": 52
+        },
+        {
+          "articulation": "normal",
+          "duration": 520,
+          "id": "hp-8-2",
+          "pitch": 64,
+          "start": 10440,
+          "velocity": 47
+        },
+        {
+          "articulation": "normal",
+          "duration": 637,
+          "id": "hp-8-3",
+          "pitch": 72,
+          "start": 10560,
+          "velocity": 45
+        },
+        {
+          "articulation": "normal",
+          "duration": 404,
+          "id": "hp-8-4",
+          "pitch": 71,
+          "start": 10800,
+          "velocity": 49
+        },
+        {
+          "articulation": "normal",
+          "duration": 410,
+          "id": "hp-8-5",
+          "pitch": 64,
+          "start": 11040,
+          "velocity": 39
+        }
+      ],
+      "pan": -0.4,
+      "program": 46,
+      "reverb": 0.41,
+      "solo": false,
+      "volume": 0.78
+    },
+    {
+      "clef": "alto",
+      "controls": [
+        {
+          "number": 11,
+          "tick": 0,
+          "value": 65
+        },
+        {
+          "number": 11,
+          "tick": 120,
+          "value": 66
+        },
+        {
+          "number": 11,
+          "tick": 240,
+          "value": 68
+        },
+        {
+          "number": 11,
+          "tick": 360,
+          "value": 69
+        },
+        {
+          "number": 11,
+          "tick": 480,
+          "value": 70
+        },
+        {
+          "number": 11,
+          "tick": 600,
+          "value": 72
+        },
+        {
+          "number": 11,
+          "tick": 720,
+          "value": 73
+        },
+        {
+          "number": 11,
+          "tick": 840,
+          "value": 75
+        },
+        {
+          "number": 11,
+          "tick": 960,
+          "value": 76
+        },
+        {
+          "number": 11,
+          "tick": 1080,
+          "value": 77
+        },
+        {
+          "number": 11,
+          "tick": 1200,
+          "value": 79
+        },
+        {
+          "number": 11,
+          "tick": 1320,
+          "value": 80
+        },
+        {
+          "number": 11,
+          "tick": 1440,
+          "value": 81
+        },
+        {
+          "number": 11,
+          "tick": 1560,
+          "value": 83
+        },
+        {
+          "number": 11,
+          "tick": 1680,
+          "value": 84
+        },
+        {
+          "number": 11,
+          "tick": 1800,
+          "value": 86
+        },
+        {
+          "number": 11,
+          "tick": 1920,
+          "value": 87
+        },
+        {
+          "number": 11,
+          "tick": 2040,
+          "value": 88
+        },
+        {
+          "number": 11,
+          "tick": 2160,
+          "value": 90
+        },
+        {
+          "number": 11,
+          "tick": 2280,
+          "value": 91
+        },
+        {
+          "number": 11,
+          "tick": 2400,
+          "value": 92
+        },
+        {
+          "number": 11,
+          "tick": 2520,
+          "value": 94
+        },
+        {
+          "number": 11,
+          "tick": 2640,
+          "value": 95
+        },
+        {
+          "number": 11,
+          "tick": 2760,
+          "value": 96
+        },
+        {
+          "number": 11,
+          "tick": 2880,
+          "value": 98
+        },
+        {
+          "number": 11,
+          "tick": 3000,
+          "value": 99
+        },
+        {
+          "number": 11,
+          "tick": 3120,
+          "value": 101
+        },
+        {
+          "number": 11,
+          "tick": 3240,
+          "value": 102
+        },
+        {
+          "number": 11,
+          "tick": 3360,
+          "value": 103
+        },
+        {
+          "number": 11,
+          "tick": 3480,
+          "value": 105
+        },
+        {
+          "number": 11,
+          "tick": 3600,
+          "value": 106
+        },
+        {
+          "number": 11,
+          "tick": 3720,
+          "value": 104
+        },
+        {
+          "number": 11,
+          "tick": 3840,
+          "value": 103
+        },
+        {
+          "number": 11,
+          "tick": 3960,
+          "value": 101
+        },
+        {
+          "number": 11,
+          "tick": 4080,
+          "value": 100
+        },
+        {
+          "number": 11,
+          "tick": 4200,
+          "value": 98
+        },
+        {
+          "number": 11,
+          "tick": 4320,
+          "value": 97
+        },
+        {
+          "number": 11,
+          "tick": 4440,
+          "value": 95
+        },
+        {
+          "number": 11,
+          "tick": 4560,
+          "value": 94
+        },
+        {
+          "number": 11,
+          "tick": 4680,
+          "value": 92
+        },
+        {
+          "number": 11,
+          "tick": 4800,
+          "value": 90
+        },
+        {
+          "number": 11,
+          "tick": 4920,
+          "value": 89
+        },
+        {
+          "number": 11,
+          "tick": 5040,
+          "value": 87
+        },
+        {
+          "number": 11,
+          "tick": 5160,
+          "value": 86
+        },
+        {
+          "number": 11,
+          "tick": 5280,
+          "value": 84
+        },
+        {
+          "number": 11,
+          "tick": 5400,
+          "value": 83
+        },
+        {
+          "number": 11,
+          "tick": 5520,
+          "value": 81
+        },
+        {
+          "number": 11,
+          "tick": 5640,
+          "value": 80
+        },
+        {
+          "number": 11,
+          "tick": 5760,
+          "value": 78
+        },
+        {
+          "number": 11,
+          "tick": 5880,
+          "value": 79
+        },
+        {
+          "number": 11,
+          "tick": 6000,
+          "value": 80
+        },
+        {
+          "number": 11,
+          "tick": 6120,
+          "value": 81
+        },
+        {
+          "number": 11,
+          "tick": 6240,
+          "value": 82
+        },
+        {
+          "number": 11,
+          "tick": 6360,
+          "value": 84
+        },
+        {
+          "number": 11,
+          "tick": 6480,
+          "value": 85
+        },
+        {
+          "number": 11,
+          "tick": 6600,
+          "value": 86
+        },
+        {
+          "number": 11,
+          "tick": 6720,
+          "value": 87
+        },
+        {
+          "number": 11,
+          "tick": 6840,
+          "value": 88
+        },
+        {
+          "number": 11,
+          "tick": 6960,
+          "value": 89
+        },
+        {
+          "number": 11,
+          "tick": 7080,
+          "value": 90
+        },
+        {
+          "number": 11,
+          "tick": 7200,
+          "value": 91
+        },
+        {
+          "number": 11,
+          "tick": 7320,
+          "value": 92
+        },
+        {
+          "number": 11,
+          "tick": 7440,
+          "value": 93
+        },
+        {
+          "number": 11,
+          "tick": 7560,
+          "value": 95
+        },
+        {
+          "number": 11,
+          "tick": 7680,
+          "value": 96
+        },
+        {
+          "number": 11,
+          "tick": 7800,
+          "value": 97
+        },
+        {
+          "number": 11,
+          "tick": 7920,
+          "value": 98
+        },
+        {
+          "number": 11,
+          "tick": 8040,
+          "value": 99
+        },
+        {
+          "number": 11,
+          "tick": 8160,
+          "value": 100
+        },
+        {
+          "number": 11,
+          "tick": 8280,
+          "value": 101
+        },
+        {
+          "number": 11,
+          "tick": 8400,
+          "value": 102
+        },
+        {
+          "number": 11,
+          "tick": 8520,
+          "value": 103
+        },
+        {
+          "number": 11,
+          "tick": 8640,
+          "value": 104
+        },
+        {
+          "number": 11,
+          "tick": 8760,
+          "value": 106
+        },
+        {
+          "number": 11,
+          "tick": 8880,
+          "value": 107
+        },
+        {
+          "number": 11,
+          "tick": 9000,
+          "value": 108
+        },
+        {
+          "number": 11,
+          "tick": 9120,
+          "value": 109
+        },
+        {
+          "number": 11,
+          "tick": 9240,
+          "value": 110
+        },
+        {
+          "number": 11,
+          "tick": 9360,
+          "value": 111
+        },
+        {
+          "number": 11,
+          "tick": 9480,
+          "value": 108
+        },
+        {
+          "number": 11,
+          "tick": 9600,
+          "value": 104
+        },
+        {
+          "number": 11,
+          "tick": 9720,
+          "value": 101
+        },
+        {
+          "number": 11,
+          "tick": 9840,
+          "value": 97
+        },
+        {
+          "number": 11,
+          "tick": 9960,
+          "value": 94
+        },
+        {
+          "number": 11,
+          "tick": 10080,
+          "value": 90
+        },
+        {
+          "number": 11,
+          "tick": 10200,
+          "value": 87
+        },
+        {
+          "number": 11,
+          "tick": 10320,
+          "value": 83
+        },
+        {
+          "number": 11,
+          "tick": 10440,
+          "value": 80
+        },
+        {
+          "number": 11,
+          "tick": 10560,
+          "value": 76
+        },
+        {
+          "number": 11,
+          "tick": 10680,
+          "value": 73
+        },
+        {
+          "number": 11,
+          "tick": 10800,
+          "value": 69
+        },
+        {
+          "number": 11,
+          "tick": 10920,
+          "value": 66
+        },
+        {
+          "number": 11,
+          "tick": 11040,
+          "value": 62
+        },
+        {
+          "number": 11,
+          "tick": 11160,
+          "value": 59
+        },
+        {
+          "number": 11,
+          "tick": 11280,
+          "value": 55
+        }
+      ],
+      "effects": [],
+      "id": "va",
+      "mute": false,
+      "name": "Viola",
+      "notes": [
+        {
+          "articulation": "legato",
+          "duration": 704,
+          "id": "va-1-1",
+          "pitch": 53,
+          "start": 0,
+          "velocity": 45
+        },
+        {
+          "articulation": "tenuto",
+          "duration": 665,
+          "id": "va-1-2",
+          "pitch": 57,
+          "start": 720,
+          "velocity": 50
+        },
+        {
+          "articulation": "legato",
+          "duration": 704,
+          "id": "va-2-1",
+          "pitch": 57,
+          "start": 1440,
+          "velocity": 45
+        },
+        {
+          "articulation": "tenuto",
+          "duration": 665,
+          "id": "va-2-2",
+          "pitch": 60,
+          "start": 2160,
+          "velocity": 50
+        },
+        {
+          "articulation": "legato",
+          "duration": 704,
+          "id": "va-3-1",
+          "pitch": 59,
+          "start": 2880,
+          "velocity": 45
+        },
+        {
+          "articulation": "tenuto",
+          "duration": 665,
+          "id": "va-3-2",
+          "pitch": 57,
+          "start": 3600,
+          "velocity": 50
+        },
+        {
+          "articulation": "legato",
+          "duration": 704,
+          "id": "va-4-1",
+          "pitch": 52,
+          "start": 4320,
+          "velocity": 45
+        },
+        {
+          "articulation": "tenuto",
+          "duration": 665,
+          "id": "va-4-2",
+          "pitch": 55,
+          "start": 5040,
+          "velocity": 50
+        },
+        {
+          "articulation": "legato",
+          "duration": 704,
+          "id": "va-5-1",
+          "pitch": 53,
+          "start": 5760,
+          "velocity": 45
+        },
+        {
+          "articulation": "tenuto",
+          "duration": 665,
+          "id": "va-5-2",
+          "pitch": 57,
+          "start": 6480,
+          "velocity": 50
+        },
+        {
+          "articulation": "legato",
+          "duration": 704,
+          "id": "va-6-1",
+          "pitch": 55,
+          "start": 7200,
+          "velocity": 45
+        },
+        {
+          "articulation": "tenuto",
+          "duration": 665,
+          "id": "va-6-2",
+          "pitch": 59,
+          "start": 7920,
+          "velocity": 50
+        },
+        {
+          "articulation": "legato",
+          "duration": 704,
+          "id": "va-7-1",
+          "pitch": 59,
+          "start": 8640,
+          "velocity": 45
+        },
+        {
+          "articulation": "tenuto",
+          "duration": 665,
+          "id": "va-7-2",
+          "pitch": 62,
+          "start": 9360,
+          "velocity": 50
+        },
+        {
+          "articulation": "legato",
+          "duration": 704,
+          "id": "va-8-1",
+          "pitch": 60,
+          "start": 10080,
+          "velocity": 45
+        },
+        {
+          "articulation": "tenuto",
+          "duration": 431,
+          "id": "va-8-2",
+          "pitch": 52,
+          "start": 10800,
+          "velocity": 50
+        }
+      ],
+      "pan": -0.09,
+      "program": 41,
+      "reverb": 0.34,
+      "solo": false,
+      "volume": 0.83
+    },
+    {
+      "clef": "bass",
+      "controls": [
+        {
+          "number": 11,
+          "tick": 0,
+          "value": 65
+        },
+        {
+          "number": 11,
+          "tick": 120,
+          "value": 66
+        },
+        {
+          "number": 11,
+          "tick": 240,
+          "value": 68
+        },
+        {
+          "number": 11,
+          "tick": 360,
+          "value": 69
+        },
+        {
+          "number": 11,
+          "tick": 480,
+          "value": 70
+        },
+        {
+          "number": 11,
+          "tick": 600,
+          "value": 72
+        },
+        {
+          "number": 11,
+          "tick": 720,
+          "value": 73
+        },
+        {
+          "number": 11,
+          "tick": 840,
+          "value": 75
+        },
+        {
+          "number": 11,
+          "tick": 960,
+          "value": 76
+        },
+        {
+          "number": 11,
+          "tick": 1080,
+          "value": 77
+        },
+        {
+          "number": 11,
+          "tick": 1200,
+          "value": 79
+        },
+        {
+          "number": 11,
+          "tick": 1320,
+          "value": 80
+        },
+        {
+          "number": 11,
+          "tick": 1440,
+          "value": 81
+        },
+        {
+          "number": 11,
+          "tick": 1560,
+          "value": 83
+        },
+        {
+          "number": 11,
+          "tick": 1680,
+          "value": 84
+        },
+        {
+          "number": 11,
+          "tick": 1800,
+          "value": 86
+        },
+        {
+          "number": 11,
+          "tick": 1920,
+          "value": 87
+        },
+        {
+          "number": 11,
+          "tick": 2040,
+          "value": 88
+        },
+        {
+          "number": 11,
+          "tick": 2160,
+          "value": 90
+        },
+        {
+          "number": 11,
+          "tick": 2280,
+          "value": 91
+        },
+        {
+          "number": 11,
+          "tick": 2400,
+          "value": 92
+        },
+        {
+          "number": 11,
+          "tick": 2520,
+          "value": 94
+        },
+        {
+          "number": 11,
+          "tick": 2640,
+          "value": 95
+        },
+        {
+          "number": 11,
+          "tick": 2760,
+          "value": 96
+        },
+        {
+          "number": 11,
+          "tick": 2880,
+          "value": 98
+        },
+        {
+          "number": 11,
+          "tick": 3000,
+          "value": 99
+        },
+        {
+          "number": 11,
+          "tick": 3120,
+          "value": 101
+        },
+        {
+          "number": 11,
+          "tick": 3240,
+          "value": 102
+        },
+        {
+          "number": 11,
+          "tick": 3360,
+          "value": 103
+        },
+        {
+          "number": 11,
+          "tick": 3480,
+          "value": 105
+        },
+        {
+          "number": 11,
+          "tick": 3600,
+          "value": 106
+        },
+        {
+          "number": 11,
+          "tick": 3720,
+          "value": 104
+        },
+        {
+          "number": 11,
+          "tick": 3840,
+          "value": 103
+        },
+        {
+          "number": 11,
+          "tick": 3960,
+          "value": 101
+        },
+        {
+          "number": 11,
+          "tick": 4080,
+          "value": 100
+        },
+        {
+          "number": 11,
+          "tick": 4200,
+          "value": 98
+        },
+        {
+          "number": 11,
+          "tick": 4320,
+          "value": 97
+        },
+        {
+          "number": 11,
+          "tick": 4440,
+          "value": 95
+        },
+        {
+          "number": 11,
+          "tick": 4560,
+          "value": 94
+        },
+        {
+          "number": 11,
+          "tick": 4680,
+          "value": 92
+        },
+        {
+          "number": 11,
+          "tick": 4800,
+          "value": 90
+        },
+        {
+          "number": 11,
+          "tick": 4920,
+          "value": 89
+        },
+        {
+          "number": 11,
+          "tick": 5040,
+          "value": 87
+        },
+        {
+          "number": 11,
+          "tick": 5160,
+          "value": 86
+        },
+        {
+          "number": 11,
+          "tick": 5280,
+          "value": 84
+        },
+        {
+          "number": 11,
+          "tick": 5400,
+          "value": 83
+        },
+        {
+          "number": 11,
+          "tick": 5520,
+          "value": 81
+        },
+        {
+          "number": 11,
+          "tick": 5640,
+          "value": 80
+        },
+        {
+          "number": 11,
+          "tick": 5760,
+          "value": 78
+        },
+        {
+          "number": 11,
+          "tick": 5880,
+          "value": 79
+        },
+        {
+          "number": 11,
+          "tick": 6000,
+          "value": 80
+        },
+        {
+          "number": 11,
+          "tick": 6120,
+          "value": 81
+        },
+        {
+          "number": 11,
+          "tick": 6240,
+          "value": 82
+        },
+        {
+          "number": 11,
+          "tick": 6360,
+          "value": 84
+        },
+        {
+          "number": 11,
+          "tick": 6480,
+          "value": 85
+        },
+        {
+          "number": 11,
+          "tick": 6600,
+          "value": 86
+        },
+        {
+          "number": 11,
+          "tick": 6720,
+          "value": 87
+        },
+        {
+          "number": 11,
+          "tick": 6840,
+          "value": 88
+        },
+        {
+          "number": 11,
+          "tick": 6960,
+          "value": 89
+        },
+        {
+          "number": 11,
+          "tick": 7080,
+          "value": 90
+        },
+        {
+          "number": 11,
+          "tick": 7200,
+          "value": 91
+        },
+        {
+          "number": 11,
+          "tick": 7320,
+          "value": 92
+        },
+        {
+          "number": 11,
+          "tick": 7440,
+          "value": 93
+        },
+        {
+          "number": 11,
+          "tick": 7560,
+          "value": 95
+        },
+        {
+          "number": 11,
+          "tick": 7680,
+          "value": 96
+        },
+        {
+          "number": 11,
+          "tick": 7800,
+          "value": 97
+        },
+        {
+          "number": 11,
+          "tick": 7920,
+          "value": 98
+        },
+        {
+          "number": 11,
+          "tick": 8040,
+          "value": 99
+        },
+        {
+          "number": 11,
+          "tick": 8160,
+          "value": 100
+        },
+        {
+          "number": 11,
+          "tick": 8280,
+          "value": 101
+        },
+        {
+          "number": 11,
+          "tick": 8400,
+          "value": 102
+        },
+        {
+          "number": 11,
+          "tick": 8520,
+          "value": 103
+        },
+        {
+          "number": 11,
+          "tick": 8640,
+          "value": 104
+        },
+        {
+          "number": 11,
+          "tick": 8760,
+          "value": 106
+        },
+        {
+          "number": 11,
+          "tick": 8880,
+          "value": 107
+        },
+        {
+          "number": 11,
+          "tick": 9000,
+          "value": 108
+        },
+        {
+          "number": 11,
+          "tick": 9120,
+          "value": 109
+        },
+        {
+          "number": 11,
+          "tick": 9240,
+          "value": 110
+        },
+        {
+          "number": 11,
+          "tick": 9360,
+          "value": 111
+        },
+        {
+          "number": 11,
+          "tick": 9480,
+          "value": 108
+        },
+        {
+          "number": 11,
+          "tick": 9600,
+          "value": 104
+        },
+        {
+          "number": 11,
+          "tick": 9720,
+          "value": 101
+        },
+        {
+          "number": 11,
+          "tick": 9840,
+          "value": 97
+        },
+        {
+          "number": 11,
+          "tick": 9960,
+          "value": 94
+        },
+        {
+          "number": 11,
+          "tick": 10080,
+          "value": 90
+        },
+        {
+          "number": 11,
+          "tick": 10200,
+          "value": 87
+        },
+        {
+          "number": 11,
+          "tick": 10320,
+          "value": 83
+        },
+        {
+          "number": 11,
+          "tick": 10440,
+          "value": 80
+        },
+        {
+          "number": 11,
+          "tick": 10560,
+          "value": 76
+        },
+        {
+          "number": 11,
+          "tick": 10680,
+          "value": 73
+        },
+        {
+          "number": 11,
+          "tick": 10800,
+          "value": 69
+        },
+        {
+          "number": 11,
+          "tick": 10920,
+          "value": 66
+        },
+        {
+          "number": 11,
+          "tick": 11040,
+          "value": 62
+        },
+        {
+          "number": 11,
+          "tick": 11160,
+          "value": 59
+        },
+        {
+          "number": 11,
+          "tick": 11280,
+          "value": 55
+        }
+      ],
+      "effects": [],
+      "id": "vc",
+      "mute": false,
+      "name": "Cello",
+      "notes": [
+        {
+          "articulation": "tenuto",
+          "duration": 1320,
+          "id": "vc-1-1",
+          "pitch": 50,
+          "start": 0,
+          "velocity": 54
+        },
+        {
+          "articulation": "tenuto",
+          "duration": 1320,
+          "id": "vc-2-1",
+          "pitch": 41,
+          "start": 1440,
+          "velocity": 48
+        },
+        {
+          "articulation": "tenuto",
+          "duration": 1320,
+          "id": "vc-3-1",
+          "pitch": 43,
+          "start": 2880,
+          "velocity": 54
+        },
+        {
+          "articulation": "tenuto",
+          "duration": 1320,
+          "id": "vc-4-1",
+          "pitch": 45,
+          "start": 4320,
+          "velocity": 48
+        },
+        {
+          "articulation": "tenuto",
+          "duration": 1320,
+          "id": "vc-5-1",
+          "pitch": 50,
+          "start": 5760,
+          "velocity": 54
+        },
+        {
+          "articulation": "tenuto",
+          "duration": 1320,
+          "id": "vc-6-1",
+          "pitch": 48,
+          "start": 7200,
+          "velocity": 48
+        },
+        {
+          "articulation": "tenuto",
+          "duration": 1320,
+          "id": "vc-7-1",
+          "pitch": 43,
+          "start": 8640,
+          "velocity": 54
+        },
+        {
+          "articulation": "tenuto",
+          "duration": 1160,
+          "id": "vc-8-1",
+          "pitch": 45,
+          "start": 10080,
+          "velocity": 48
+        }
+      ],
+      "pan": 0.22,
+      "program": 42,
+      "reverb": 0.28,
+      "solo": false,
+      "volume": 0.89
+    }
+  ]
+}

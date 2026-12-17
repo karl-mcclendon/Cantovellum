@@ -1,0 +1,24 @@
+.DS_Store
+.build/
+.swiftpm/
+.rumdl_cache/
+dist/
+DerivedData/
+xcuserdata/
+.env
+.env.*
+*.p8
+*.p12
+*.key
+*.pem
+*.mobileprovision
+*.provisionprofile
+*.canto
+*.wav
+*.mid
+*.midi
+*.musicxml
+!/Examples/Brookwake.canto
+!/Examples/Lamps in the Bracken.canto
+!/Examples/Undertow.canto
+!/Examples/Waterside.canto

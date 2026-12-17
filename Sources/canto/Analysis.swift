@@ -1,0 +1,112 @@
+import Foundation
+import ScoreCore
+
+struct Selection {
+    let score: Score
+    let ticks: Range<Int>
+
+    static func noteOrder(_ lhs: Note, _ rhs: Note) -> Bool {
+        (lhs.start, lhs.pitch, lhs.id) < (rhs.start, rhs.pitch, rhs.id)
+    }
+
+    static func barRange(_ text: String, in score: Score) throws -> Range<Int> {
+        let bounds = text.split(separator: "-", omittingEmptySubsequences: false)
+        guard (1...2).contains(bounds.count), let first = Int(bounds[0]), let last = Int(bounds[bounds.count - 1]),
+              first >= 1, first <= last, last <= score.bars else {
+            throw Failure("Use --bars A or --bars A-B within 1...\(score.bars)")
+        }
+        return (first - 1) * score.ticksPerBar ..< last * score.ticksPerBar
+    }
+
+    func openingControls(from source: Score) -> JSON {
+        let selected = Set(score.tracks.map(\.id))
+        var controls: JSON = [:]
+        for track in source.tracks where selected.contains(track.id) {
+            var previous: [Int: Control] = [:]
+            for point in track.controls where point.tick < ticks.lowerBound {
+                if let old = previous[point.number], old.tick > point.tick { continue }
+                previous[point.number] = point
+            }
+            var values: JSON = [:]
+            for (number, event) in previous {
+                values[String(number)] = ["tick": event.tick, "value": event.value]
+            }
+            controls[track.id] = values
+        }
+        return controls
+    }
+
+    init(_ source: Score, arguments: JSON) throws {
+        var value = source
+        if let id = arguments["track"] as? String {
+            guard let track = value.tracks.first(where: { $0.id == id }) else {
+                throw Failure("Unknown track \(id)", code: "not_found")
+            }
+            value.tracks = [track]
+        }
+        if let text = arguments["bars"] as? String {
+            let range = try Self.barRange(text, in: source)
+            ticks = range
+            for i in value.tracks.indices {
+                value.tracks[i].notes.removeAll { $0.start >= range.upperBound || $0.start + $0.duration <= range.lowerBound }
+                value.tracks[i].notes.sort(by: Self.noteOrder)
+                value.tracks[i].controls.removeAll { !range.contains($0.tick) }
+                value.tracks[i].controls.sort { ($0.tick, $0.number) < ($1.tick, $1.number) }
+            }
+            value.markers.removeAll {
+                !range.contains($0.tick) && !($0.tick == source.lengthTicks && range.upperBound == source.lengthTicks)
+            }
+        } else {
+            ticks = 0..<source.lengthTicks
+        }
+        score = value
+    }
+
+    private static let ranges: [Int: ClosedRange<Int>] = [
+        40: 55...103, 41: 48...91, 42: 36...84, 43: 28...67, 46: 24...103, 47: 38...57,
+        56: 52...82, 57: 40...72, 58: 28...65, 59: 52...82, 60: 34...77,
+        64: 56...88, 65: 49...81, 66: 44...76, 67: 36...69, 68: 58...91, 69: 52...81,
+        70: 34...75, 71: 50...94, 72: 74...108, 73: 60...96
+    ]
+
+    var analysis: JSON {
+        var warnings: [JSON] = []
+        var tracks: [JSON] = []
+        for track in score.tracks {
+            let notes = track.notes.sorted(by: Self.noteOrder)
+            let ends = notes.map { $0.start + $0.duration }.sorted()
+            let range = Self.ranges[track.program]
+            var last: [Int: Note] = [:]
+            var ended = 0, peak = 0
+            var firstCollision: Int?
+            for (index, note) in notes.enumerated() {
+                while ended < ends.count && ends[ended] <= note.start { ended += 1 }
+                let voices = index + 1 - ended
+                if voices > 1, firstCollision == nil { firstCollision = note.start }
+                peak = max(peak, voices)
+                if let range, !range.contains(note.pitch) {
+                    warnings.append(["code": "range", "track": track.id, "note": note.id,
+                                     "pitch": score.pitchName(note.pitch), "tick": note.start])
+                }
+                if let previous = last[note.pitch], previous.start + previous.duration > note.start {
+                    warnings.append(["code": "unison_overlap", "track": track.id, "note": note.id,
+                                     "previous": previous.id, "tick": note.start])
+                    if previous.start + previous.duration >= note.start + note.duration { continue }
+                }
+                last[note.pitch] = note
+            }
+            if (56...60).contains(track.program) || (64...79).contains(track.program), let tick = firstCollision {
+                let ids = notes.prefix { $0.start <= tick }.filter { $0.start + $0.duration > tick }.map(\.id)
+                warnings.append(["code": "multiple_voices", "track": track.id, "peakVoices": peak,
+                                 "tick": tick, "bar": tick / score.ticksPerBar + 1, "noteIDs": ids])
+            }
+            var item: JSON = ["id": track.id, "name": track.name, "notes": notes.count, "peakVoices": peak]
+            if let range { item["suggestedRange"] = [score.pitchName(range.lowerBound), score.pitchName(range.upperBound)] }
+            if let low = notes.map(\.pitch).min(), let high = notes.map(\.pitch).max() {
+                item["range"] = [score.pitchName(low), score.pitchName(high)]
+            }
+            tracks.append(item)
+        }
+        return ["tracks": tracks, "warnings": warnings]
+    }
+}

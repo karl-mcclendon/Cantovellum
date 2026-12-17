@@ -1,0 +1,45 @@
+# Publishing the source preview
+
+## Before publishing
+
+- [ ] Confirm the GitHub owner and repository name. Check the Cantovellum
+  name and icon for brand conflicts.
+- [ ] Verify rights to the code, documentation, artwork, screenshots and
+  music under the [project terms](../LICENSING.md). Review any employer,
+  former employer or client agreements and the sources of third-party
+  and AI-generated material.
+- [ ] Check `git var GIT_AUTHOR_IDENT` and `git var GIT_COMMITTER_IDENT`
+  before committing. For email privacy, use a [GitHub no-reply address][email]
+  in this repository. Review existing commits with `git log --format=fuller`
+  for names, addresses and messages that would become public.
+- [ ] Inspect `./scripts/check-public-source.zsh --list` and review the
+  files and history for secrets, personal paths, private scores, plug-in
+  state and samples. Check screenshots and logs manually. Run `make ci`
+  on the revision to publish and review the results.
+- [ ] If offering a source ZIP, run `make source-archive` in a clean checkout.
+  It packages the working tree. Inspect `dist/Cantovellum-source.zip` and
+  run `(cd dist && shasum -a 256 -c Cantovellum-source.zip.sha256)` before
+  sharing the ZIP and its `.sha256` file.
+
+## On GitHub
+
+- [ ] Set `main` as the default branch. Enable Issues for bug reports and
+  feature requests. Verify the forms and [contribution guide](../CONTRIBUTING.md).
+  Enable Discussions only if someone will moderate them.
+- [ ] Enable [private vulnerability reporting][reports] as soon as the
+  repository is public. Check the [reporting instructions](../SECURITY.md)
+  and subscribe to security alerts.
+- [ ] If accepting tips, activate GitHub Sponsors or Ko-fi first. Add the
+  verified account handle under `github` or `ko_fi` in
+  [`.github/FUNDING.yml`][funding] on `main`. Verify the Sponsor button's
+  destination. Keep tips voluntary, with no commitments for support,
+  features or delivery dates.
+
+## Binary distribution
+
+Keep local builds and renders out of the source release. Follow the
+[binary release checklist](RELEASE.md) before distributing the app or CLI.
+
+[email]: https://docs.github.com/en/account-and-profile/how-tos/email-preferences/setting-your-commit-email-address
+[reports]: https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository
+[funding]: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/displaying-a-sponsor-button-in-your-repository

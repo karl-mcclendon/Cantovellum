@@ -1,0 +1,482 @@
+import Orchestra
+import SwiftUI
+import ScoreCore
+
+private struct MasterMeterView: View {
+    @ObservedObject var meter: MasterMeter
+
+    var body: some View {
+        VStack(spacing: 3) {
+            channel("L", meter.levels.left)
+            channel("R", meter.levels.right)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 38)
+        .background(Color(red: 0.055, green: 0.080, blue: 0.096), in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.black.opacity(0.8)))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Stereo master output")
+        .accessibilityValue(readout)
+        .help("Master sample peaks in dBFS\n\(readout)")
+    }
+
+    private func channel(_ name: String, _ level: MeterLevels.Channel) -> some View {
+        let fill = CGFloat(min(1, max(0, ((level.dbFS ?? -60) + 60) / 60)))
+        return HStack(spacing: 5) {
+            Text(name).foregroundStyle(Color.studioAccent)
+            ZStack(alignment: .leading) {
+                Color.white.opacity(0.10)
+                LinearGradient(stops: [
+                    .init(color: .mint, location: 0),
+                    .init(color: .green, location: 0.75),
+                    .init(color: .yellow, location: 0.84),
+                    .init(color: .orange, location: 1)
+                ], startPoint: .leading, endPoint: .trailing)
+                .mask(alignment: .leading) { Rectangle().frame(width: 86 * fill) }
+                HStack(spacing: 0) {
+                    ForEach(1..<20, id: \.self) { _ in
+                        Spacer(minLength: 0)
+                        Color.black.opacity(0.55).frame(width: 1)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            .frame(width: 86, height: 7)
+            .clipShape(RoundedRectangle(cornerRadius: 1.5))
+            Text(level.clipped ? "CLIP" : level.dbFS.map { String(format: "%.1f", $0) } ?? "−∞")
+                .foregroundStyle(level.clipped ? Color.red : Color.white.opacity(0.85))
+                .frame(width: 32, alignment: .trailing)
+        }
+        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+    }
+
+    private var readout: String {
+        func description(_ level: MeterLevels.Channel) -> String {
+            let value = level.dbFS.map { String(format: "%.1f dBFS", $0) } ?? "below −60 dBFS"
+            return level.clipped ? value + ", clipped" : value
+        }
+        return "Left \(description(meter.levels.left)), right \(description(meter.levels.right))"
+    }
+}
+
+struct StudioView: View {
+    @EnvironmentObject private var workspace: Workspace
+
+    var body: some View {
+        GeometryReader { geometry in
+            VStack(spacing: 0) {
+                TransportBar(showMeter: geometry.size.width >= 1060)
+                if workspace.showTimeline {
+                    Timeline()
+                        .frame(height: min(geometry.size.height * 0.225,
+                                           22 + 24 * CGFloat(min(7, max(1, workspace.score.tracks.count)))))
+                    Divider()
+                }
+                EditorBar()
+                Divider()
+                HStack(spacing: 0) {
+                    Group {
+                        switch workspace.panel {
+                        case .score: ScoreView()
+                        case .pianoRoll: PianoRollView()
+                        case .mixer: MixerView()
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+                    if workspace.showInspector {
+                        Divider()
+                        InspectorView()
+                            .frame(width: 280)
+                            .frame(maxHeight: .infinity)
+                            .background(Color.studioPanel)
+                    }
+                }
+                Divider()
+                StatusStrip()
+            }
+            .background(Color.studioBase)
+        }
+        .sheet(isPresented: $workspace.showSettings) {
+            ScoreSettings(title: workspace.score.title, bars: String(workspace.score.bars))
+                .environmentObject(workspace)
+        }
+        .sheet(isPresented: $workspace.showComposition) {
+            CompositionView().environmentObject(workspace)
+        }
+        .tint(Color.studioAccent)
+        .preferredColorScheme(.dark)
+    }
+}
+
+private struct StudioButton: ButtonStyle {
+    var color: Color?
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(color == nil ? Color.white.opacity(0.9) : Color.studioBase)
+            .background((color ?? .studioRaised).gradient, in: RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.white.opacity(0.09)))
+            .shadow(color: .black.opacity(0.25), radius: 1, y: 1)
+            .brightness(configuration.isPressed ? -0.17 : 0)
+    }
+}
+
+private struct ControlButton: View {
+    let icon: String
+    let hint: String
+    var active: Color?
+    var width: CGFloat = 32
+    var enabled = true
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon).frame(width: width, height: 31).contentShape(Rectangle())
+        }
+        .buttonStyle(StudioButton(color: active))
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.4)
+        .help(hint)
+        .accessibilityLabel(hint)
+    }
+}
+
+private struct TransportBar: View {
+    let showMeter: Bool
+    @EnvironmentObject private var w: Workspace
+
+    var body: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 3) {
+                ControlButton(icon: "rectangle.topthird.inset.filled", hint: "Show arrangement  ⌘T",
+                              active: w.showTimeline ? .studioAccent : nil) { w.showTimeline.toggle() }
+                ControlButton(icon: "arrow.uturn.backward", hint: "Undo  ⌘Z", enabled: w.undoName != nil, action: w.undo)
+                ControlButton(icon: "arrow.uturn.forward", hint: "Redo  ⇧⌘Z", enabled: w.redoName != nil, action: w.redo)
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: 3) {
+                ControlButton(icon: "backward.end.fill", hint: "Go to beginning") { w.seek(to: 0) }
+                ControlButton(icon: "stop.fill", hint: "Stop and rewind  ↩", action: w.stop)
+                ControlButton(icon: w.isPlaying || w.isLoading ? "pause.fill" : "play.fill",
+                              hint: "Play or pause  Space", active: w.isPlaying ? .mint : nil, width: 44,
+                              action: w.togglePlayback)
+                ControlButton(icon: "repeat", hint: "Cycle  C", active: w.score.loopEnabled ? .studioLoop : nil,
+                              action: w.toggleLoop)
+            }
+            LCD()
+            Spacer(minLength: 0)
+            if showMeter { MasterMeterView(meter: w.conductor.meter) }
+            ViewThatFits(in: .horizontal) {
+                Button { w.export(.wav) } label: {
+                    Label("Bounce", systemImage: "waveform").padding(.horizontal, 10).frame(height: 31)
+                }
+                .buttonStyle(StudioButton())
+                .disabled(w.renderJob != nil)
+                ControlButton(icon: "waveform", hint: "Bounce WAV  ⌘B", enabled: w.renderJob == nil) { w.export(.wav) }
+            }
+            .help("Bounce WAV  ⌘B")
+            ControlButton(icon: "sidebar.right", hint: "Show inspector  ⌘I",
+                          active: w.showInspector ? .studioAccent : nil) { w.showInspector.toggle() }
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 68)
+        .background(LinearGradient(colors: [.studioRaised, .studioPanel], startPoint: .top, endPoint: .bottom))
+        .overlay(alignment: .bottom) { Color.black.opacity(0.55).frame(height: 1) }
+    }
+}
+
+private struct LCD: View {
+    @EnvironmentObject private var w: Workspace
+    @State private var editTime = false
+    @State private var editTempo = false
+    @State private var editMeter = false
+    @State private var editKey = false
+
+    private var time: String {
+        let bar = w.score.ticksPerBar
+        let beat = Score.ppq * 4 / w.score.denominator
+        return String(format: "%03d %02d %03d", w.playhead / bar + 1, w.playhead % bar / beat + 1, w.playhead % beat)
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button { editTime = true } label: {
+                readout("BAR   BEAT   TICK", time, width: 149)
+            }
+            .popover(isPresented: $editTime) {
+                VStack(alignment: .leading) {
+                    Text("Playhead").font(.headline)
+                    Slider(value: Binding(get: { Double(w.playhead) }, set: { w.seek(to: Int($0)) }),
+                           in: 0...Double(w.score.lengthTicks))
+                    Text(time).monospacedDigit()
+                }.frame(width: 275).padding()
+            }
+            .help("Scrub the playhead")
+            separator
+            Button { editTempo = true } label: {
+                readout("TEMPO", w.score.tempo.formatted(.number.precision(.fractionLength(0...2))), width: 86)
+            }
+            .popover(isPresented: $editTempo) { TempoEntry(tempo: w.score.tempo) }
+            .help("Change tempo in quarter notes per minute")
+            separator
+            Button { editMeter = true } label: {
+                readout("METER", "\(w.score.numerator)/\(w.score.denominator)", width: 70)
+            }
+            .popover(isPresented: $editMeter) { MeterEntry(top: w.score.numerator, bottom: w.score.denominator) }
+            .help("Change the time signature")
+            separator
+            Button { editKey = true } label: {
+                readout("KEY", w.score.keyLabel, width: 62)
+            }
+            .popover(isPresented: $editKey) { KeyEntry() }
+            .help("Set the key signature and mode")
+        }
+        .buttonStyle(.plain)
+        .frame(height: 50)
+        .background(Color(red: 0.055, green: 0.080, blue: 0.096), in: RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.black.opacity(0.85), lineWidth: 1.5))
+        .shadow(color: .white.opacity(0.15), radius: 0.4, y: 1)
+    }
+
+    private var separator: some View { Color.studioAccent.opacity(0.2).frame(width: 1, height: 35) }
+
+    private func readout(_ label: String, _ value: String, width: CGFloat) -> some View {
+        VStack(spacing: 2) {
+            Text(label).font(.system(size: 9, weight: .semibold)).tracking(1).foregroundStyle(Color.studioAccent.opacity(0.8))
+            Text(value).font(.system(size: 20, weight: .medium, design: .monospaced))
+                .lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(Color(red: 0.77, green: 0.94, blue: 1))
+        }
+        .frame(width: width, height: 46)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+extension Score {
+    static func keyName(_ fifths: Int, mode: Tonality) -> String {
+        let names = mode == .major
+            ? ["C♭", "G♭", "D♭", "A♭", "E♭", "B♭", "F", "C", "G", "D", "A", "E", "B", "F♯", "C♯"]
+            : ["A♭", "E♭", "B♭", "F", "C", "G", "D", "A", "E", "B", "F♯", "C♯", "G♯", "D♯", "A♯"]
+        return names[fifths + 7]
+    }
+
+    var keyLabel: String { Score.keyName(key, mode: mode) + (mode == .minor ? "m" : "") }
+}
+
+private struct KeyEntry: View {
+    @EnvironmentObject private var w: Workspace
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Tonality.allCases, id: \.self) { mode in
+                Text(mode.rawValue.capitalized).font(.headline)
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(40)), count: 5)) {
+                    ForEach(-7...7, id: \.self) { fifths in
+                        let active = w.score.mode == mode && w.score.key == fifths
+                        Button {
+                            w.edit("Change Key") { score in
+                                score.key = fifths
+                                score.mode = mode
+                            }
+                            dismiss()
+                        } label: {
+                            Text(Score.keyName(fifths, mode: mode)).frame(width: 40, height: 24)
+                                .foregroundStyle(active ? Color.studioBase : .white)
+                                .background(active ? Color.studioAccent : .studioRaised, in: RoundedRectangle(cornerRadius: 4))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(Score.keyName(fifths, mode: mode)) \(mode.rawValue)")
+                    }
+                }
+            }
+        }
+        .frame(width: 232).padding()
+    }
+}
+
+private struct TempoEntry: View {
+    @EnvironmentObject private var w: Workspace
+    @Environment(\.dismiss) private var dismiss
+    @State var tempo: Double
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Tempo").font(.headline)
+            HStack {
+                TextField("Quarter notes per minute", value: $tempo, format: .number)
+                    .frame(width: 80)
+                    .onSubmit(apply)
+                Stepper("BPM", value: $tempo, in: 20...400)
+                Spacer()
+                Button("Set", action: apply).keyboardShortcut(.defaultAction)
+            }
+            Slider(value: $tempo, in: 20...400, step: 1)
+        }
+        .frame(width: 236).padding()
+    }
+
+    private func apply() {
+        w.edit("Change Tempo") { $0.tempo = min(400, max(20, tempo)) }
+        dismiss()
+    }
+}
+
+private struct MeterEntry: View {
+    @EnvironmentObject private var w: Workspace
+    @Environment(\.dismiss) private var dismiss
+    @State var top: Int
+    @State var bottom: Int
+
+    var body: some View {
+        HStack {
+            Stepper("\(top)", value: $top, in: 1...32)
+            Text("/")
+            Picker("Beat unit", selection: $bottom) {
+                ForEach([1, 2, 4, 8, 16, 32, 64], id: \.self) { Text("\($0)").tag($0) }
+            }.labelsHidden().frame(width: 70)
+            Button("Set") {
+                w.edit("Change Meter") { score in
+                    let full = score.loopEnd == score.lengthTicks
+                    score.numerator = top
+                    score.denominator = bottom
+                    if full { score.loopEnd = score.lengthTicks }
+                }
+                dismiss()
+            }
+            .keyboardShortcut(.defaultAction)
+        }
+        .fixedSize()
+        .padding()
+    }
+}
+
+private struct EditorBar: View {
+    @EnvironmentObject private var w: Workspace
+    private let tools = ["cursorarrow", "pencil", "eraser"]
+    private let hints = ["Select and move  V", "Draw notes  P", "Erase notes  E"]
+    private let lengths = [(1920, "1/1"), (960, "1/2"), (480, "1/4"), (240, "1/8"), (120, "1/16"),
+                           (60, "1/32"), (320, "1/4 T"), (160, "1/8 T"), (80, "1/16 T")]
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Picker("Editor", selection: $w.panel) {
+                ForEach(EditorPanel.allCases, id: \.self) { panel in Text(panel.rawValue).tag(panel) }
+            }
+            .labelsHidden()
+            .frame(width: 224)
+            .help("Score  ⌘1    Piano Roll  ⌘2    Mixer  ⌘3")
+            if w.panel != .mixer {
+                Divider().frame(height: 20)
+                Picker("Editing tool", selection: $w.tool) {
+                    ForEach(EditorTool.allCases.indices, id: \.self) { i in
+                        Image(systemName: tools[i]).accessibilityLabel(hints[i])
+                            .tag(EditorTool.allCases[i])
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 111)
+                .help(hints.joined(separator: "    "))
+                HStack(spacing: 5) {
+                    Text("Grid & Length").foregroundStyle(.secondary)
+                    Picker("Snap and note duration", selection: $w.snap) {
+                        ForEach(lengths, id: \.0) { value, label in Text(label).tag(value) }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(width: 80)
+                }
+                .help("Grid and note length  1–6    T indicates triplets")
+                StepControl()
+                Spacer(minLength: 2)
+                ViewThatFits(in: .horizontal) {
+                    Button("Expression & Markers", systemImage: "slider.horizontal.3") { w.showComposition = true }
+                        .labelStyle(.titleAndIcon).fixedSize()
+                    Button { w.showComposition = true } label: { Image(systemName: "slider.horizontal.3") }
+                }
+                .help("Expression & Markers  ⌘E")
+                .accessibilityLabel("Expression & Markers")
+                Button { w.followPlayhead.toggle() } label: {
+                    Image(systemName: "arrow.right.to.line").foregroundStyle(w.followPlayhead ? Color.studioAccent : Color.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Follow playhead  ⇧⌘F")
+                .accessibilityLabel("Follow playhead")
+                HStack(spacing: 5) {
+                    Image(systemName: "minus.magnifyingglass").foregroundStyle(.secondary)
+                    Slider(value: $w.zoom, in: 0.5...2, step: 0.05).frame(minWidth: 55, idealWidth: 100, maxWidth: 100)
+                        .accessibilityLabel("Editor zoom")
+                    Button("\(Int((w.zoom * 100).rounded()))%") { w.zoom = 1 }
+                        .frame(width: 37).monospacedDigit().buttonStyle(.plain)
+                        .help("Reset zoom  ⌘0")
+                }
+            } else {
+                Spacer()
+                Button("Add Part", systemImage: "plus", action: w.addTrack)
+            }
+        }
+        .pickerStyle(.segmented)
+        .font(.system(size: 12, weight: .medium))
+        .controlSize(.small)
+        .padding(.horizontal, 12)
+        .frame(height: 38)
+        .background(Color.studioPanel)
+    }
+}
+
+private struct StatusStrip: View {
+    @EnvironmentObject private var w: Workspace
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if let warning = w.diskWarning {
+                Label(warning.rawValue, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.studioLoop)
+                Button("Save As…") { w.save(as: true) }
+                Button(warning == .plugins ? "Review…" : "Reload") { w.reload(review: warning == .plugins) }
+            } else if let job = w.renderJob {
+                ProgressView().controlSize(.mini)
+                Text("Exporting \(job)")
+            } else if w.isLoading {
+                ProgressView().controlSize(.mini)
+                Text("Loading instruments…")
+            } else if let notice = w.notice {
+                Text(notice).foregroundStyle(Color.studioAccent)
+            } else if w.stepSource == .keyboard {
+                Text("Step   C\(w.stepOctave)").foregroundStyle(Color.studioAccent)
+                Text("A W S E D F T G Y H U J K     Z / X   Octave     R   Rest     Esc   Exit")
+            } else if case .midi(let device) = w.stepSource {
+                Text("Step   \(device.name)").foregroundStyle(Color.studioAccent)
+                Text("Release notes to advance     Esc   Exit")
+            } else if w.panel != .mixer && w.selectedTrack?.notes.isEmpty == true {
+                Text(w.tool == .pencil ? "Click to enter a note. Drag to set its length." : "Double-click to add a note or press P to draw.")
+                    .foregroundStyle(Color.studioAccent)
+                Text("1–6  Length       V  Select       Space  Play")
+            } else if !w.selectedNoteIDs.isEmpty {
+                Text("\(w.selectedNoteIDs.count) selected")
+                Text("← → Move   ↑ ↓ Transpose   ⇧ Coarse   ⌫ Delete")
+            } else {
+                Text("Space  Play / Pause      ↩  Stop      C  Cycle")
+                if w.panel != .mixer { Text("V  Select      P  Draw      E  Erase") }
+            }
+            Spacer(minLength: 8)
+            Button("\(w.score.bars) bars") { w.showSettings = true }
+                .buttonStyle(.plain).foregroundStyle(Color.studioAccent)
+                .help("Score settings  ⌘,")
+            Text("\(w.score.tracks.count) parts")
+            if let url = w.fileURL {
+                Label("Rev \(w.score.revision)", systemImage: "doc")
+                    .help("\(url.path)  •  Last saved revision \(w.score.revision)")
+            }
+            if w.isDirty { Text("Unsaved").foregroundStyle(Color.studioLoop) }
+        }
+        .font(.system(size: 11).monospacedDigit())
+        .foregroundStyle(.secondary)
+        .controlSize(.mini)
+        .lineLimit(1)
+        .padding(.horizontal, 12)
+        .frame(height: 25)
+        .background(Color.studioPanel)
+    }
+}

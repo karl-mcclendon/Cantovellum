@@ -1,0 +1,29 @@
+[
+  {"op":"score.set","title":"Canon for three strings","bars":4,"tempo":108,"key":-1,"mode":"minor"},
+  {"op":"track.add","id":"lead","name":"Violin","program":"Violin","pan":-0.35},
+  {"op":"track.add","id":"echo","name":"Viola","program":"Viola","pan":0.35},
+  {"op":"track.add","id":"bass","name":"Cello","program":"Cello","volume":0.65},
+  {"op":"marker.set","tick":"1:1:0","name":"Subject"},
+  {"op":"marker.set","tick":"3:1:0","name":"Answer"},
+  {"op":"motif.define","id":"subject","name":"D minor","notes":[
+    {"pitch":"D5","start":0,"duration":480,"velocity":"mf","articulation":"tenuto"},
+    {"pitch":"F5","start":480,"duration":240,"velocity":"mp"},
+    {"pitch":"E5","start":720,"duration":240,"velocity":"mp"},
+    {"pitch":"A5","start":960,"duration":720,"velocity":"f","articulation":"accent"},
+    {"pitch":"G5","start":1680,"duration":240,"velocity":"mp"}
+  ]},
+  {"op":"motif.place","id":"subject","track":"lead","start":"1:1:0","count":2},
+  {"op":"motif.place","id":"subject","track":"lead","start":"3:1:0","retrograde":true},
+  {"op":"motif.place","id":"subject","track":"echo","start":"2:1:0","transpose":-12,"stretch":2,"velocity":"mp"},
+  {"op":"notes.add","track":"bass","notes":[
+    {"pitch":"D3","start":0,"duration":1920,"velocity":"mp"},
+    {"pitch":"Bb2","start":"2:1:0","duration":1920,"velocity":"mp"},
+    {"pitch":"A2","start":"3:1:0","duration":1920,"velocity":"mf"},
+    {"pitch":"D3","start":"4:1:0","duration":1680,"velocity":"p"}
+  ]},
+  {"op":"note.add","track":"lead","id":"cadence","pitch":"D5","start":"4:1:0","duration":1680,"velocity":"p"},
+  {"op":"note.add","track":"echo","pitch":"F4","start":"4:1:0","duration":1680,"velocity":"p"},
+  {"op":"cc.ramp","track":"lead","number":11,"start":"1:1:0","end":"3:1:0","from":68,"to":118,"step":120},
+  {"op":"cc.set","track":"lead","number":11,"tick":"4:1:0","value":74},
+  {"op":"loop.set","start":"1:1:0","end":"5:1:0","enabled":true}
+]

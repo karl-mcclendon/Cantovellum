@@ -1,0 +1,331 @@
+import AppKit
+import Combine
+import ScoreCore
+import SwiftUI
+
+@main
+@MainActor
+final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
+    private let workspace = Workspace()
+    private var window: EditorWindow?
+    private var fileMonitor: AnyCancellable?
+    private var titleMonitor: AnyCancellable?
+    private let recent = NSMenu(title: "Open Recent")
+    private var openedFromFinder = false
+    private var allowedToClose = false
+
+    static func main() {
+        let app = NSApplication.shared
+        let controller = ApplicationController()
+        app.setActivationPolicy(.regular)
+        app.delegate = controller
+        withExtendedLifetime(controller) { app.run() }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        installMenu()
+        let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1400, height: 900)
+        let frame = NSRect(x: 0, y: 0, width: min(1510, visible.width - 40), height: min(960, visible.height - 70))
+        let window = EditorWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                                  backing: .buffered, defer: false)
+        self.window = window
+        window.workspace = workspace
+        workspace.stepInputFocused = { [weak window] in
+            guard let window else { return false }
+            return NSApp.isActive && window.isKeyWindow && window.attachedSheet == nil
+                && !(window.firstResponder is NSTextView) && NSApp.modalWindow == nil
+        }
+        window.delegate = self
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentMinSize = NSSize(width: 900, height: 580)
+        workspace.showTimeline = frame.height >= 800
+        window.contentView = NSHostingView(rootView: StudioView().environmentObject(workspace))
+        window.center()
+        window.setFrameAutosaveName("CantovellumEditor")
+        titleMonitor = Publishers.CombineLatest3(workspace.$fileURL, workspace.$isDirty, workspace.$score.map(\.title).removeDuplicates())
+            .sink { [weak window] url, dirty, title in
+                window?.title = title + " — Cantovellum"
+                window?.representedURL = url
+                window?.isDocumentEdited = dirty
+            }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        if !openedFromFinder, let path = CommandLine.arguments.dropFirst().first(where: {
+            !$0.hasPrefix("-") && ["canto", "mid", "midi", "musicxml", "xml"].contains(URL(fileURLWithPath: $0).pathExtension.lowercased())
+        }) {
+            workspace.open(URL(fileURLWithPath: NSString(string: path).expandingTildeInPath))
+        }
+        fileMonitor = Timer.publish(every: 1, on: .main, in: .default).autoconnect().sink { [weak self] _ in
+            guard let self, NSApp.modalWindow == nil, self.window?.attachedSheet == nil,
+                  !self.workspace.showComposition, !self.workspace.showSettings,
+                  !(self.window?.firstResponder is NSTextView) else { return }
+            self.workspace.checkForChanges()
+        }
+    }
+
+    func application(_ sender: NSApplication, open urls: [URL]) {
+        guard let url = urls.first else { return }
+        openedFromFinder = true
+        workspace.open(url)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if allowedToClose { return .terminateNow }
+        return confirmClose() ? .terminateNow : .terminateCancel
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        workspace.conductor.stop()
+        workspace.closePluginEditors?()
+    }
+
+    private func confirmClose() -> Bool {
+        if let file = workspace.renderJob {
+            workspace.report("Wait until “\(file)” finishes exporting before closing Cantovellum.")
+            return false
+        }
+        return workspace.prepareToReplace()
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        workspace.stepChord = StepChord()
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard confirmClose() else { return false }
+        allowedToClose = true
+        NSApp.terminate(nil)
+        return false
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let documents = NSDocumentController.shared
+        for url in documents.recentDocumentURLs {
+            let item = menu.command(url.lastPathComponent) { [workspace] in workspace.open(url) }
+            item.toolTip = url.path
+        }
+        if menu.items.isEmpty {
+            menu.command("No Recent Scores", enabled: { false }) {}
+        } else {
+            menu.addItem(.separator())
+            menu.command("Clear Menu") { documents.clearRecentDocuments(nil) }
+        }
+    }
+
+    private func installMenu() {
+        let w = workspace
+        let root = NSMenu()
+        let app = root.section("Cantovellum")
+        app.standard("About Cantovellum", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
+        app.addItem(.separator())
+        NSApp.servicesMenu = app.section("Services")
+        app.addItem(.separator())
+        app.standard("Hide Cantovellum", #selector(NSApplication.hide(_:)), "h")
+        app.standard("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option])
+        app.standard("Show All", #selector(NSApplication.unhideAllApplications(_:)))
+        app.addItem(.separator())
+        app.standard("Quit Cantovellum", #selector(NSApplication.terminate(_:)), "q")
+
+        let file = root.section("File")
+        file.command("New Score", "n") { w.newProject() }
+        file.command("New Score with Current Ensemble", "n", [.command, .shift],
+                     enabled: { !w.score.tracks.isEmpty }) { w.newFromEnsemble() }
+        file.command("Open Demo Score") { w.newProject(demo: true) }
+        file.command("Open…", "o") { w.chooseProject() }
+        recent.delegate = self
+        file.addItem(withTitle: recent.title, action: nil, keyEquivalent: "").submenu = recent
+        file.command("Import MIDI or MusicXML…", "i", [.command, .shift]) { w.chooseProject(importing: true) }
+        file.addItem(.separator())
+        file.command("Score Settings…", ",", enabled: { !w.showComposition && !w.showSettings }) { w.showSettings = true }
+        file.standard("Close", #selector(NSWindow.performClose(_:)), "w")
+        file.command("Save", "s") { w.save() }
+        file.command("Save As…", "s", [.command, .shift]) { w.save(as: true) }
+        file.command("Reload from Disk", "r", [.command, .shift], enabled: { w.fileURL != nil }) { w.reload() }
+        file.addItem(.separator())
+        let canExport = { w.renderJob == nil }
+        file.command("Export MIDI…", enabled: canExport) { w.export(.midi) }
+        file.command("Export MusicXML…", enabled: canExport) { w.export(.xml) }
+        file.command("Bounce WAV…", "b", enabled: canExport) { w.export(.wav) }
+        file.command("Bounce Cycle as WAV…", enabled: canExport) { w.export(.wav, loop: true) }
+        file.command("Bounce Selected Part…", enabled: { canExport() && w.selectedTrack != nil }) { w.export(.wav, part: w.selectedTrack) }
+
+        let edit = root.section("Edit")
+        let textView = { NSApp.keyWindow?.firstResponder as? NSTextView }
+        let canEdit = { textView() != nil || !w.selectedNoteIDs.isEmpty }
+        edit.command("Undo", "z", enabled: { textView()?.undoManager?.canUndo == true || w.undoName != nil }) {
+            if let undo = textView()?.undoManager, undo.canUndo { undo.undo() } else { w.undo() }
+        }.label = { w.undoName.map { "Undo " + $0 } ?? "Undo" }
+        edit.command("Redo", "z", [.command, .shift], enabled: { textView()?.undoManager?.canRedo == true || w.redoName != nil }) {
+            if let undo = textView()?.undoManager, undo.canRedo { undo.redo() } else { w.redo() }
+        }.label = { w.redoName.map { "Redo " + $0 } ?? "Redo" }
+        edit.addItem(.separator())
+        let copy = {
+            if let text = textView() { text.copy(nil) } else { w.copySelection() }
+        }
+        edit.command("Cut", "x", enabled: canEdit) {
+            if let text = textView() { text.cut(nil) } else { copy(); w.deleteSelection() }
+        }
+        edit.command("Copy", "c", enabled: canEdit, copy)
+        edit.command("Paste", "v", enabled: { textView() != nil || w.canPaste }) {
+            if let text = textView() { text.paste(nil) } else { w.pasteNotes() }
+        }
+        edit.command("Duplicate Notes", "d", enabled: { !w.selectedNoteIDs.isEmpty }) { w.duplicateSelection() }
+        edit.command("Delete", enabled: canEdit) {
+            if let text = textView() { text.deleteBackward(nil) } else { w.deleteSelection() }
+        }
+        edit.command("Select All", "a") {
+            if let text = textView() { text.selectAll(nil) } else { w.selectedNoteIDs = Set(w.selectedTrack?.notes.map(\.id) ?? []) }
+        }
+        edit.command("Deselect All", "a", [.command, .shift]) { w.selectedNoteIDs = [] }
+        edit.addItem(.separator())
+        edit.command("Add Part", "n", [.command, .option]) { w.addTrack() }
+        edit.command("Remove Selected Part", enabled: { w.selectedTrack != nil }) { w.removeTrack(w.selectedTrackID) }
+
+        edit.command("Step Input", "k", enabled: { w.selectedTrack != nil && !w.showComposition },
+                     checked: { w.stepSource != .off }) { w.toggleStep() }
+        edit.command("Expression & Markers…", "e", enabled: { !w.showComposition && !w.showSettings }) { w.showComposition = true }
+        edit.command("Open Instrument Editor…", "u", enabled: { w.selectedTrack?.instrument != nil }) {
+            if let track = w.selectedTrack { w.editPlugin(in: track) }
+        }
+
+        let play = root.section("Transport")
+        play.command("Play / Pause     Space") { w.togglePlayback() }
+        play.command("Stop and Rewind     Return") { w.stop() }
+        play.command("Previous Bar     [") { w.seek(to: w.playhead - w.score.ticksPerBar) }
+        play.command("Next Bar     ]") { w.seek(to: w.playhead + w.score.ticksPerBar) }
+        play.addItem(.separator())
+        play.command("Cycle", "l", checked: { w.score.loopEnabled }) { w.toggleLoop() }
+        play.command("Cycle Selected Notes", "l", [.command, .shift], enabled: { !w.selectedNoteIDs.isEmpty }) { w.loopSelection() }
+        play.command("Follow Playhead", "f", [.command, .shift], checked: { w.followPlayhead }) { w.followPlayhead.toggle() }
+
+        let view = root.section("View")
+        for (index, panel) in EditorPanel.allCases.enumerated() {
+            view.command(panel.rawValue, String(index + 1), checked: { w.panel == panel }) { w.panel = panel }
+        }
+        view.addItem(.separator())
+        view.command("Arrangement", "t", checked: { w.showTimeline }) { w.showTimeline.toggle() }
+        view.command("Inspector", "i", checked: { w.showInspector }) { w.showInspector.toggle() }
+        view.addItem(.separator())
+        view.command("Zoom In", "=") { w.zoom = min(2, w.zoom + 0.1) }
+        view.command("Zoom Out", "-") { w.zoom = max(0.5, w.zoom - 0.1) }
+        view.command("Actual Size", "0") { w.zoom = 1 }
+        view.addItem(.separator())
+        view.standard("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.control, .command])
+        let windows = root.section("Window")
+        windows.standard("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m")
+        windows.standard("Zoom", #selector(NSWindow.performZoom(_:)))
+        windows.addItem(.separator())
+        windows.standard("Bring All to Front", #selector(NSApplication.arrangeInFront(_:)))
+        NSApp.windowsMenu = windows
+        NSApp.mainMenu = root
+    }
+}
+
+private final class EditorWindow: NSWindow {
+    weak var workspace: Workspace?
+
+    override func sendEvent(_ event: NSEvent) {
+        guard event.type == .keyDown || event.type == .keyUp, let w = workspace, !(firstResponder is NSTextView),
+              event.modifierFlags.intersection([.control, .command, .option]).isEmpty,
+              NSApp.modalWindow == nil, attachedSheet == nil else { return super.sendEvent(event) }
+        if let key = event.charactersIgnoringModifiers?.lowercased(),
+           w.handleStepKey(key, down: event.type == .keyDown, repeating: event.isARepeat) { return }
+        guard event.type == .keyDown else { return super.sendEvent(event) }
+        let shift = event.modifierFlags.contains(.shift)
+        switch event.keyCode {
+        case 49: if !event.isARepeat { w.togglePlayback() }
+        case 36, 76: w.stop()
+        case 51, 117: w.deleteSelection()
+        case 53:
+            if w.stepSource != .off { w.setStepSource(.off) }
+            w.selectedNoteIDs = []
+            w.tool = .pointer
+        case 123, 124, 125, 126:
+            if w.selectedNoteIDs.isEmpty { return super.sendEvent(event) }
+            let x = event.keyCode == 123 ? -1 : event.keyCode == 124 ? 1 : 0
+            let y = event.keyCode == 125 ? -1 : event.keyCode == 126 ? 1 : 0
+            w.moveSelectedNotes(ticks: x * (shift ? w.score.ticksPerBar : w.snap), semitones: y * (shift ? 12 : 1))
+        default:
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "v": w.tool = .pointer
+            case "p": w.tool = .pencil
+            case "e": w.tool = .eraser
+            case "c": w.toggleLoop()
+            case "[": w.seek(to: w.playhead - w.score.ticksPerBar)
+            case "]": w.seek(to: w.playhead + w.score.ticksPerBar)
+            case "1": w.snap = 1920
+            case "2": w.snap = 960
+            case "3": w.snap = 480
+            case "4": w.snap = 240
+            case "5": w.snap = 120
+            case "6": w.snap = 60
+            default: super.sendEvent(event)
+            }
+        }
+    }
+}
+
+private extension Workspace {
+    var noteType: NSPasteboard.PasteboardType { .init("local.cantovellum.notes") }
+    var canPaste: Bool { selectedTrack != nil && NSPasteboard.general.availableType(from: [noteType]) != nil }
+
+    func copySelection() {
+        guard let data = try? JSONEncoder().encode(selectedNotes) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setData(data, forType: noteType)
+    }
+
+    func pasteNotes() {
+        guard let data = NSPasteboard.general.data(forType: noteType),
+              let notes = try? JSONDecoder().decode([Note].self, from: data),
+              notes.allSatisfy({ (0...614_400_000).contains($0.start) && (1...614_400_000).contains($0.duration) })
+        else { return }
+        insert(notes, at: playhead)
+    }
+}
+
+@MainActor
+private final class ActionItem: NSMenuItem, NSMenuItemValidation {
+    var handler: () -> Void = {}
+    var available: () -> Bool = { true }
+    var checked: () -> Bool = { false }
+    var label: (() -> String)?
+
+    @objc func invoke(_ sender: Any?) { handler() }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        state = checked() ? .on : .off
+        if let label { title = label() }
+        return available()
+    }
+}
+
+@MainActor
+private extension NSMenu {
+    func section(_ name: String) -> NSMenu {
+        let menu = NSMenu(title: name)
+        addItem(withTitle: name, action: nil, keyEquivalent: "").submenu = menu
+        return menu
+    }
+
+    func standard(_ title: String, _ action: Selector, _ key: String = "", _ modifiers: NSEvent.ModifierFlags = .command) {
+        addItem(withTitle: title, action: action, keyEquivalent: key).keyEquivalentModifierMask = modifiers
+    }
+
+    @discardableResult
+    func command(_ title: String, _ key: String = "", _ modifiers: NSEvent.ModifierFlags = .command,
+                 enabled: @escaping () -> Bool = { true }, checked: @escaping () -> Bool = { false },
+                 _ run: @escaping () -> Void) -> ActionItem {
+        let item = ActionItem(title: title, action: #selector(ActionItem.invoke(_:)), keyEquivalent: key)
+        item.target = item
+        item.handler = run
+        item.available = enabled
+        item.checked = checked
+        item.keyEquivalentModifierMask = modifiers
+        addItem(item)
+        return item
+    }
+}

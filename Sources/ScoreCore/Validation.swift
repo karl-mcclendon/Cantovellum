@@ -27,7 +27,7 @@ private func checkID(_ id: String, kind: String, seen: inout Set<String>) throws
 
 extension Score {
     public func validate() throws {
-        try require(schemaVersion == 1, "Unsupported project schema \(schemaVersion). Expected version 1.")
+        try require((1...2).contains(schemaVersion), "Unsupported project schema \(schemaVersion). Expected version 1 or 2.")
         try require(id.contains { !$0.isWhitespace }, "Score ID is blank.")
         try require(revision >= 0, "Project revision must be nonnegative.")
         try require((20...400).contains(tempo), "Tempo must be between 20 and 400 BPM.")
@@ -44,12 +44,28 @@ extension Score {
         }
 
         func checkNotes(_ notes: [Note], from part: String, limit: Int, ids: inout Set<String>) throws {
+            var directions = [Int: PlayingDirection]()
             for note in notes {
                 try checkID(note.id, kind: "note", seen: &ids)
                 try require((0...127).contains(note.pitch), "\(part) note \(note.id) needs a MIDI pitch from 0 to 127.")
                 try require((1...127).contains(note.velocity), "\(part) note \(note.id) needs a velocity from 1 to 127.")
                 try require(note.start >= 0 && note.start < limit && note.duration > 0 && note.duration <= limit - note.start,
                             "\(part) note \(note.id) needs a positive duration within ticks 0 through \(limit).")
+                if let spelling = note.spelling {
+                    try require(Pitch.writtenStep(spelling, pitch: note.pitch) != nil,
+                                "\(part) note \(note.id) has a spelling that does not match its pitch.")
+                }
+                if let direction = note.direction,
+                   let previous = directions.updateValue(direction, forKey: note.start), previous != direction {
+                    throw ScoreError.invalid("\(part) has both pizzicato and arco at tick \(note.start). Choose one direction for the chord or clear the direction on note \(note.id).")
+                }
+                let marks = note.marks
+                try require(marks.count <= Articulation.allCases.count && Set(marks).count == marks.count &&
+                            !marks.contains(.normal) && (marks.isEmpty || note.articulation != .normal),
+                            "\(part) note \(note.id) has invalid or duplicate articulations.")
+            }
+            if let index = Track.brokenTies(notes).first {
+                throw ScoreError.invalid("\(part) note \(notes[index].id) must tie to an adjacent note of the same pitch.")
             }
         }
 
@@ -74,6 +90,11 @@ extension Score {
                             "\(track.name) controller number and value must be between 0 and 127.")
             }
             if let instrument = track.instrument { try instrument.validate() }
+            if let sound = track.sound {
+                try require(track.pin?.instrument == nil && sound.program == track.program,
+                            "\(track.name) has an incompatible or nested sound.")
+                try sound.validate()
+            }
             for effect in track.effects { try effect.validate() }
         }
     }
@@ -84,7 +105,7 @@ extension Plugin {
         code.utf8.count == 4 && code.utf8.allSatisfy { (32...126).contains($0) }
     }
 
-    fileprivate func validate() throws {
+    func validate() throws {
         try require(Self.validCode(type) && Self.validCode(subtype) && Self.validCode(manufacturer),
                     "Audio Unit \(name) needs four printable ASCII characters per component code.")
     }

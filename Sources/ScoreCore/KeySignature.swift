@@ -64,3 +64,39 @@ extension Score {
     public var keySignature: KeySignature { KeySignature(key, mode: mode) }
     public func pitchName(_ midi: Int) -> String { keySignature.name(midi, unicode: false) }
 }
+
+extension Pitch {
+    public static func spelling(step: Int, alteration: Int) -> String {
+        let index = (step % 7 + 7) % 7
+        guard (-2...2).contains(alteration), (-14...69).contains(step) else { return "?" }
+        let symbol = ["bb", "b", "", "#", "##"][alteration + 2]
+        return ["C", "D", "E", "F", "G", "A", "B"][index] + symbol + String((step - index) / 7)
+    }
+
+    static func writtenStep(_ text: String, pitch: Int) -> Int? {
+        guard (0...127).contains(pitch), text.utf8.count <= 16, let letter = text.first,
+              let index = ["C", "D", "E", "F", "G", "A", "B"].firstIndex(of: letter.uppercased()),
+              parse(text) == pitch else { return nil }
+        let base = (pitch / 12 - 1) * 7 + index
+        return [base, base - 7, base + 7].first { abs(KeySignature(0).naturalPitch($0) - pitch) <= 2 }
+    }
+}
+
+extension KeySignature {
+    public func step(_ note: Note) -> Int {
+        note.spelling.flatMap { Pitch.writtenStep($0, pitch: note.pitch) } ?? step(note.pitch)
+    }
+
+    public func spelling(_ note: Note) -> (letter: String, alteration: Int, octave: Int) {
+        let position = step(note)
+        let index = letter(position)
+        return (Self.letters[index], note.pitch - naturalPitch(position), (position - index) / 7)
+    }
+
+    public func name(_ note: Note, unicode: Bool = true) -> String {
+        guard (0...127).contains(note.pitch) else { return "?" }
+        let written = spelling(note)
+        let signs = unicode ? ["𝄫", "♭", "", "♯", "𝄪"] : ["bb", "b", "", "#", "##"]
+        return written.letter + signs[written.alteration + 2] + String(written.octave)
+    }
+}

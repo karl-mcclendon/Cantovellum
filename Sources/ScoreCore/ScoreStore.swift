@@ -14,8 +14,8 @@ public enum ScoreStore {
         do {
             score = try decoder.decode(Score.self, from: data)
         } catch let error as DecodingError {
-            if let version = try? decoder.decode(Header.self, from: data).schemaVersion, version != 1 {
-                throw ScoreError.invalid("Unsupported project schema \(version). Expected version 1.")
+            if let version = try? decoder.decode(Header.self, from: data).schemaVersion, !(1...2).contains(version) {
+                throw ScoreError.invalid("Unsupported project schema \(version). Expected version 1 or 2.")
             }
             throw ScoreError.invalid("Cannot read \(url.lastPathComponent). \(description(of: error))")
         }
@@ -53,6 +53,10 @@ public enum ScoreStore {
         guard actual != Int.max else { throw ScoreError.invalid("Revision limit reached. Save a copy.") }
 
         var committed = score
+        if score.tracks.contains(where: { $0.pin != nil || $0.notes.contains(where: \.usesWrittenNotation) }) ||
+            score.motifs.contains(where: { $0.notes.contains(where: \.usesWrittenNotation) }) {
+            committed.schemaVersion = 2
+        }
         committed.revision = (actual ?? 0) + 1
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes]

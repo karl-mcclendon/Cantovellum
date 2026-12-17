@@ -3,9 +3,16 @@
 `import ScoreCore` exposes the project model and local storage API. Use the
 [CLI and MCP guide](CLI.md) for JSON edit operations.
 
-## Project schema 1
+## Project schemas 1 and 2
 
-A `.canto` file is UTF-8 JSON. Public model values conform to `Codable`,
+A `.canto` file is UTF-8 JSON. Opening it leaves the file untouched.
+`ScoreStore.save` retains schema 1 until a project contains a pinned sound,
+explicit pitch spelling, multiple marks, a direction, a slur endpoint or an
+explicit tie. Saving any of these promotes the file to schema 2. This also
+applies to notes in phrase templates. Subsequent saves retain schema 2.
+Older releases reject these files, preventing loss of the new fields.
+
+The project model values conform to `Codable`,
 `Equatable` and `Sendable`. Score, Track, Note and Motif also conform to
 `Identifiable`. Their initializers accept string IDs and default to UUIDs.
 
@@ -25,7 +32,9 @@ Track(id: String = UUID().uuidString, name: String = "Piano", program: Int = 0,
 
 Note(id: String = UUID().uuidString, pitch: Int = 60, start: Int = 0,
      duration: Int = 480, velocity: Int = 88,
-     articulation: Articulation = .normal)
+     articulation: Articulation = .normal, spelling: String? = nil,
+     slurStart: Bool = false, slurEnd: Bool = false,
+     tieToNext: Bool = false, direction: PlayingDirection? = nil)
 
 Control(tick: Int = 0, number: Int = 11, value: Int = 100)
 Marker(tick: Int = 0, name: String = "Marker")
@@ -79,13 +88,85 @@ assert(major.pitchName(61) == "Db4")
 
 `KeySignature.spelling(_:)` returns letter, alteration and octave.
 `step(_:)` maps MIDI to a diatonic position. C4 is step 28. At a given step,
-`pitch(_:)` adds `alteration(_:)` to `naturalPitch(_:)`. Staff entry applies
-⌥ or ⇧⌥ to this in-key pitch to raise or lower it by one semitone.
-Changing key or mode respells stored MIDI pitches.
+`pitch(_:)` adds `alteration(_:)` to `naturalPitch(_:)`. Pass a `Note` to
+`step(_:)`, `spelling(_:)` or `name(_:unicode:)` to honor its explicit
+spelling. A spelling such as `Db4` must agree with the MIDI pitch. Changing
+the pitch clears it. A key change respells only notes without an override.
 
 `Instrument.all` lists GM programs in order. `Instrument.lookup(_:)` and
 `Instrument.find(_:)` expose program, name, family and default clef.
 An unmatched search returns `nil`.
+
+## Written marks and phrases
+
+Set `note.marks` to an array such as `[.staccato, .accent]`. An empty array
+means ordinary playing. The first mark occupies the legacy `articulation`
+field and any others use `additionalMarks`. Changing the primary articulation
+directly to a different value clears the other marks.
+
+`track.performanceNotes` derives the ordered attacks without editing the score.
+
+- `tieToNext` joins an adjacent note of the same pitch. A broken tie fails
+  validation. Call `track.clearBrokenTies()` after edits that remove targets.
+- `slurStart` and `slurEnd` enclose separate attacks, including both endpoints.
+  Slurs operate on the part, with one active span at a time.
+- A `direction` of `pizzicato` persists until `arco`. The `pizzicato` mark
+  alone applies to one note.
+
+## Reusable sounds
+
+The part name is independent of its written instrument (`program`) and
+playback configuration (`currentSound`). A score stores a copy of each
+assigned sound's metadata in `track.sound` and its optional Audio Unit once
+in `track.instrument`. The Swift `sound` accessor combines both. Library
+changes leave existing projects untouched. The plug-in and sample files must
+still be installed for Audio Unit playback.
+
+```swift
+var library = try SoundLibrary.load()
+var draft = SoundPreset(name: "Short flute", program: 73)
+draft.setMapping(.init(written: .staccato, technique: "Shorten note",
+                       match: .fallback, gate: 0.32))
+let saved = try library.save(draft, makeDefault: true)
+var bob = Track(name: "Bob", program: 73)
+try bob.applySound(library.defaultSound(for: bob.program))
+assert(bob.sound == saved)
+```
+
+Use `sounds(for:)` for saved alternatives. With no default, `defaultSound(for:)`
+returns the built-in sound. `setDefault(_:)` accepts a current library sound
+or the standard `SoundPreset.builtIn(program:)`. Applying a different sound
+preserves clef, notation, controller curves, mix and insert effects. The
+program must match. Bypassing the instrument retains its state for later use.
+
+The library retains the latest version of each sound. Save a new ID at
+revision zero, or edit a saved copy and pass its current revision to
+`save(_:makeDefault:)`. Names are unique per instrument. Sound IDs, built-in
+labels, `default`, `builtin` and names starting with `builtin-` or `local-`
+are reserved, ignoring case. `remove(_:)`
+clears a matching default. Writes lock the directory, check for concurrent
+changes and replace the file atomically. Reload after a conflict.
+
+The default file is `~/Library/Application Support/Cantovellum/Sounds.json`.
+Use `CANTOVELLUM_SOUND_LIBRARY` or `SoundLibrary.load(from:)` to select a
+different file. Loading a missing file returns an empty library. Invalid
+files and symbolic links fail. The file size limit is 256 MiB. UTF-8 limits
+are 128 bytes per ID, 512 per sound or technique name and 1,024 per patch.
+
+### Playback mappings
+
+Each `ArticulationMapping` has a written mark, technique name, match quality
+(`exact`, `near`, `fallback`), gate multiplier (0.05–2), velocity offset
+(−126 to 126), optional tremolo repetition and a trigger. `mapping(for:)`
+returns the standard behavior for a missing row. `applyTemplate(_:)` replaces
+the map. The `bbcsoCoreFlute` and `berkleeFlute` templates mark patch triggers
+as unverified. Confirm assignments against the loaded patch before using them.
+
+Triggers use `none`, `unverified`, `keyswitch` or `controller`. Active triggers
+require an Audio Unit and a Normal reset of the same kind. Keyswitch pitches
+range from 0–127 with velocities 1–127. Controller rows share the Normal CC
+number (0–119) with values 0–127. Lead time is 0–480 ticks. Updating the
+track's plug-in state marks active triggers unverified.
 
 ## Optional phrase templates
 

@@ -27,12 +27,16 @@ public struct MotifTransform: Codable, Equatable, Sendable {
         try validate()
         guard !motif.notes.isEmpty else { throw ScoreError.invalid("The motif is empty.") }
         var length = 0
+        var tieTargets = Set<Track.Attack>()
         for note in motif.notes {
             guard (0...127).contains(note.pitch), (1...127).contains(note.velocity), note.start >= 0,
                   note.duration > 0, note.start <= Int(UInt32.max) - note.duration else {
                 throw ScoreError.invalid("Invalid source note in \(motif.name).")
             }
             length = max(length, note.start + note.duration)
+            if retrograde && note.tieToNext {
+                tieTargets.insert(Track.Attack(pitch: note.pitch, tick: note.start + note.duration))
+            }
         }
         func scaled(_ tick: Int) -> Int { Int((Double(tick) * stretch).rounded()) }
         return try motif.notes.map { source in
@@ -40,6 +44,11 @@ public struct MotifTransform: Codable, Equatable, Sendable {
             let start = retrograde ? length - source.start - source.duration : source.start
             note.start = scaled(start)
             note.duration = max(1, scaled(start + source.duration) - note.start)
+            if retrograde {
+                note.tieToNext = tieTargets.remove(Track.Attack(pitch: source.pitch, tick: source.start)) != nil
+                note.slurStart = source.slurEnd
+                note.slurEnd = source.slurStart
+            }
             if let pivot = invertAround { note.pitch = 2 * pivot - source.pitch }
             note.pitch += transpose
             guard (0...127).contains(note.pitch) else {

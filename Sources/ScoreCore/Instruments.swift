@@ -26,7 +26,14 @@ public enum Pitch {
             } else {
                 accidental = 1
             }
-        case "b", "♭": accidental = -1
+        case "𝄫": accidental = -2
+        case "b", "♭":
+            if suffix.hasPrefix("bb") || suffix.hasPrefix("♭♭") {
+                suffix = suffix.dropFirst()
+                accidental = -2
+            } else {
+                accidental = -1
+            }
         default: accidental = 0
         }
         if accidental != 0 || suffix.first == "♮" { suffix = suffix.dropFirst() }

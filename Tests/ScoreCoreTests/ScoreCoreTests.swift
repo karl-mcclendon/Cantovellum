@@ -81,9 +81,29 @@ final class ScoreCoreTests: XCTestCase {
         XCTAssertNotEqual(next.id, score.id)
     }
 
+    func testPlayingDirectionsMustAgreeWithinEachChord() throws {
+        var score = Score(tracks: [
+            Track(name: "Violin", notes: [
+                Note(pitch: 60, direction: .pizzicato),
+                Note(id: "upper", pitch: 64, direction: .pizzicato),
+                Note(pitch: 67, start: 480, direction: .arco)
+            ]),
+            Track(name: "Cello", notes: [Note(pitch: 48, direction: .arco)])
+        ])
+        try score.validate()
+        score.tracks[0].notes[1].direction = .arco
+        XCTAssertThrowsError(try score.validate()) { error in
+            for detail in ["Violin", "pizzicato", "arco", "tick 0", "upper"] {
+                XCTAssertTrue(error.localizedDescription.contains(detail))
+            }
+        }
+        score.tracks[0].notes[1].direction = nil
+        try score.validate()
+    }
+
     func testInvalidProjectData() {
         let invalid: [(inout Score) -> Void] = [
-            { $0.schemaVersion = 2 }, { $0.revision = -1 }, { $0.id = "" },
+            { $0.schemaVersion = 3 }, { $0.revision = -1 }, { $0.id = "" },
             { $0.numerator = Int.max }, { $0.denominator = 0 }, { $0.bars = Int.max },
             { $0.tempo = .nan }, { $0.key = 8 }, { $0.loopEnd = 0 }, { $0.loopStart = -1 },
             { $0.tracks[0].program = 128 }, { $0.tracks[0].volume = .infinity },
@@ -143,7 +163,7 @@ final class ScoreCoreTests: XCTestCase {
 
     func testRejectsMalformedAndFutureProjectsWithoutOverwriting() throws {
         let file = try projectURL()
-        for input in ["{", #"{"schemaVersion":2}"#, #"{"schemaVersion":"1"}"#] {
+        for input in ["{", #"{"schemaVersion":3}"#, #"{"schemaVersion":"1"}"#] {
             let data = Data(input.utf8)
             try data.write(to: file)
             XCTAssertThrowsError(try ScoreStore.load(file))

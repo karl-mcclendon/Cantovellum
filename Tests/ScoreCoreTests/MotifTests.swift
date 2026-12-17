@@ -28,6 +28,28 @@ final class MotifTests: XCTestCase {
         try score.validate()
     }
 
+    func testRetrogradeReversesTiesAndSlursBeforeScalingAndTransposition() throws {
+        let phrase = Motif(id: "held", notes: [
+            Note(pitch: 60, start: 240, duration: 480, tieToNext: true),
+            Note(pitch: 60, start: 0, duration: 240, slurStart: true, tieToNext: true),
+            Note(pitch: 60, start: 720, duration: 240),
+            Note(pitch: 64, start: 960, duration: 480, slurEnd: true)
+        ])
+        var score = Score(tracks: [Track(id: "vln")], motifs: [phrase])
+        try score.validate()
+        let transform = MotifTransform(transpose: 2, stretch: 0.5, retrograde: true)
+        let notes = try score.placeMotif("held", on: "vln", at: 480, transform: transform).sorted { $0.start < $1.start }
+        try score.validate()
+        XCTAssertEqual(notes.map(\.start), [480, 720, 840, 1080])
+        XCTAssertEqual(notes.map(\.tieToNext), [false, true, true, false])
+        XCTAssertEqual(notes.map(\.slurStart), [true, false, false, false])
+        XCTAssertEqual(notes.map(\.slurEnd), [false, false, false, true])
+        let attacks = score.tracks[0].performanceNotes
+        XCTAssertEqual(attacks.map(\.pitch), [66, 62])
+        XCTAssertEqual(attacks.map(\.duration), [240, 480])
+        XCTAssertEqual(attacks.map(\.marks), [[.legato], [.legato]])
+    }
+
     func testLegacyNoteLinksAreIgnoredAndOmittedOnSave() throws {
         let score = Score(tracks: [Track(notes: [Note()])], motifs: [pattern])
         let json = String(decoding: try JSONEncoder().encode(score), as: UTF8.self)

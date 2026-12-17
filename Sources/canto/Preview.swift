@@ -4,24 +4,41 @@ import ScoreCore
 private let sampleLimit = 16
 
 extension Canto {
-    static func compactScore(_ score: Score) throws -> JSON {
-        func component(_ plugin: Plugin) -> JSON {
-            ["type": plugin.type, "subtype": plugin.subtype, "manufacturer": plugin.manufacturer,
-             "name": plugin.name, "bypass": plugin.bypass, "hasState": plugin.state != nil]
-        }
+    static func component(_ plugin: Plugin) -> JSON {
+        ["type": plugin.type, "subtype": plugin.subtype, "manufacturer": plugin.manufacturer,
+         "name": plugin.name, "bypass": plugin.bypass, "hasState": plugin.state != nil]
+    }
+
+    static func document(_ score: Score, compact: Bool = false) throws -> JSON {
         var stripped = score
-        for index in stripped.tracks.indices {
-            stripped.tracks[index].instrument = nil
-            stripped.tracks[index].effects = []
+        if compact {
+            for index in stripped.tracks.indices {
+                stripped.tracks[index].instrument = nil
+                stripped.tracks[index].effects = []
+            }
         }
-        guard var document = try jsonObject(stripped) as? JSON, var tracks = document["tracks"] as? [JSON] else {
-            throw Failure("Could not encode the compact score", code: "encoding")
+        guard var document = try jsonObject(stripped) as? JSON, var tracks = document["tracks"] as? [JSON],
+              var motifs = document["motifs"] as? [JSON] else {
+            throw Failure("Could not encode the score", code: "encoding")
         }
+        func includeMarks(_ source: [Note], in part: inout JSON) {
+            guard var notes = part["notes"] as? [JSON] else { return }
+            for i in notes.indices { notes[i]["marks"] = source[i].marks.map(\.rawValue) }
+            part["notes"] = notes
+        }
+        for index in motifs.indices { includeMarks(score.motifs[index].notes, in: &motifs[index]) }
         for (index, track) in score.tracks.enumerated() {
+            includeMarks(track.notes, in: &tracks[index])
+            guard compact else { continue }
+            if var pin = track.sound {
+                pin.instrument = nil
+                tracks[index]["sound"] = try jsonObject(pin)
+            }
             tracks[index]["instrument"] = track.instrument.map(component)
             tracks[index]["effects"] = track.effects.map(component)
         }
         document["tracks"] = tracks
+        document["motifs"] = motifs
         return document
     }
 
@@ -54,16 +71,20 @@ extension Editor {
             changed += 1
             if tracks.count < sampleLimit {
                 let action = old == nil ? "added" : (new == nil ? "removed" : "updated")
-                var item: JSON = ["id": track.id, "action": action, "name": track.name, "program": track.program,
-                                  "noteCount": track.notes.count, "controlCount": track.controls.count]
+                var item = track.partSummary
+                item["action"] = action
+                item["noteCount"] = track.notes.count
+                item["controlCount"] = track.controls.count
                 item["index"] = new?.0
                 tracks.append(item)
             }
             func record(_ note: Note, _ action: String) throws {
                 counts[action, default: 0] += 1
                 if sample.count < sampleLimit {
-                    sample.append(["track": track.id, "action": action, "pitchName": score.pitchName(note.pitch),
-                                   "note": try jsonObject(note)])
+                    var value = try jsonObject(note) as? JSON ?? [:]
+                    value["marks"] = note.marks.map(\.rawValue)
+                    sample.append(["track": track.id, "action": action, "pitchName": note.spelling ?? score.pitchName(note.pitch),
+                                   "note": value])
                 }
             }
             var previous = Dictionary(uniqueKeysWithValues: (old?.1.notes ?? []).map { ($0.id, $0) })

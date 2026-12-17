@@ -8,13 +8,16 @@ func jsonObject<T: Encodable>(_ value: T) throws -> Any {
 }
 
 extension Canto {
-    static func handle(_ name: String, arguments: JSON, root: URL? = nil, trustPlugins: Bool = false) async -> JSON {
+    static func handle(_ name: String, arguments: JSON, root: URL? = nil, trustPlugins: Bool = false,
+                       sharedSounds: Bool = false) async -> JSON {
         do {
             guard let command = commands.first(where: { $0.name == name }) else {
                 throw Failure("Unknown command \(name). See canto --help", code: "usage")
             }
             try command.input.check(arguments, name)
-            var result = try await perform(command, arguments, root: root, trustPlugins: trustPlugins)
+            let library = sharedSounds ? nil : root?.appendingPathComponent(".cantovellum-sounds.json")
+            var result = try await perform(command, arguments, root: root, trustPlugins: trustPlugins,
+                                           libraryURL: library ?? SoundLibrary.defaultURL)
             result["ok"] = true
             return result
         } catch let failure as Failure {
@@ -34,7 +37,8 @@ extension Canto {
         }
     }
 
-    private static func perform(_ command: Command, _ arguments: JSON, root: URL?, trustPlugins: Bool) async throws -> JSON {
+    private static func perform(_ command: Command, _ arguments: JSON, root: URL?, trustPlugins: Bool,
+                                libraryURL: URL) async throws -> JSON {
         func path(_ key: String) throws -> URL {
             guard let raw = arguments[key] as? String, !raw.utf8.contains(0) else { throw Failure("Invalid \(key)") }
             guard let root else { return URL(fileURLWithPath: raw) }
@@ -53,7 +57,7 @@ extension Canto {
         func metadata(_ score: Score) -> JSON {
             ["id": score.id, "revision": score.revision, "title": score.title, "bars": score.bars,
              "key": score.key, "mode": score.mode.rawValue, "meter": "\(score.numerator)/\(score.denominator)",
-             "ticksPerBar": score.ticksPerBar, "tracks": score.tracks.map { ["id": $0.id, "name": $0.name] }]
+             "ticksPerBar": score.ticksPerBar, "tracks": score.tracks.map(\.partSummary)]
         }
         let name = command.name
         switch name {
@@ -75,6 +79,8 @@ extension Canto {
             return ["plugins": try jsonObject(AUHost.available())]
         case "instruments":
             return ["instruments": try jsonObject(Instrument.all)]
+        case "sounds", "sound-default", "sound-remove":
+            return try libraryCommand(name, arguments, url: libraryURL)
         default: break
         }
         let url = try path("file")
@@ -95,6 +101,10 @@ extension Canto {
                     score = try ScoreStore.load(path("template")).newFromEnsemble()
                 } else {
                     score = blank ? Score() : Score.empty()
+                    if !blank {
+                        let piano = try SoundLibrary.load(from: libraryURL).defaultSound(for: 0)
+                        if piano.revision > 0 { try score.tracks[0].applySound(piano) }
+                    }
                 }
                 if let bars = arguments["bars"] as? Int { score.bars = bars }
                 if let meter = arguments["meter"] as? String {
@@ -122,24 +132,21 @@ extension Canto {
             let selection = try Selection(score, arguments: arguments)
             var result: JSON
             if name == "read" {
-                if arguments["compact"] as? Bool == true {
-                    result = ["score": try compactScore(selection.score), "compact": true]
-                } else {
-                    result = ["score": try jsonObject(selection.score)]
-                }
+                let compact = arguments["compact"] as? Bool == true
+                result = ["score": try document(selection.score, compact: compact)]
+                if compact { result["compact"] = true }
                 if arguments["bars"] != nil { result["openingControls"] = selection.openingControls(from: score) }
             } else {
-                result = selection.analysis
+                result = try selection.analysis(in: score, playback: arguments["playback"] as? Bool == true,
+                                                sounds: SoundLookup(url: libraryURL))
             }
             result["id"] = score.id
             result["revision"] = score.revision
             result["start"] = selection.ticks.lowerBound
             result["end"] = selection.ticks.upperBound
             return result
-        case "edit":
-            guard let revision = arguments["revision"] as? Int, let operations = arguments["operations"] as? [JSON] else {
-                throw Failure("Edit requires revision and operations")
-            }
+        case "edit", "sound-save":
+            let revision: Int = try arguments.required("revision")
             let expectedID = arguments["projectId"] as? String
             func checkIdentity(_ current: Score) throws {
                 if let expectedID, expectedID != current.id {
@@ -152,11 +159,15 @@ extension Canto {
             guard revision == score.revision else {
                 throw ScoreError.conflict(expected: revision, actual: score.revision)
             }
-            var editor = Editor(score)
+            if name == "sound-save" {
+                return try saveSound(arguments, score: score, url: libraryURL)
+            }
+            let operations: [JSON] = try arguments.required("operations")
+            var editor = Editor(score, libraryURL: libraryURL)
             let results = try editor.apply(operations)
             let full = arguments["full"] as? Bool == true
             if arguments["dryRun"] as? Bool == true {
-                let preview = full ? try jsonObject(editor.score) : try editor.preview(from: score)
+                let preview = full ? try document(editor.score) : try editor.preview(from: score)
                 return ["id": score.id, "revision": revision, "dryRun": true, "full": full, "resultCount": results.count,
                         "results": full ? results : compact(results),
                         "preview": preview]
@@ -169,10 +180,11 @@ extension Canto {
                 throw error
             }
             var result: JSON = ["id": saved.id, "revision": saved.revision, "dryRun": false, "results": results]
-            if full { result["score"] = try jsonObject(saved) }
+            if full { result["score"] = try document(saved) }
             return result
         case "render", "export":
             let output = try path("output")
+            let builtin = arguments["builtin"] as? Bool == true
             if name == "export" {
                 try checkFormat(output)
             } else {
@@ -180,11 +192,19 @@ extension Canto {
                 if let id = arguments["track"] as? String, !score.tracks.contains(where: { $0.id == id }) {
                     throw Failure("Unknown track \(id)", code: "not_found")
                 }
-                if !trustPlugins, score.tracks.contains(where: { $0.instrument != nil || !$0.effects.isEmpty }) {
-                    throw Failure("Audio Units require explicit --trust-plugins in the shell", code: "trust_required")
+                guard !builtin || !trustPlugins else { throw Failure("Choose either --builtin or --trust-plugins.") }
+                if !builtin, !trustPlugins, score.tracks.contains(where: { $0.instrument != nil || !$0.effects.isEmpty }) {
+                    throw Failure("Use builtin for a preview without Audio Units, or --trust-plugins in the shell for trusted components.", code: "trust_required")
                 }
             }
             var renderScore = score
+            if builtin {
+                for index in renderScore.tracks.indices {
+                    let program = renderScore.tracks[index].program
+                    try renderScore.tracks[index].applySound(.builtIn(program: program))
+                    renderScore.tracks[index].effects = []
+                }
+            }
             var loop = arguments["loop"] as? Bool == true
             if let bars = arguments["bars"] as? String {
                 guard !loop else { throw Failure("Choose either bars or loop for a render") }
@@ -204,6 +224,7 @@ extension Canto {
             }
             var result: JSON = ["revision": score.revision, "output": arguments["output"] as Any]
             if let stats {
+                result["builtin"] = builtin
                 result["start"] = loop ? renderScore.loopStart : 0
                 result["end"] = loop ? renderScore.loopEnd : score.lengthTicks
                 result["duration"] = stats.duration

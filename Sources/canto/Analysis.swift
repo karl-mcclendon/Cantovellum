@@ -1,5 +1,6 @@
 import Foundation
 import ScoreCore
+import Orchestra
 
 struct Selection {
     let score: Score
@@ -69,9 +70,11 @@ struct Selection {
         70: 34...75, 71: 50...94, 72: 74...108, 73: 60...96
     ]
 
-    var analysis: JSON {
+    func analysis(in source: Score, playback: Bool, sounds: SoundLookup) throws -> JSON {
         var warnings: [JSON] = []
         var tracks: [JSON] = []
+        let originals = Dictionary(uniqueKeysWithValues: source.tracks.map { ($0.id, $0) })
+        let available = score.tracks.contains(where: { $0.instrument != nil }) ? AUHost.available() : []
         for track in score.tracks {
             let notes = track.notes.sorted(by: Self.noteOrder)
             let ends = notes.map { $0.start + $0.duration }.sorted()
@@ -100,7 +103,54 @@ struct Selection {
                 warnings.append(["code": "multiple_voices", "track": track.id, "peakVoices": peak,
                                  "tick": tick, "bar": tick / score.ticksPerBar + 1, "noteIDs": ids])
             }
-            var item: JSON = ["id": track.id, "name": track.name, "notes": notes.count, "peakVoices": peak]
+            var item = track.partSummary
+            item["notes"] = notes.count
+            item["peakVoices"] = peak
+            let original = originals[track.id] ?? track
+            if let plugin = original.instrument, !available.contains(where: {
+                $0.type == plugin.type && $0.subtype == plugin.subtype && $0.manufacturer == plugin.manufacturer
+            }) {
+                let message = plugin.bypass ? "The missing instrument is bypassed. This part uses built-in playback."
+                    : "Install this instrument or set track.set bypass to true."
+                warnings.append(["code": "missing_instrument", "track": track.id, "name": plugin.name,
+                                 "bypass": plugin.bypass, "message": message])
+            }
+            if original.sound != nil || playback {
+                let full = original.playbackPlan
+                let issues = original.playbackIssues(in: full, from: ticks.lowerBound)
+                let plan = full.filter { $0.start < ticks.upperBound && $0.start + $0.duration > ticks.lowerBound }
+                if playback {
+                    item["sound"] = try original.currentSound.playbackDetails(using: sounds)
+                    item["playbackBlocked"] = !issues.isEmpty
+                    var events = try jsonObject(plan) as? [JSON] ?? []
+                    if !issues.isEmpty {
+                        for i in events.indices {
+                            events[i]["trigger"] = nil
+                            events[i]["blocked"] = true
+                        }
+                    }
+                    item["playback"] = events
+                }
+                for issue in issues {
+                    var warning: JSON = ["code": "playback_conflict", "kind": issue.kind, "track": track.id,
+                                         "scope": "track", "message": issue.message, "noteIDs": issue.noteIDs,
+                                         "tick": issue.tick, "bar": issue.tick / score.ticksPerBar + 1]
+                    warning["controller"] = issue.controller
+                    warnings.append(warning)
+                }
+                var reported = Set<Articulation>()
+                for event in plan {
+                    for effective in event.mappings where reported.insert(effective.written).inserted {
+                        let row = original.playbackSound.mapping(for: effective.written)
+                        let unverified = row.trigger.kind == .unverified
+                        guard unverified || row.match != .exact && original.playbackSound.mappings.contains(row) else { continue }
+                        warnings.append(["code": unverified ? "unverified_trigger" : "technique_match",
+                                         "track": track.id, "note": event.noteID, "tick": event.start,
+                                         "bar": event.start / score.ticksPerBar + 1, "written": row.written.rawValue,
+                                         "requested": row.technique, "playsAs": effective.technique, "match": row.match.rawValue])
+                    }
+                }
+            }
             if let range { item["suggestedRange"] = [score.pitchName(range.lowerBound), score.pitchName(range.upperBound)] }
             if let low = notes.map(\.pitch).min(), let high = notes.map(\.pitch).max() {
                 item["range"] = [score.pitchName(low), score.pitchName(high)]

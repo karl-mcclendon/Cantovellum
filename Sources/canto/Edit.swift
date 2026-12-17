@@ -13,7 +13,7 @@ private extension Failure {
     }
 }
 
-private extension Dictionary where Key == String, Value == Any {
+extension Dictionary where Key == String, Value == Any {
     func required<T>(_ key: String) throws -> T {
         guard let value = self[key] as? T else { throw Failure("Invalid \(key)") }
         return value
@@ -48,14 +48,26 @@ private extension Dictionary where Key == String, Value == Any {
         if let pitch = self["pitch"] as? String {
             guard let value = Pitch.parse(pitch) else { throw Failure("Invalid pitch \(pitch)").located(at: "pitch") }
             note.pitch = value
+            let text = pitch.trimmingCharacters(in: .whitespacesAndNewlines)
+            note.spelling = Int(text) == nil ? text : nil
         } else if let pitch = self["pitch"] as? Int {
             note.pitch = pitch
+            note.spelling = nil
         }
         if self["start"] != nil { note.start = try position("start", in: score) }
         if let duration = self["duration"] as? Int { note.duration = duration }
         if let velocity = try velocity() { note.velocity = velocity }
-        if let name = self["articulation"] as? String, let style = Articulation(rawValue: name) {
-            note.articulation = style
+        if let marks = self["marks"] as? [String] {
+            guard self["articulation"] == nil else { throw Failure("Provide marks or articulation, not both") }
+            note.marks = marks.compactMap(Articulation.init(rawValue:))
+        } else if let name = self["articulation"] as? String, let style = Articulation(rawValue: name) {
+            note.marks = [style]
+        }
+        if let value = self["slurStart"] as? Bool { note.slurStart = value }
+        if let value = self["slurEnd"] as? Bool { note.slurEnd = value }
+        if let value = self["tieToNext"] as? Bool { note.tieToNext = value }
+        if self["direction"] != nil {
+            note.direction = (self["direction"] as? String).flatMap(PlayingDirection.init(rawValue:))
         }
         let limit = relative ? 10_000 * score.ticksPerBar : score.lengthTicks
         guard note.start < limit else {
@@ -93,18 +105,40 @@ private extension Dictionary where Key == String, Value == Any {
         return plugin
     }
 
-    func track(updating source: Track? = nil) throws -> Track {
-        let program: Int
+    func writtenProgram() throws -> Int? {
         if let name = self["program"] as? String {
-            guard let found = Instrument.find(name) else { throw Failure("Unknown program \(name)") }
-            program = found.program
-        } else {
-            program = self["program"] as? Int ?? source?.program ?? 0
+            guard let found = Instrument.find(name) else { throw Failure("Unknown program \(name). See canto instruments.") }
+            return found.program
         }
+        return self["program"] as? Int
+    }
+
+    func track(updating source: Track? = nil, sounds: SoundLookup) throws -> Track {
+        let specified = try writtenProgram() ?? source?.program
+        let changed = source?.program != specified
+        if let source, changed, source.instrument != nil, self["instrument"] == nil, self["sound"] == nil {
+            throw Failure("Changing this instrument would replace the Audio Unit. Choose sound default, builtin or a saved sound.")
+        }
+        guard self["instrument"] == nil || self["sound"] == nil else {
+            throw Failure("Provide a saved sound or a raw Audio Unit instrument, not both.")
+        }
+        guard self["soundRevision"] == nil || self["sound"] != nil else {
+            throw Failure("soundRevision requires sound")
+        }
+        var selected: SoundPreset?
+        if let name = self["sound"] as? String {
+            selected = try sounds.resolve(name, program: specified ?? (SoundLookup.isSpecial(name) ? 0 : nil),
+                                          revision: self["soundRevision"] as? Int)
+        } else if self["instrument"] == nil, source == nil || changed {
+            let preset = try sounds.resolve("default", program: specified ?? 0)
+            if preset.revision > 0 { selected = preset }
+        }
+        let program = specified ?? selected?.program ?? 0
         let instrument = Instrument.lookup(program)
         var track = source ?? Track(id: self["id"] as? String ?? UUID().uuidString,
                                     name: instrument.name, clef: instrument.clef)
         track.program = program
+        if changed { track.clef = instrument.clef }
         if let name = self["name"] as? String { track.name = name }
         if let name = self["clef"] as? String, let clef = Clef(rawValue: name) { track.clef = clef }
         if let volume = number("volume") { track.volume = volume }
@@ -112,8 +146,31 @@ private extension Dictionary where Key == String, Value == Any {
         if let reverb = number("reverb") { track.reverb = reverb }
         if let mute = self["mute"] as? Bool { track.mute = mute }
         if let solo = self["solo"] as? Bool { track.solo = solo }
-        if self["instrument"] is NSNull { track.instrument = nil }
-        if let unit = self["instrument"] as? JSON { track.instrument = try unit.plugin(instrument: true) }
+        if self["instrument"] is NSNull { try track.applySound(.builtIn(program: program)) }
+        if let unit = self["instrument"] as? JSON {
+            let previous = track.sound
+            track.instrument = try unit.plugin(instrument: true)
+            if track.sound == nil, let previous, !previous.mappings.isEmpty {
+                var next = track.currentSound
+                if previous.instrument == nil { next.patch = previous.patch }
+                next.mappings = previous.mappings
+                next.invalidateTriggers()
+                try track.stageSound(next)
+            }
+        }
+        if let selected { try track.applySound(selected) }
+        if let bypass = self["bypass"] as? Bool {
+            guard track.instrument != nil else { throw Failure("Bypass requires an Audio Unit instrument.") }
+            track.instrument?.bypass = bypass
+        }
+        guard self["clearPatch"] == nil || self["patch"] == nil else {
+            throw Failure("Provide patch or clearPatch, not both.")
+        }
+        if self["patch"] != nil || self["clearPatch"] as? Bool == true && !track.currentSound.patch.isEmpty {
+            var pin = track.currentSound
+            pin.patch = self["patch"] as? String ?? ""
+            try track.stageSound(pin)
+        }
         if let effects = self["effects"] as? [JSON] { track.effects = try effects.map { try $0.plugin(instrument: false) } }
         return track
     }
@@ -122,15 +179,23 @@ private extension Dictionary where Key == String, Value == Any {
 struct Editor {
     var score: Score
     private var generated = 0
+    private let sounds: SoundLookup
 
-    init(_ score: Score) { self.score = score }
+    init(_ score: Score, libraryURL: URL) {
+        self.score = score
+        sounds = SoundLookup(url: libraryURL)
+    }
 
     mutating func apply(_ operations: [JSON]) throws -> [JSON] {
         var results: [JSON] = []
+        var mapped = [String: [Int]]()
         for (index, operation) in operations.enumerated() {
             do {
                 let name: String = try operation.required("op")
                 var result = try execute(name, operation)
+                if name == "sound.map", let id = operation["track"] as? String {
+                    mapped[id, default: []].append(index)
+                }
                 result["op"] = name
                 results.append(result)
             } catch {
@@ -139,6 +204,14 @@ struct Editor {
                 failure.details["operationIndex"] = index
                 if let path = failure.details["path"] as? String { failure.message = "\(path) — \(failure.message)" }
                 throw failure
+            }
+        }
+        for track in score.tracks {
+            guard let indices = mapped[track.id] else { continue }
+            do { try track.currentSound.validate() }
+            catch {
+                throw Failure("Invalid final sound map for \(track.name). \(error.localizedDescription)",
+                              details: ["track": track.id, "operationIndices": indices])
             }
         }
         try score.validate()
@@ -175,17 +248,20 @@ struct Editor {
             if let enabled = data["enabled"] as? Bool { score.loopEnabled = enabled }
             return ["start": score.loopStart, "end": score.loopEnd, "enabled": score.loopEnabled]
         case "track.add":
-            let track = try data.track()
+            let track = try data.track(sounds: sounds)
             guard !score.tracks.contains(where: { $0.id == track.id }) else { throw Failure("Duplicate track \(track.id)") }
             score.tracks.append(track)
-            return ["id": track.id]
+            return track.partSummary
         case "track.set", "track.remove", "track.move":
             let index = try trackIndex(data, key: "id")
             let track = score.tracks[index]
             if name == "track.set" {
-                score.tracks[index] = try data.track(updating: track)
+                score.tracks[index] = try data.track(updating: track, sounds: sounds)
+                return score.tracks[index].partSummary
             } else if name == "track.remove" {
                 score.tracks.remove(at: index)
+                return ["id": track.id, "name": track.name, "removedNotes": track.notes.count,
+                        "removedControls": track.controls.count, "removedInserts": track.effects.count]
             } else {
                 let destination: Int = try data.required("index")
                 guard score.tracks.indices.contains(destination) else { throw Failure("Track index outside score") }
@@ -193,6 +269,9 @@ struct Editor {
                 score.tracks.insert(track, at: destination)
             }
             return ["id": track.id]
+        case "sound.map", "sound.apply", "sound.template":
+            let index = try trackIndex(data, key: "track")
+            return try score.tracks[index].editSound(name, data, sounds: sounds)
         case "note.add", "notes.add":
             let index = try trackIndex(data, key: "track")
             let notes = try name == "notes.add" ? data.notes(in: score) : [data.note(in: score)]

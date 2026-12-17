@@ -8,6 +8,7 @@ appVersion=$(/usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$repo
 work=$(mktemp -d "${TMPDIR:-/tmp}/canto-smoke.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
+export CANTOVELLUM_SOUND_LIBRARY="$work/sounds.json"
 
 function expect_error {
     local statusCode=$1 code=$2
@@ -23,7 +24,7 @@ function expect_error {
 
 "$binary" --help | grep 'canto edit' >/dev/null
 "$binary" schema edit | jq -e '.tools[0].inputSchema.properties.operations.items.oneOf | length >= 18' >/dev/null
-"$binary" schema operations | jq -e '.operations | length == 18' >/dev/null
+"$binary" schema operations | jq -e '.operations | length == 21' >/dev/null
 "$binary" schema motif.place | jq -e '.example.op == .operation and .inputSchema.properties.count.minimum == 1' >/dev/null
 "$binary" instruments | jq -e '.instruments[40].name == "Violin"' >/dev/null
 "$binary" new minor.canto --bars 1 --tempo 120 --key -1 --mode minor |
@@ -218,4 +219,5 @@ jq -se --arg old "$previous" --arg new "$current" '.[1].result.isError and
 expect_error 3 conflict edit shared.canto --project-id "$current" --revision 1 --json "$batch"
 "$binary" edit shared.canto --project-id "$current" --revision 2 --json '[{"op":"score.set","tempo":120}]' |
     jq -e --arg id "$current" '.id == $id and .revision == 3' >/dev/null
+/bin/zsh "$repo/scripts/sound-smoke.zsh" "$binary"
 print 'canto smoke checks passed'

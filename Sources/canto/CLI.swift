@@ -12,15 +12,20 @@ struct CLI {
       canto demo FILE
       canto read FILE [--track ID] [--bars A-B] [--compact]
       canto validate FILE
-      canto analyze FILE [--track ID] [--bars A-B]
+      canto analyze FILE [--track ID] [--bars A-B] [--playback]
       canto edit FILE --revision N [--project-id ID] [--dry-run] [--full]
                       [--json ARRAY | --input PATH]
       canto schema [COMMAND | OPERATION | operations]
       canto instruments | plugins
-      canto render FILE OUTPUT.wav [--track ID] [--loop | --bars A-B] [--trust-plugins]
+      canto sounds [--program NAME] [--sound NAME_OR_ID]
+      canto sound-save FILE --revision N --track ID [--project-id ID] [--patch TEXT]
+                       (--name TEXT | --update ID --sound-revision N) [--default]
+      canto sound-default --sound NAME_OR_ID [--program NAME] [--sound-revision N]
+      canto sound-remove --sound ID --sound-revision N
+      canto render FILE OUTPUT.wav [--track ID] [--loop | --bars A-B] [--builtin | --trust-plugins]
       canto import SOURCE FILE
       canto export FILE OUTPUT
-      canto mcp [--root DIRECTORY]
+      canto mcp [--root DIRECTORY] [--shared-sounds]
 
     Files
       FILE is a .canto project. Create, import, export and render require a new path.
@@ -38,7 +43,23 @@ struct CLI {
       Full WAV renders include a 2-second release. --loop or --bars renders the
       exact selection with pre-roll and no extra tail. Results include start and
       end ticks, duration in seconds, samplePeak, peakDBFS and clippedSamples.
-      Trust Audio Units only for known scores.
+      Trust Audio Units only for known scores. --builtin previews the score in
+      General MIDI without loading any saved plug-ins or inserts.
+
+    Sounds
+      Part name, written program and playback sound are independent. New tracks
+      inherit the program default. Use sound "builtin" to opt out. Use
+      canto sounds --program Flute to find sounds, then --sound ID for mappings.
+      Save a track's sound with --name, or publish a new version with --update.
+      Saving leaves the project unchanged. Apply versions explicitly with
+      sound.apply. Use sound.map to edit a written mark on one part.
+      For an Audio Unit, set instrument, apply sound.template, then set triggers
+      for normal and other marks together. Only the final map must be coherent.
+      Analyze with --playback for local edits, effective mappings, switches,
+      gate lengths and conflicts. Inspect .tracks[0].sound.mappings.
+      CANTOVELLUM_SOUND_LIBRARY selects a separate absolute library file.
+      MCP uses a library inside --root. --shared-sounds grants access to the
+      same library as the app and CLI, including writes and preset data.
 
     Edits
       Supply a nonempty JSON array on stdin, inline with --json or from --input.
@@ -53,10 +74,13 @@ struct CLI {
       Omitted durations default to 480 ticks, even in 7/8. For the last eighth
       note use 240. CC ramps ending at the project boundary finish one tick earlier.
       Pitches accept C4, Bb3, F#5 or MIDI 0-127. Velocity accepts ppp to fff or 1-127.
+      Combine unique marks with "marks":["staccato","accent"]. Clear them with
+      "marks":[] or "articulation":"normal". Supply one of these fields per note.
       Use canto schema operations for summaries. Run canto schema motif.place
       or any operation name for fields, limits and an example. Available operations
       score.set   loop.set    marker.set    marker.remove
       track.add   track.set   track.move    track.remove
+      sound.apply sound.map   sound.template
       note.add    notes.add   note.set      note.remove
       cc.set      cc.ramp     cc.remove
       motif.define            motif.place   motif.remove
@@ -82,8 +106,25 @@ struct CLI {
       canto new variation.canto --template cue.canto --tempo 92 --meter 6/8
       canto read variation.canto --compact
 
+    Reusable flute
+      canto new dawn.canto --blank --meter 6/8
+      canto edit dawn.canto --revision 1 <<'JSON'
+      [
+        {"op":"track.add","id":"fl","name":"Bob","program":"Flute","sound":"builtin"},
+        {"op":"sound.map","track":"fl","written":"staccato","technique":"Short","gate":0.35},
+        {"op":"note.add","track":"fl","pitch":"D5","start":"1:2:0","duration":120,"articulation":"staccato"}
+      ]
+      JSON
+      canto sound-save dawn.canto --track fl --revision 2 --name "Airy flute"
+      canto edit dawn.canto --revision 2 --json '[{"op":"sound.apply","track":"fl","sound":"Airy flute"}]'
+      canto analyze dawn.canto --track fl --playback
+
     Output
       JSON on stdout. Failures produce JSON on stderr with error.code and message.
+      read and edit --full return .score. edit --dry-run returns .preview
+      (a summary, or the full proposed score with --full). Inspect written marks
+      with .score.tracks[0].notes[0].marks or .preview.tracks[0].notes[0].marks.
+      analyze returns .tracks and .warnings directly.
       Exit 0 success, 2 invalid input, 3 conflict, 1 other failure. MCP uses JSON-RPC
       over stdio. Its tools accept plain file names under --root (default cwd).
     """
@@ -97,15 +138,25 @@ struct CLI {
         let result: JSON
         do {
             if args.first == "mcp" {
-                guard args.count == 1 || (args.count == 3 && args[1] == "--root") else {
-                    throw Failure("Usage: canto mcp [--root DIRECTORY]", code: "usage")
+                var path: String?
+                var shared = false
+                var options = args.dropFirst().makeIterator()
+                while let option = options.next() {
+                    if option == "--root", path == nil, let value = options.next(), !value.hasPrefix("--") {
+                        path = value
+                    } else if option == "--shared-sounds", !shared {
+                        shared = true
+                    } else {
+                        throw Failure("Usage: canto mcp [--root DIRECTORY] [--shared-sounds]", code: "usage")
+                    }
                 }
-                let path = args.count == 3 ? args[2] : FileManager.default.currentDirectoryPath
+                let directoryPath = path ?? FileManager.default.currentDirectoryPath
                 var directory: ObjCBool = false
-                guard FileManager.default.fileExists(atPath: path, isDirectory: &directory), directory.boolValue else {
+                guard FileManager.default.fileExists(atPath: directoryPath, isDirectory: &directory), directory.boolValue else {
                     throw Failure("Expected an existing directory for --root", code: "usage")
                 }
-                await MCP.serve(root: URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath())
+                await MCP.serve(root: URL(fileURLWithPath: directoryPath, isDirectory: true).resolvingSymlinksInPath(),
+                                sharedSounds: shared)
                 return
             }
             guard let command = Canto.commands.first(where: { $0.name == args[0] }) else {
@@ -169,6 +220,7 @@ struct CLI {
             switch token {
             case "--dry-run": key = "dryRun"
             case "--project-id": key = "projectId"
+            case "--sound-revision": key = "soundRevision"
             default: key = String(token.dropFirst(2))
             }
             guard key != "operations", let field = command.required[key] ?? command.options[key],

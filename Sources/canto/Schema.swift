@@ -30,6 +30,7 @@ indirect enum Field {
     case namedNumber(String, Int, Int)
     case object(Fields, Fields)
     case array(Field, Int)
+    case marks
     case operations
 
     var schema: JSON {
@@ -51,6 +52,9 @@ indirect enum Field {
                     "required": required.keys.sorted(), "additionalProperties": false]
         case .array(let item, let minimum):
             return ["type": "array", "items": item.schema, "minItems": minimum]
+        case .marks:
+            return ["type": "array", "items": Field.choice(Canto.writtenMarks).schema, "uniqueItems": true,
+                    "description": "Unique written marks such as [\"staccato\",\"accent\"]. Use [] for ordinary notes."]
         case .operations:
             let variants = Canto.operations.keys.sorted().compactMap { Canto.operations[$0]?.schema }
             return ["type": "array", "items": ["oneOf": variants], "minItems": 1]
@@ -96,6 +100,11 @@ indirect enum Field {
                 throw Failure("\(path) requires an array with at least \(minimum) elements")
             }
             for (index, element) in items.enumerated() { try item.check(element, "\(path)[\(index)]") }
+        case .marks:
+            guard let marks = value as? [String], Set(marks).count == marks.count,
+                  marks.allSatisfy(Canto.writtenMarks.contains) else {
+                throw Failure("\(path) needs unique marks from \(Canto.writtenMarks.joined(separator: ", ")). Use [] for ordinary notes.")
+            }
         case .operations:
             guard let items = value as? [JSON], !items.isEmpty else {
                 throw Failure("\(path) requires a nonempty array of edit objects")
@@ -131,15 +140,21 @@ struct Command {
     }
 
     var input: Field { .object(required, options) }
+    var toolName: String { "canto_" + name.replacingOccurrences(of: "-", with: "_") }
 
     var tool: JSON {
-        ["name": "canto_" + name, "description": summary, "inputSchema": input.schema,
-         "annotations": ["readOnlyHint": readOnly, "destructiveHint": name == "edit", "openWorldHint": false]]
+        ["name": toolName, "description": summary, "inputSchema": input.schema,
+         "annotations": ["readOnlyHint": readOnly, "destructiveHint": name == "edit" || name.hasPrefix("sound-"),
+                         "openWorldHint": false]]
     }
 }
 
 enum Canto {
     static let mode = Field.choice(["major", "minor"])
+    static let writtenMarks = Articulation.allCases.filter { $0 != .normal }.map(\.rawValue)
+    static let revision = Field.integer(1, Int.max - 1)
+    static let program = Field.namedNumber("Written instrument name, e.g. Flute, or zero-based GM program", 0, 127)
+    static let sound = Field.text("Saved sound ID or unique name from sounds, builtin for GM, default for program default")
     static let commands: [Command] = {
         let selection: Fields = ["track": .text("Track ID"), "bars": .text("One-based inclusive range, e.g. 2-5")]
         return [
@@ -153,23 +168,39 @@ enum Canto {
                 "meter": .text("Time signature such as 6/8. Numerator 1-32 and denominator a power of two from 1 to 64.")
             ], readOnly: false),
             Command("demo", "Create the example orchestration.", ["file"], readOnly: false),
-            Command("read", "Read the score and revision. Filters keep overlapping notes in absolute ticks. " +
+            Command("read", "Read score.tracks with normalized written marks and the project revision. Filters keep overlapping notes in absolute ticks. " +
                     "Bar filters include the latest prior CCs in openingControls. Set compact to replace Audio Unit state data with hasState flags.",
                     ["file"], options: selection.merging(["compact": .bool]) { old, _ in old }),
             Command("validate", "Validate the complete score and return its revision.", ["file"]),
-            Command("analyze", "Report track ranges, peak polyphony and voice warnings with first collision bar, tick and note IDs.",
-                    ["file"], options: selection),
+            Command("analyze", "Returns tracks and warnings. Set playback for library status, local overrides, configured and " +
+                    "effective mappings, trigger conflicts and performed timing without loading Audio Units.",
+                    ["file"], options: selection.merging(["playback": .bool]) { old, _ in old }),
             Command("edit", "Apply an ordered transaction at the read revision. Pass projectId from read to detect replacement. " +
-                    "dryRun previews without saving. Set full for the entire score. " +
+                    "dryRun returns preview without saving. Set full for a complete proposed preview or saved score. " +
                     "480 ticks per quarter. Positions accept ticks or bar:beat:tick with one-based bars and beats.",
                     ["file"], required: ["revision": .integer(1, Int.max - 1), "operations": .operations],
                     options: ["projectId": .text("Previously read project ID, recommended for shared projects"),
                               "dryRun": .bool, "full": .bool], readOnly: false),
             Command("instruments", "List General MIDI names, zero-based programs, families and clefs."),
             Command("plugins", "List registered Audio Unit instruments and effects without loading them."),
+            Command("sounds", "List saved sounds and defaults. Filter by program, e.g. Flute, to include built-in playback. " +
+                    "Pass sound to inspect mappings. Use sound.apply and sound.map with canto_edit.",
+                    options: ["program": program, "sound": sound]),
+            Command("sound-save", "Save one track's patch and map to the library without changing the score. " +
+                    "Provide name for a new sound or update and soundRevision to publish a version. " +
+                    "Set default to use for new parts. Apply to existing parts separately with sound.apply.",
+                    ["file"], required: ["track": .text("Track ID"), "revision": revision],
+                    options: ["projectId": .text("Project ID from read"), "name": .text("Display name"),
+                              "patch": .text("Edition and patch label"), "update": .text("Saved sound ID"),
+                              "soundRevision": revision, "default": .bool], readOnly: false),
+            Command("sound-default", "Set the sound for future parts only. Use sound builtin with program to reset.",
+                    required: ["sound": sound], options: ["program": program, "soundRevision": revision], readOnly: false),
+            Command("sound-remove", "Remove one library entry by ID and version. Scores retain their pinned copies.",
+                    required: ["sound": .text("Saved sound ID"), "soundRevision": revision], readOnly: false),
             Command("render", "Export WAV with two seconds of release. Choose bars or loop for a fixed-length cycle " +
-                    "with pre-roll and no extra tail. Audio Units require trusted CLI rendering.",
-                    ["file", "output"], options: selection.merging(["loop": .bool]) { old, _ in old }, readOnly: false),
+                    "with pre-roll and no extra tail. Set builtin for a General MIDI preview without plug-ins or effects. " +
+                    "Audio Units require trusted CLI rendering.",
+                    ["file", "output"], options: selection.merging(["loop": .bool, "builtin": .bool]) { old, _ in old }, readOnly: false),
             Command("import", "Import a MIDI or uncompressed MusicXML file into a new project.",
                     ["source", "file"], readOnly: false),
             Command("export", "Export MIDI or uncompressed MusicXML, selected by destination suffix.",
@@ -187,7 +218,8 @@ enum Canto {
         let plugin = Field.object(["name": .text(), "type": .text(), "subtype": .text(), "manufacturer": .text()],
                                   ["bypass": .bool, "state": .text("Base64 preset")])
         let track: Fields = [
-            "name": .text(), "program": .namedNumber("General MIDI instrument name", 0, 127),
+            "name": .text(), "program": program, "sound": sound, "soundRevision": revision,
+            "bypass": .bool, "patch": .text("Patch and edition label for this track"),
             "clef": .choice(Clef.allCases.map(\.rawValue)), "volume": .number(0, 1), "pan": .number(-1, 1),
             "reverb": .number(0, 1), "mute": .bool, "solo": .bool, "instrument": .nullable(plugin),
             "effects": .array(plugin, 0)
@@ -195,7 +227,10 @@ enum Canto {
         let note: Fields = ["pitch": .namedNumber("Scientific pitch, e.g. C#4 or Bb3", 0, 127), "start": position]
         let expression: Fields = [
             "duration": duration, "velocity": .namedNumber("ppp, pp, p, mp, mf, f, ff or fff", 1, 127),
-            "articulation": .choice(Articulation.allCases.map(\.rawValue))
+            "articulation": .choice(Articulation.allCases.map(\.rawValue)),
+            "marks": .marks,
+            "slurStart": .bool, "slurEnd": .bool, "tieToNext": .bool,
+            "direction": .nullable(.choice(PlayingDirection.allCases.map(\.rawValue)))
         ]
         let addNote = expression.merging(["id": id]) { old, _ in old }
         let notes = Field.array(.object(note, addNote), 1)
@@ -209,9 +244,18 @@ enum Canto {
         ])
         register("loop.set", [:], ["start": position, "end": position, "enabled": .bool])
         register("track.add", [:], track.merging(["id": id]) { old, _ in old })
-        register("track.set", ["id": id], track)
+        register("track.set", ["id": id], track.merging(["clearPatch": .bool]) { old, _ in old })
         register("track.remove", ["id": id])
         register("track.move", ["id": id, "index": .integer(0, Int(Int32.max))])
+        register("sound.apply", ["track": id, "sound": sound], ["soundRevision": revision])
+        register("sound.template", ["track": id, "template": .choice(SoundTemplate.allCases.map(\.rawValue))])
+        register("sound.map", ["track": id, "written": .choice(Articulation.allCases.map(\.rawValue))], [
+            "technique": .text("Played technique name"), "match": .choice(TechniqueMatch.allCases.map(\.rawValue)),
+            "trigger": .object(["kind": .choice(TriggerKind.allCases.map(\.rawValue))], [
+                "number": midi, "value": midi, "leadTicks": .integer(0, 480)
+            ]),
+            "gate": .number(0.05, 2), "velocity": .integer(-126, 126), "repeatTremolo": .bool
+        ])
         register("note.add", note.merging(["track": id]) { old, _ in old }, addNote)
         register("notes.add", ["track": id, "notes": notes])
         register("note.set", ["id": id, "track": id], note.merging(expression) { old, _ in old })

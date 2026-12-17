@@ -9,20 +9,38 @@ extension Canto {
         "loop.set": ("Set an exclusive loop end. In a four-bar project, 5:1:0 is the final boundary.",
                      ["start": "1:1:0", "end": "5:1:0", "enabled": true]),
         "track.add": ("Add a track. Choose a stable ID to refer to it later in the same batch. " +
-                      "The program supplies the default name and clef. List choices with canto instruments.",
-                      ["id": "vln", "program": "Violin", "pan": -0.25]),
-        "track.set": ("Patch a track by ID. Use instrument:null for the built-in player and effects:[] to clear inserts. " +
-                      "For Audio Units copy component objects from canto plugins.",
+                      "Program sets written instrument and clef. New parts use its default sound unless explicitly overridden. " +
+                      "See canto sounds --program Flute. Use instrument for a raw Audio Unit.",
+                      ["id": "fl", "name": "Bob", "program": "Flute", "sound": "default", "pan": -0.25]),
+        "track.set": ("Patch one part. Set bypass true to temporarily use built-in playback and retain a pinned Audio Unit. " +
+                      "Use instrument:null to replace it permanently. Use effects:[] to clear inserts. " +
+                      "Use patch for the edition and patch label or clearPatch:true to remove only the label. " +
+                      "Copy Audio Unit components from canto plugins.",
                       ["id": "vln", "volume": 0.76, "reverb": 0.18, "mute": false]),
         "track.move": ("Move a track to a zero-based staff index.", ["id": "vln", "index": 0]),
         "track.remove": ("Remove a track including its notes and controller data.", ["id": "vln"]),
+        "sound.apply": ("Pin the current library version by ID or unique name. Optional soundRevision rejects a changed version. " +
+                        "Use builtin to replace the sound or default to adopt this instrument's current default. Retains mix and music.",
+                        ["track": "fl", "sound": "Airy flute", "soundRevision": 1]),
+        "sound.template": ("Set the Audio Unit instrument on the track first. Replace one part's mapping rows. " +
+                           "Flute templates start with unverified triggers and use built-in " +
+                           "timing until configured. Confirm the loaded instrument and patch. Use sound.map to assign triggers.",
+                           ["track": "fl", "template": "bbcsoCoreFlute"]),
+        "sound.map": ("Edit a single mapping in this part. Use sound-save separately to reuse it. Gate scales note length, " +
+                      "velocity adds a signed offset. A MIDI trigger sets gate to 1 and disables mechanical repetition unless " +
+                      "overridden. Load an Audio Unit, then map normal and other switches together. The final map must use one switch kind and CC number. " +
+                      "Keyswitch numbers are MIDI pitches. Controller numbers are 0–119 and require value. " +
+                      "Use unverified for an unknown switch, none for no switch. Analyze with playback to inspect actual results.",
+                      ["track": "fl", "written": "staccato", "technique": "Shorten Long", "match": "fallback", "gate": 0.4]),
         "note.add": ("Insert a note. Duration defaults to 480 ticks, velocity to 88, articulation to normal. " +
                      "Return assigned IDs in results.", ["track": "vln", "id": "n1", "pitch": "Bb4",
                                                          "start": "1:1:0", "duration": 720, "velocity": "mf"]),
         "notes.add": ("Add notes to one track. Each defaults to 480 ticks, velocity 88 and normal articulation. Use identical starts for chords.",
                       ["track": "vln", "notes": [["start": 0, "pitch": "D4"], ["start": 480, "pitch": "F#4"]]]),
-        "note.set": ("Patch only the supplied fields on a note identified by track and note IDs.",
-                     ["track": "vln", "id": "n1", "pitch": "C5", "articulation": "tenuto"]),
+        "note.set": ("Patch supplied fields by track and note IDs. Use articulation for one mark or marks for combinations. " +
+                     "Clear with marks:[] or articulation:normal. Use slurStart and slurEnd on phrase endpoints. " +
+                     "tieToNext joins an adjacent same-pitch note. Direction persists until changed. Set null to clear it.",
+                     ["track": "vln", "id": "n1", "pitch": "C5", "marks": ["staccato", "accent"]]),
         "note.remove": ("Remove one note by ID from its track.", ["track": "vln", "id": "n1"]),
         "cc.set": ("Replace all points for this controller at one tick. CC11 controls expression.",
                    ["track": "vln", "number": 11, "tick": 0, "value": 64]),
@@ -62,7 +80,7 @@ extension Canto {
             result["inputSchema"] = operation.schema
             result["example"] = example
         } else {
-            let selected = commands.filter { focus == nil || $0.name == focus }
+            let selected = commands.filter { focus == nil || $0.name == focus || $0.toolName == focus }
             guard !selected.isEmpty else { throw Failure("Unknown command or operation. Try canto schema operations") }
             result["tools"] = selected.map(\.tool)
         }

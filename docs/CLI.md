@@ -78,6 +78,87 @@ effect retains its name, component codes and bypass flag. The read-only
 include the original Base64 state. Compact reads work with track and bar
 filters. Edit responses omit preset data unless `--full` is set.
 
+## Sounds and written marks
+
+The part name is independent of the written instrument (`program`) and playback
+sound (`sound`). The app and CLI use the same library. This example sets
+`CANTOVELLUM_SOUND_LIBRARY` to an isolated file in a subshell.
+
+```zsh
+(
+  set -eu
+  canto="$PWD/.build/debug/canto"
+  cd "$(mktemp -d)"
+  export CANTOVELLUM_SOUND_LIBRARY="$PWD/library.json"
+  "$canto" new dawn.canto --blank --meter 6/8
+  "$canto" edit dawn.canto --revision 1 <<'JSON'
+[
+  {"op":"track.add","id":"fl","name":"Bob","program":"Flute"},
+  {"op":"sound.map","track":"fl","written":"staccato","technique":"Short","gate":0.35},
+  {"op":"note.add","track":"fl","id":"n","pitch":"D5","start":"1:2:0","duration":120,"marks":["staccato","accent"]}
+]
+JSON
+  "$canto" sound-save dawn.canto --track fl --revision 2 \
+    --name "Airy flute" --default > saved.json
+  jq '[.apply]' saved.json | "$canto" edit dawn.canto --revision 2
+  "$canto" analyze dawn.canto --playback
+  "$canto" sounds --program Flute
+  "$canto" new next.canto --blank
+  "$canto" edit next.canto --revision 1 --json '[{"op":"track.add","program":"Flute"}]'
+)
+```
+
+New parts inherit the program default. Supply `"sound":"builtin"` to opt out.
+Use `sounds --sound ID` for a saved mapping. A unique name also works. Use the
+ID to disambiguate. Setting `--patch` labels a preset with its edition and
+patch. Configure the actual Audio Unit in the app or supply its state first.
+Use `{"op":"track.set","id":"fl","clearPatch":true}` to remove the label
+while keeping mappings and Audio Unit state. Omit `patch` when clearing it.
+
+`sound-save FILE --revision N --track ID --name NAME` copies the instrument,
+patch and mappings into a new library entry. The score stays unchanged.
+Use `--update SOUND_ID --sound-revision VERSION` to publish a new version.
+Optionally supply a new name with `--name`. Add `--project-id` to guard against
+score replacement. The response contains a ready-to-apply `apply` operation.
+Review it, then use `edit` to adopt the sound. The score retains that version
+even after library updates or removal. Mix, inserts and automation stay local.
+
+`sound-default --sound ID` changes future parts. Reset with
+`sound-default --program Flute --sound builtin`. Use
+`sound-remove --sound ID --sound-revision VERSION` to delete a library entry.
+
+For sample libraries, choose the written instrument, attach the Audio Unit with
+`track.add` or `track.set`, then apply `sound.template` and configure rows with
+`sound.map`. Attaching the Audio Unit after the template keeps the rows.
+Replacing the component retains its mapping labels as a local copy and marks
+the outgoing switch assignments as unverified. Recheck the loaded patch.
+The flute templates suggest techniques. Until triggers are configured, the
+player uses built-in timing and sends no switch for unverified techniques.
+Set `normal` and other switches in one batch. Validation runs on the final map,
+so a batch can migrate all switches from keys to controllers. Each trigger
+has a `kind` of `none`, `unverified`, `keyswitch` or `controller`. Keyswitches take
+a MIDI note `number` and optional velocity `value`. Controller triggers require
+both a CC number and a value. Use the same trigger kind and CC number for
+normal and marked techniques. `leadTicks` ranges from 0 to 480. Setting a MIDI
+trigger resets the gate multiplier to 1 and disables repeated tremolo unless
+overridden. Changing an AU technique name invalidates its previous trigger.
+Inspect results with `analyze FILE --track ID --playback`. It reports effective
+timing, switches and warnings without loading plug-ins.
+
+`analyze FILE --track ID --playback` returns `.tracks[0].sound.mappings` even
+for an empty part. Each row compares `configured` against `effective` playback
+and reports whether it was `substituted`. The sound's `scope` is `builtin`,
+`local` or `pinned`. A pinned sound includes its ID and revision. The optional
+`localMarks` and `localPatch` identify edits to that copy. Check `libraryStatus`
+for `current`, `modified`, `differentVersion`, `missing` or `unavailable`.
+`changedMappings` lists differences from the available library version.
+
+The per-note plan is in `.tracks[0].playback`. An incompatible pair of
+techniques blocks playback of that part. Its events omit `trigger` and set
+`blocked`. A `playback_conflict` in `.warnings` gives the affected `noteIDs`,
+`tick` and `bar`. Controller conflicts give the CC number in `controller`
+and identify the first automation point.
+
 ## Editing a shared score
 
 For human and agent collaboration, pass both `--project-id` and `--revision`
@@ -100,6 +181,17 @@ previews and saved edits return top-level `id` and `revision` fields.
    conflict, reread, reconcile and resubmit. The CLI only sees saved changes. A
    committed edit returns all operation results. Add `--full` to include the
    saved score.
+
+| Command | JSON path |
+| --- | --- |
+| `read`, `read --compact`, `edit --full` | `.score.tracks[].notes[]` |
+| `edit --dry-run --full` | `.preview.tracks[].notes[]` |
+| `edit --dry-run` | `.preview.notes[].note` for sampled changes |
+| `analyze --playback` | `.tracks[].sound`, `.tracks[].playback[]`, `.warnings[]` |
+
+Each returned written note includes a normalized `marks` array in addition
+to the stored `articulation` and any `additionalMarks`. An empty array means
+ordinary articulation. Playback marks may include directions and slurs.
 
 Successful commands write one JSON object to stdout with `ok: true`. Edit
 results follow operation order and include assigned IDs. Failures write JSON to
@@ -154,6 +246,9 @@ rejected. [The canon](../Examples/canon.json) demonstrates an ordered batch.
 | `score.set` | Patch title, tempo, bars, numerator, denominator, key and mode. Meter changes preserve absolute note ticks. A loop ending at project end follows the new length. |
 | `loop.set` | Patch start, end or enabled. |
 | `track.add`, `track.set`, `track.remove`, `track.move` | Use track ID. The move index is zero-based. Use `canto instruments` for General MIDI programs and names. Track creation infers the clef from the program. |
+| `sound.apply` | Set `track` and `sound` by ID, unique name, `builtin` or `default`. Optional `soundRevision` guards against a changed library version. |
+| `sound.template` | Replace one part’s mappings using `builtIn`, `bbcsoCoreFlute` or `berkleeFlute`. |
+| `sound.map` | Edit one part's `written` mark. Set `technique`, `match`, `trigger`, `gate`, `velocity` offset or `repeatTremolo`. |
 | `note.add`, `notes.add` | Supply a track ID and notes with pitch and start. A single note uses fields directly. Bulk insertion uses a notes array. Default duration is 480 and velocity is 88. |
 | `note.set`, `note.remove` | Supply track and note ID. Patches preserve other fields. |
 | `marker.set`, `marker.remove` | Replace or remove markers at a tick. Results include the marker name, or the list of names if several were removed together. |
@@ -166,6 +261,11 @@ rejected. [The canon](../Examples/canon.json) demonstrates an ordered batch.
 Pitches accept scientific names such as `C4`, `F#5` and `Bb3`, or MIDI numbers
 0–127. Velocities accept numbers 1–127 or `ppp pp p mp mf f ff fff`, mapped to
 24, 36, 49, 64, 80, 96, 112 and 127.
+
+Use `articulation` for one mark or `marks` for a combination. An empty array
+clears the marks. Set `slurStart` and `slurEnd` on phrase endpoints.
+`tieToNext` requires an adjacent same-pitch note in the completed transaction.
+`direction` accepts `pizzicato`, `arco`, or null to clear the direction there.
 
 ## Audition an excerpt
 
@@ -194,7 +294,10 @@ Use `null` to clear the instrument and `[]` to clear effects. Retain component
 code spaces. A component may include a Base64 state and a bypass flag.
 
 Rendering a score with Audio Units requires `--trust-plugins` in the shell. Only
-use it with trusted documents and components. Full WAV output includes two
+use it with trusted documents and components. Use `--builtin` for a General MIDI
+preview without instruments or effects from plug-ins. To temporarily bypass a
+single Audio Unit while preserving the patch, use `track.set` with
+`"bypass":true`. Full WAV output includes two
 seconds of release. Loop rendering uses the exact configured region even when
 playback looping is disabled. The response reports `duration` in seconds,
 `samplePeak` as a linear amplitude, `peakDBFS` in dBFS (null for silence) and
@@ -208,6 +311,11 @@ pass arguments `["mcp", "--root", "/absolute/path/to/scores"]`. The directory
 must exist. The default is the working directory. Supply plain file names
 directly inside that directory. Project names end in `.canto`. Hidden files,
 symbolic links and nested paths are rejected.
+
+MCP keeps its sound library in `.cantovellum-sounds.json` inside the root.
+Pass `--shared-sounds` to the server only for trusted clients that should
+have access to the app and CLI library, including preset data and writes.
+Tools use underscores in place of hyphens, e.g. `canto_sound_save`.
 
 Use `canto_new` with
 `{"file":"variation.canto","template":"cue.canto","bars":12,"meter":"6/8"}` to

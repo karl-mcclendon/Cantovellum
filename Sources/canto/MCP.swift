@@ -1,7 +1,7 @@
 import Foundation
 
 enum MCP {
-    static func serve(root: URL) async {
+    static func serve(root: URL, sharedSounds: Bool) async {
         var initialized = false
         let versions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
         var structured = true
@@ -39,19 +39,23 @@ enum MCP {
                     "instructions": "Find .canto projects with canto_list. Use plain file names within the configured directory. " +
                         "Use canto_read before " +
                         "canto_edit and pass id as projectId together with revision. " +
-                        "Reconcile conflicts against a fresh read. Use dryRun to preview."
+                        "Reconcile conflicts against a fresh read. Use dryRun to preview. " +
+                        "canto_sounds lists playback choices. sound.apply and sound.map edit one part. " +
+                        (sharedSounds ? "Sound library writes affect the shared library." :
+                            "The sound library is scoped to this server's root directory.")
                 ]
             case "ping": result = [:]
             case "tools/list" where initialized:
                 result = ["tools": Canto.commands.map(\.tool)]
             case "tools/call" where initialized:
                 guard let name = params["name"] as? String,
-                      let command = Canto.commands.first(where: { "canto_" + $0.name == name }),
+                      let command = Canto.commands.first(where: { $0.toolName == name }),
                       params["arguments"] == nil || params["arguments"] is JSON else {
                     error(id, -32602, "Unknown tool or invalid arguments")
                     continue
                 }
-                let response = await Canto.handle(command.name, arguments: params["arguments"] as? JSON ?? [:], root: root)
+                let response = await Canto.handle(command.name, arguments: params["arguments"] as? JSON ?? [:],
+                                                  root: root, sharedSounds: sharedSounds)
                 let text = String(decoding: CLI.encode(response), as: UTF8.self)
                 var content: JSON = ["content": [["type": "text", "text": text]], "isError": response["ok"] as? Bool != true]
                 if structured { content["structuredContent"] = response }

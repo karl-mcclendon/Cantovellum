@@ -3,7 +3,37 @@ import ScoreCore
 import XCTest
 @testable import Cantovellum
 
+private final class ToolTipCanvas: StaffCanvas {
+    let owners = NSHashTable<AnyObject>(options: [.weakMemory, .objectPointerPersonality])
+
+    override func addToolTip(_ rect: NSRect, owner: Any, userData data: UnsafeMutableRawPointer?) -> NSView.ToolTipTag {
+        owners.add(owner as AnyObject)
+        return super.addToolTip(rect, owner: owner, userData: data)
+    }
+}
+
 final class EngravingTests: XCTestCase {
+    @MainActor
+    func testStaffToolTipOwnersSurviveCursorResetAndAutorelease() async {
+        _ = NSApplication.shared
+        let note = Note(pitch: 60, start: 0, duration: 480)
+        let workspace = Workspace(score: Score(bars: 2, tracks: [Track(notes: [note])]),
+                                  sounds: SoundStore { SoundLibrary() })
+        let canvas = ToolTipCanvas(workspace)
+        canvas.frame = NSRect(x: 0, y: 0, width: 800, height: 320)
+        let controls: Set<String> = ["Add part", "Remove selected part…", "Mute", "Solo", "Part actions", "Configure sound"]
+        for selected in [false, true, false] {
+            workspace.selectedNoteIDs = selected ? [note.id] : []
+            canvas.owners.removeAllObjects()
+            autoreleasepool {
+                canvas.discardCursorRects()
+                canvas.resetCursorRects()
+            }
+            let labels = Set(canvas.owners.allObjects.compactMap { $0 as? String })
+            XCTAssertEqual(labels, selected ? controls.union(["Drag to change duration"]) : controls)
+        }
+    }
+
     @MainActor private func draw(_ canvas: StaffCanvas) throws {
         canvas.frame = NSRect(x: 0, y: 0, width: 800, height: 320)
         let context = try XCTUnwrap(CGContext(data: nil, width: 800, height: 320, bitsPerComponent: 8,

@@ -258,7 +258,7 @@ private final class AccessibleHead: NSAccessibilityElement {
     }
 }
 
-final class StaffCanvas: NSView {
+class StaffCanvas: NSView {
     struct MarkTarget {
         let rect: CGRect
         let note: Note

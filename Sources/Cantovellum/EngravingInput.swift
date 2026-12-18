@@ -43,6 +43,17 @@ struct ScoreGesture {
     var axis: Axis?
 }
 
+@MainActor
+private enum StaffToolTips {
+    static let addPart: NSString = "Add part"
+    static let removePart: NSString = "Remove selected part…"
+    static let mute: NSString = "Mute"
+    static let solo: NSString = "Solo"
+    static let partActions: NSString = "Part actions"
+    static let configureSound: NSString = "Configure sound"
+    static let resize: NSString = "Drag to change duration"
+}
+
 extension StaffCanvas {
     func clearGuide() {
         guide = nil
@@ -71,16 +82,20 @@ extension StaffCanvas {
         addCursorRect(CGRect(x: grid.origin, y: 0, width: scoreArea.width, height: grid.header), cursor: .pointingHand)
         addCursorRect(plusButton, cursor: .pointingHand)
         addCursorRect(minusButton, cursor: .pointingHand)
-        addToolTip(plusButton, owner: "Add part" as NSString, userData: nil)
-        addToolTip(minusButton, owner: "Remove selected part…" as NSString, userData: nil)
+        addToolTip(plusButton, owner: StaffToolTips.addPart, userData: nil)
+        addToolTip(minusButton, owner: StaffToolTips.removePart, userData: nil)
         for row in staff.rows where row.bottom > frame.minY && row.top < frame.maxY {
-            let buttons = [(button(row: row, slot: 0), "Mute"), (button(row: row, slot: 1), "Solo"),
-                           (moreButton(row: row), "Part actions"), (soundButton(row: row), "Configure sound")]
+            let buttons: [(CGRect, NSString)] = [
+                (button(row: row, slot: 0), StaffToolTips.mute),
+                (button(row: row, slot: 1), StaffToolTips.solo),
+                (moreButton(row: row), StaffToolTips.partActions),
+                (soundButton(row: row), StaffToolTips.configureSound)
+            ]
             for (button, label) in buttons {
                 let rect = button.offsetBy(dx: 0, dy: -offset.y)
                 if rect.maxY > grid.header && rect.intersects(bounds) {
                     addCursorRect(rect.intersection(bounds), cursor: .pointingHand)
-                    addToolTip(rect.intersection(bounds), owner: label as NSString, userData: nil)
+                    addToolTip(rect.intersection(bounds), owner: label, userData: nil)
                 }
             }
         }
@@ -88,7 +103,7 @@ extension StaffCanvas {
             let rect = item.rect.offsetBy(dx: -offset.x, dy: -offset.y)
             if rect.intersects(scoreArea) {
                 addCursorRect(rect.intersection(scoreArea), cursor: .resizeLeftRight)
-                addToolTip(rect.intersection(scoreArea), owner: "Drag to change duration" as NSString, userData: nil)
+                addToolTip(rect.intersection(scoreArea), owner: StaffToolTips.resize, userData: nil)
             }
         }
     }

@@ -3,12 +3,15 @@ import ScoreCore
 
 extension Canto {
     private static let guides: [String: (description: String, example: JSON)] = [
-        "score.set": ("Patch project settings. Key counts signed fifths. Set mode to major or minor. Tempo uses quarter notes per minute. " +
+        "score.set": ("Patch project settings. Set brief to free-form direction or null to clear it. " +
+                      "Key counts signed fifths. Set mode to major or minor. Tempo uses quarter notes per minute. " +
                       "Changing meter preserves existing ticks. The denominator must be a power of two.",
-                      ["bars": 16, "tempo": 108, "numerator": 6, "denominator": 8, "key": -1, "mode": "minor"]),
+                      ["brief": "Hold the bass back until Mara looks up.", "bars": 16, "tempo": 60]),
         "loop.set": ("Set the cycle with an exclusive end. With enabled and intro true, playback before the cycle " +
                      "continues into it once. Only the cycle repeats. New scores default to intro false.",
                      ["start": "3:1:0", "end": "5:1:0", "enabled": true, "intro": true]),
+        "loop.selection": ("Enable the cycle from first attack to last release. Choose noteIDs, passage or bars (attacks only) on one track.",
+                           ["track": "vln", "passage": "answer"]),
         "track.add": ("Add a track. Choose a stable ID to refer to it later in the same batch. " +
                       "Program sets written instrument and clef. New parts use its default sound unless explicitly overridden. " +
                       "See canto sounds --program Flute. Use instrument for a raw Audio Unit.",
@@ -30,6 +33,14 @@ extension Canto {
         "aux.remove": ("Remove an aux and all sends to it.", ["id": "hall"]),
         "send.set": ("Set a post-fader send from a track to an aux. Linear level runs from 0 (off) to 1 (unity).",
                      ["track": "vln", "aux": "hall", "level": 0.2]),
+        "effect.add": ("Append an insert to a track or aux, or supply a zero-based index. Use a component from canto plugins.",
+                       ["track": "vln", "plugin": ["type": "aufx", "subtype": "dely", "manufacturer": "appl", "name": "AUDelay"]]),
+        "effect.set": ("Bypass or enable one insert on a track or aux. Use the zero-based index from analyze. Preset data is preserved.",
+                       ["track": "vln", "index": 0, "bypass": true]),
+        "effect.move": ("Move one insert on a track or aux from index to its new zero-based position, retaining presets.",
+                        ["aux": "hall", "index": 1, "to": 0]),
+        "effect.remove": ("Remove one insert on a track or aux by zero-based index. Later indices shift down.",
+                          ["track": "vln", "index": 0]),
         "sound.apply": ("Pin the current library version by ID or unique name. Optional soundRevision rejects a changed version. " +
                         "Use builtin to replace the sound or default to adopt this instrument's current default. Retains mix and music.",
                         ["track": "fl", "sound": "Airy flute", "soundRevision": 1]),
@@ -66,6 +77,16 @@ extension Canto {
                      "Set the same technique on simultaneous attacks in one edit.",
                      ["track": "vln", "id": "n1", "pitch": "C5", "marks": ["staccato", "accent"]]),
         "note.remove": ("Remove one note by ID from its track.", ["track": "vln", "id": "n1"]),
+        "notes.set": ("Choose exactly one of noteIDs, passage or bars on a track. Bars select notes starting in that range. " +
+                      "Transpose in semitones, shift in ticks, or set common note fields. Use velocityDelta to preserve relative dynamics or velocity to set a single level. IDs and links stay intact.",
+                      ["track": "vln", "bars": "2-3", "transpose": 2, "shift": 120, "velocityDelta": -8]),
+        "notes.remove": ("Delete notes on one track by noteIDs, passage or bars (attacks only). Empty passage links are removed.",
+                         ["track": "vln", "noteIDs": ["n1", "n2"]]),
+        "notes.duplicate": ("Copy noteIDs, passage or bars (attacks only) to a new start and optional target track. " +
+                            "Default to the end of the selection on the same track. Transpose in semitones. Copies get fresh IDs and no passage links.",
+                            ["track": "vln", "bars": "1-2", "start": "3:1:0", "transpose": -5]),
+        "track.duplicate": ("Copy a part after its source, preserving the sound, effects, mix, notes and controls. The new notes have fresh IDs.",
+                            ["source": "vln", "id": "vln2", "name": "Violin II"]),
         "cc.set": ("Replace all points for this controller at one tick. CC11 controls expression.",
                    ["track": "vln", "number": 11, "tick": 0, "value": 64]),
         "cc.remove": ("Remove all points for this controller at one tick.", ["track": "vln", "number": 11, "tick": 0]),
@@ -74,17 +95,45 @@ extension Canto {
                     ["track": "vln", "start": "1:1:0", "end": "2:1:0", "from": 48, "to": 110]),
         "marker.set": ("Replace markers at a tick with the specified label.", ["tick": "3:1:0", "name": "Answer"]),
         "marker.remove": ("Remove all markers at a tick.", ["tick": "3:1:0"]),
-        "motif.define": ("Create or replace a pattern. Starts are relative to the pattern origin. " +
-                         "Changing a pattern leaves all previously inserted notes untouched.",
-                         ["id": "rise", "name": "Rise", "notes": [["pitch": "D4", "start": 0, "duration": 240],
-                                                                 ["pitch": "E4", "start": 240, "duration": 240]]]),
-        "motif.place": ("Insert ordinary notes from a defined pattern. Reverse time with retrograde, scale timing by " +
+        "motif.define": ("Create a named piano sketch. Text alone is enough. For an existing ID, notes replaces all sketch notes when supplied. " +
+                         "Starts are relative to the sketch. Length includes rests. New notes below C4 default to bass, others to treble. " +
+                         "Use staff for crossovers. Editing a sketch preserves previous placements.",
+                         ["id": "rise", "name": "Rise", "text": "Land on E when she looks up.", "notes": [
+                            ["id": "pickup", "pitch": "D4", "start": 0, "duration": 240],
+                            ["id": "arrival", "pitch": "E4", "start": 240]]]),
+        "motif.capture": ("Save a track selection as a piano sketch and link its original notes as a passage. Choose noteIDs, passage or bars (attacks only). " +
+                          "The first attack becomes tick 0. Notes below C4 use bass staff. Patch overrides stay on the original notes.",
+                          ["track": "vln", "bars": "1-2", "id": "theme", "name": "Opening theme"]),
+        "motif.duplicate": ("Copy a sketch with fresh note IDs. Keep its text, staff assignments and length. Existing links stay with the original.",
+                            ["source": "theme", "id": "answer", "name": "Answer"]),
+        "motif.set": ("Patch sketch name, text or length by ID. Null clears text or resets length to the last note end.",
+                      ["id": "rise", "text": "Leave room after E.", "length": 1920]),
+        "motif.note.add": ("Add a piano note relative to the sketch. Staff defaults to bass below C4 and treble otherwise.",
+                           ["motif": "rise", "id": "pedal", "pitch": "D3", "staff": "bass", "start": 240]),
+        "motif.note.set": ("Patch one sketch note by ID. Preserve the existing staff unless staff is supplied.",
+                           ["motif": "rise", "id": "pedal", "pitch": "B2", "duration": 960]),
+        "motif.note.remove": ("Remove a single note from the sketch. Score notes stay intact.",
+                              ["motif": "rise", "id": "pedal"]),
+        "motif.place": ("Copy a sketch to a track at start or at a spot. Use spot with alignNote to land a sketch note on the spot. " +
+                        "With an explicit start, spot links the passage without changing its timing. " +
+                        "Reverse time with retrograde, scale timing by " +
                         "stretch, invert around a MIDI pitch, then transpose in semitones. Velocity overrides all notes. " +
                         "Count defaults to one. Interval is the start-to-start distance in ticks and defaults to the " +
-                        "scaled pattern length. Return fresh note IDs in results.",
-                        ["id": "rise", "track": "vln", "start": "3:1:0", "count": 2, "interval": 960,
-                         "stretch": 2, "transpose": 7, "velocity": "mp"]),
-        "motif.remove": ("Remove a saved pattern. Existing notes stay editable.", ["id": "rise"])
+                        "scaled sketch length. Returns new note IDs and one passage ID per repeat.",
+                        ["id": "rise", "track": "vln", "spot": "look", "alignNote": "arrival", "velocity": "mp"]),
+        "motif.remove": ("Delete a sketch and unlink it from spots and passages. Existing score notes stay editable.", ["id": "rise"]),
+        "spot.add": ("Add private direction at tick (musical) or seconds (fixed time). Supply endTick or endSeconds for a range. " +
+                     "Name is optional. A motif ID indicates the intended sketch. Several spots may share an onset.",
+                     ["id": "look", "seconds": 47, "text": "Start swell here.", "motif": "rise"]),
+        "spot.set": ("Patch a spot by ID. Set tick or seconds to change the anchor. Null clears name, text, motif, or the matching range end. " +
+                     "Moving a spot leaves linked music in place.",
+                     ["id": "look", "endSeconds": 51, "text": "Ease back under the dialogue."]),
+        "spot.remove": ("Delete a spot and unlink its passages. Preserve sketches and score notes.", ["id": "look"]),
+        "passage.add": ("Link existing notes on one track to a motif, a spot or both. Use this for variations or music written by hand.",
+                        ["id": "answer", "track": "vln", "noteIDs": ["n1"], "motif": "rise", "spot": "look"]),
+        "passage.set": ("Patch the track, noteIDs or links by passage ID. Null removes one link. Keep at least one motif or spot.",
+                        ["id": "answer", "noteIDs": ["n1", "n2"]]),
+        "passage.remove": ("Detach a passage, preserving score notes, sketches and spots.", ["id": "answer"])
     ]
 
     static func guide(_ focus: String?) throws -> JSON {
@@ -94,7 +143,9 @@ extension Canto {
                       "Beat length is 1920 / denominator. In 6/8, 2:2:30 is tick 1710. " +
                       "Duration defaults to 480 ticks in all meters. Use 240 for an eighth note. Interval and step use ticks."
         ]
-        if focus == "markings" {
+        if focus == "commands" {
+            result["commands"] = Dictionary(uniqueKeysWithValues: commands.map { ($0.toolName, $0.summary) })
+        } else if focus == "markings" {
             result["markings"] = Articulation.allCases.map { mark in
                 ["written": mark.rawValue, "title": mark.title, "group": mark.group.rawValue]
             }
@@ -108,9 +159,9 @@ extension Canto {
             result["inputSchema"] = operation.schema
             result["example"] = example
         } else {
-            let selected = commands.filter { focus == nil || $0.name == focus || $0.toolName == focus }
+            let selected = commands.filter { focus == nil || focus == "full" || $0.name == focus || $0.toolName == focus }
             guard !selected.isEmpty else { throw Failure("Unknown command or operation. Try canto schema operations") }
-            result["tools"] = selected.map(\.tool)
+            result["tools"] = selected.map { $0.tool(discovery: focus == nil) }
         }
         return result
     }

@@ -18,6 +18,14 @@ struct Failure: Error {
     var diagnostic: JSON { details.merging(["code": code, "message": message]) { _, new in new } }
 
     var response: JSON { ["ok": false, "error": diagnostic] }
+
+    func inOperation(_ index: Int, _ name: String?) -> Failure {
+        var failure = self
+        failure.details["operationIndex"] = index
+        failure.details["operation"] = name
+        failure.details["schema"] = name.flatMap { Canto.operations[$0] == nil ? nil : $0 } ?? "operations"
+        return failure
+    }
 }
 
 indirect enum Field {
@@ -28,12 +36,14 @@ indirect enum Field {
     case bool
     case nullable(Field)
     case namedNumber(String, Int, Int)
-    case object(Fields, Fields)
+    case object(Fields, Fields, oneOf: [String] = [])
     case array(Field, Int)
     case marks
     case operations
 
-    var schema: JSON {
+    var schema: JSON { schema(discovery: false) }
+
+    func schema(discovery: Bool) -> JSON {
         switch self {
         case .text(let description):
             var value: JSON = ["type": "string", "minLength": 1]
@@ -46,22 +56,41 @@ indirect enum Field {
         case .nullable(let field): return ["anyOf": [field.schema, ["type": "null"]]]
         case .namedNumber(let description, let min, let max):
             return ["anyOf": [Field.text(description).schema, Field.integer(min, max).schema]]
-        case .object(let required, let optional):
+        case .object(let required, let optional, let choices):
             let fields = required.merging(optional) { old, _ in old }
-            return ["type": "object", "properties": fields.mapValues(\.schema),
-                    "required": required.keys.sorted(), "additionalProperties": false]
+            var value: JSON = ["type": "object", "properties": fields.mapValues { $0.schema(discovery: discovery) },
+                               "required": required.keys.sorted(), "additionalProperties": false]
+            if !choices.isEmpty { value["oneOf"] = choices.map { ["required": [$0]] } }
+            return value
         case .array(let item, let minimum):
             return ["type": "array", "items": item.schema, "minItems": minimum]
         case .marks:
             return ["type": "array", "items": Field.choice(Canto.writtenMarks).schema, "uniqueItems": true,
                     "description": "Unique written marks such as [\"staccato\",\"accent\"]. Use [] for ordinary notes."]
         case .operations:
+            if discovery {
+                return [
+                    "type": "array", "minItems": 1,
+                    "description": "Ordered objects. Call canto_schema with command set to an op name for fields and an example. Example [{\"op\":\"note.add\",\"track\":\"piano\",\"pitch\":\"C4\",\"start\":0}].",
+                    "items": ["type": "object", "required": ["op"], "additionalProperties": true,
+                              "properties": ["op": Field.choice(Canto.operations.keys.sorted()).schema]] as JSON
+                ]
+            }
             let variants = Canto.operations.keys.sorted().compactMap { Canto.operations[$0]?.schema }
             return ["type": "array", "items": ["oneOf": variants], "minItems": 1]
         }
     }
 
     func check(_ value: Any, _ path: String) throws {
+        do {
+            try validate(value, path)
+        } catch var failure as Failure {
+            if failure.details["path"] == nil { failure.details["path"] = path }
+            throw failure
+        }
+    }
+
+    private func validate(_ value: Any, _ path: String) throws {
         let number = (value as? NSNumber).flatMap { CFGetTypeID($0) == CFBooleanGetTypeID() ? nil : $0 }
         switch self {
         case .text:
@@ -86,14 +115,22 @@ indirect enum Field {
             if !(value is NSNull) { try field.check(value, path) }
         case .namedNumber(let description, let min, let max):
             try (value is String ? Field.text(description) : .integer(min, max)).check(value, path)
-        case .object(let required, let optional):
+        case .object(let required, let optional, let choices):
             guard let object = value as? JSON else { throw Failure("\(path) requires an object") }
             for key in required.keys.sorted() where object[key] == nil {
-                throw Failure("Missing \(path).\(key)")
+                throw Failure("Missing \(path).\(key)", details: ["path": "\(path).\(key)"])
             }
             for key in object.keys.sorted() {
-                guard let field = required[key] ?? optional[key] else { throw Failure("Unknown field \(path).\(key)") }
+                guard let field = required[key] ?? optional[key] else {
+                    throw Failure("Unknown field \(path).\(key)", details: [
+                        "path": "\(path).\(key)", "allowedFields": (Array(required.keys) + optional.keys).sorted()
+                    ])
+                }
                 try field.check(object[key]!, "\(path).\(key)")
+            }
+            if !choices.isEmpty, choices.filter({ object[$0] != nil }).count != 1 {
+                throw Failure("\(path) requires exactly one of \(choices.joined(separator: ", ")).",
+                              details: ["oneOf": choices])
             }
         case .array(let item, let minimum):
             guard let items = value as? [Any], items.count >= minimum else {
@@ -106,14 +143,21 @@ indirect enum Field {
                 throw Failure("\(path) needs unique marks from \(Canto.writtenMarks.joined(separator: ", ")). Use [] for ordinary notes.")
             }
         case .operations:
-            guard let items = value as? [JSON], !items.isEmpty else {
+            guard let items = value as? [Any], !items.isEmpty else {
                 throw Failure("\(path) requires a nonempty array of edit objects")
             }
             for (index, item) in items.enumerated() {
-                guard let name = item["op"] as? String, let field = Canto.operations[name] else {
-                    throw Failure("Unknown or missing \(path)[\(index)].op. See canto schema edit")
+                let location = "operations[\(index)]"
+                let operation = (item as? JSON)?["op"] as? String
+                guard let name = operation, let field = Canto.operations[name] else {
+                    throw Failure("Unknown or missing \(location).op. See canto schema operations.",
+                                  details: ["path": "\(location).op"]).inOperation(index, operation)
                 }
-                try field.check(item, "\(path)[\(index)]")
+                do {
+                    try field.check(item, location)
+                } catch let failure as Failure {
+                    throw failure.inOperation(index, name)
+                }
             }
         }
     }
@@ -142,8 +186,8 @@ struct Command {
     var input: Field { .object(required, options) }
     var toolName: String { "canto_" + name.replacingOccurrences(of: "-", with: "_") }
 
-    var tool: JSON {
-        ["name": toolName, "description": summary, "inputSchema": input.schema,
+    func tool(discovery: Bool = false) -> JSON {
+        ["name": toolName, "description": summary, "inputSchema": input.schema(discovery: discovery),
          "annotations": ["readOnlyHint": readOnly, "destructiveHint": name == "edit" || name.hasPrefix("sound-"),
                          "openWorldHint": false]]
     }
@@ -156,7 +200,10 @@ enum Canto {
     static let program = Field.namedNumber("Written instrument name, e.g. Flute, or zero-based GM program", 0, 127)
     static let sound = Field.text("Saved sound ID or unique name, builtin for GM, builtin-drums for the drum kit (117), default for program default")
     static let commands: [Command] = {
-        let selection: Fields = ["track": .text("Track ID"), "bars": .text("One-based inclusive range, e.g. 2-5")]
+        let identity: Fields = ["projectId": .text("Expected project ID"), "revision": revision]
+        let selection: Fields = identity.merging([
+            "track": .text("Track ID"), "bars": .text("One-based inclusive range, e.g. 2-5")
+        ]) { old, _ in old }
         return [
             Command("list", "List visible local .canto file names in the configured directory, excluding symbolic links."),
             Command("new", "Create a score with piano, blank for no tracks, or template for an existing ensemble. " +
@@ -168,16 +215,25 @@ enum Canto {
                 "meter": .text("Time signature such as 6/8. Numerator 1-32 and denominator a power of two from 1 to 64.")
             ], readOnly: false),
             Command("demo", "Create the example orchestration.", ["file"], readOnly: false),
-            Command("read", "Read score.tracks with normalized written marks and the project revision. Filters keep overlapping notes in absolute ticks. " +
-                    "Bar filters include the latest prior CCs in openingControls. Set compact to omit impulse samples and Audio Unit state data.",
-                    ["file"], options: selection.merging(["compact": .bool]) { old, _ in old }),
-            Command("validate", "Check the complete score for structural and playback conflicts. Report unavailable and ignored overrides in warnings.", ["file"]),
-            Command("analyze", "Returns tracks and warnings. Set playback to verify overrides and playbackTechniqueName in .tracks[0].playback, " +
+            Command("overview", "Start here. Get a small project index with timing, brief excerpt, track and sketch counts, spots and passages. Reuse reference in read, edit, analyze, validate, render or export.",
+                    ["file"], options: identity),
+            Command("read", "Read the revision, score.brief, motifs (piano sketches), spots (directions), passages (actual uses) and tracks. " +
+                    "Pass the JSON from Copy Reference directly. ProjectId and revision guard against replacement and stale context. " +
+                    "Focus on one spot, motif or passage by ID. Bar filters keep overlapping notes in absolute ticks, related spots and the latest prior CCs in openingControls. " +
+                    "Set compact to omit impulse samples and Audio Unit state. Set exact for only the requested notes, bars, sketch, spot or passage with pitch names and positions.",
+                    ["file"], options: selection.merging([
+                        "compact": .bool, "spot": .text("Spot ID"), "motif": .text("Sketch ID"), "passage": .text("Passage ID"),
+                        "exact": .bool, "field": .choice(["brief"]),
+                        "tick": .integer(0, Int(Int32.max)), "noteIDs": .array(.text("Selected track or sketch note ID"), 1)
+                    ]) { old, _ in old }),
+            Command("validate", "Check the complete score for structural and playback conflicts. Report unavailable and ignored overrides in warnings.", ["file"], options: identity),
+            Command("analyze", "Inspect notes, ranges, mix, sends, inserts and warnings. Effects are in zero-based order on each track and aux. Set playback to verify overrides and playbackTechniqueName in .tracks[0].playback, " +
                     "and inspect .tracks[0].sound.techniques, library status, " +
                     "effective mappings, trigger conflicts and performed timing without loading Audio Units.",
                     ["file"], options: selection.merging(["playback": .bool]) { old, _ in old }),
             Command("edit", "Apply an ordered transaction at the read revision. Pass projectId from read to detect replacement. " +
                     "dryRun returns preview without saving. Set full for a complete proposed preview or saved score. " +
+                    "Use notes.set to change a selection, motif.capture to save it as a sketch, and motif.place to insert a variation. " +
                     "Use the first note of a tie and a shared technique for simultaneous attacks. Check warnings after a sound change. " +
                     "480 ticks per quarter. Positions accept ticks or bar:beat:tick with one-based bars and beats.",
                     ["file"], required: ["revision": .integer(1, Int.max - 1), "operations": .operations],
@@ -199,19 +255,28 @@ enum Canto {
                     required: ["sound": sound], options: ["program": program, "soundRevision": revision], readOnly: false),
             Command("sound-remove", "Remove one library entry by ID and version. Scores retain their pinned copies.",
                     required: ["sound": .text("Saved sound ID"), "soundRevision": revision], readOnly: false),
-            Command("render", "Export WAV including instrument release and return tails. Choose bars or loop for a fixed-length cycle " +
+            Command("render", "Select audio by output extension. Use .wav for 24-bit PCM, .mp3 for 320 kbps MP3 " +
+                    "(requires local LAME or FFmpeg), or .m4a for AAC at 256 kbps or Apple Lossless (codec alac). " +
+                    "The codec option is for .m4a only and defaults to aac. Full renders include release and return tails. " +
+                    "Choose bars, spot or loop for a fixed-length cycle " +
                     "with pre-roll and no extra tail. Set builtin for a General MIDI preview without plug-ins. " +
+                    "Set motif for piano alone, add loop for its exact length or spot to hear it against the score. " +
+                    "Supply operations with revision to hear a proposed edit without saving it. " +
                     "Audio Units require trusted CLI rendering.",
                     ["file", "output"], options: selection.merging([
-                        "loop": .bool, "builtin": .bool, "bus": .text("mix (default), dry, wet or aux:ID, e.g. aux:hall")
+                        "loop": .bool, "builtin": .bool, "codec": .choice(["aac", "alac"]),
+                        "bus": .text("mix (default), dry, wet or aux:ID, e.g. aux:hall"),
+                        "motif": .text("Piano sketch ID. Omit track, bars and bus."),
+                        "spot": .text("Hear this spot with a bar on each side, or add motif to try a sketch here. Omit bars and loop."),
+                        "operations": .operations
                     ]) { old, _ in old }, readOnly: false),
             Command("import", "Import a MIDI or uncompressed MusicXML file into a new project.",
                     ["source", "file"], readOnly: false),
             Command("export", "Export MIDI or uncompressed MusicXML, selected by destination suffix.",
-                    ["file", "output"], readOnly: false),
-            Command("schema", "Get schemas and examples. Set command to markings for written IDs and titles, " +
+                    ["file", "output"], options: identity, readOnly: false),
+            Command("schema", "Get schemas and examples. Set command to commands for the tool index, markings for written IDs and titles, " +
                     "operations for a summary or an operation such as motif.place for details.",
-                    options: ["command": .text("Command name without canto_, operation name, operations or markings")])
+                    options: ["command": .text("Command or operation name, commands, operations, markings or full. Omit for tool discovery.")])
         ]
     }()
 
@@ -244,7 +309,9 @@ enum Canto {
             "slurStart": .bool, "slurEnd": .bool, "tieToNext": .bool,
             "direction": .nullable(.choice(PlayingDirection.allCases.map(\.rawValue)))
         ]
-        let motifNotes = Field.array(.object(note, expression.merging(["id": id]) { old, _ in old }), 1)
+        let sketchMarkings = expression.merging(["staff": Field.choice(["treble", "bass"])]) { old, _ in old }
+        let sketchNote = sketchMarkings.merging(["id": id]) { old, _ in old }
+        let motifNotes = Field.array(.object(note, sketchNote), 0)
         let techniqueID = Field.text("Patch technique ID from sound.techniques in playback analysis")
         expression["playbackTechnique"] = .nullable(techniqueID)
         let addNote = expression.merging(["id": id]) { old, _ in old }
@@ -253,15 +320,18 @@ enum Canto {
             "number": midi, "value": midi, "leadTicks": .integer(0, 480)
         ])
         var fields: Fields = [:]
-        func register(_ name: String, _ required: Fields, _ optional: Fields = [:]) {
-            fields[name] = .object(required.merging(["op": .choice([name])]) { old, _ in old }, optional)
+        func register(_ name: String, _ required: Fields, _ optional: Fields = [:], oneOf: [String] = []) {
+            fields[name] = .object(required.merging(["op": .choice([name])]) { old, _ in old }, optional, oneOf: oneOf)
         }
         register("score.set", [:], [
-            "title": .text(), "tempo": .number(20, 400), "bars": .integer(1, 10000),
+            "title": .text(), "brief": .nullable(.text("Creative direction for the whole score. Null clears it.")),
+            "tempo": .number(20, 400), "bars": .integer(1, 10000),
             "numerator": .integer(1, 32), "denominator": .integer(1, 64), "key": .integer(-7, 7), "mode": mode
         ])
         register("loop.set", [:], ["start": position, "end": position, "enabled": .bool, "intro": .bool])
         register("track.add", [:], track.merging(["id": id]) { old, _ in old })
+        let copy: Fields = ["id": .text("New unique ID"), "name": .text("Name of the copy")]
+        register("track.duplicate", ["source": id], copy)
         register("track.set", ["id": id], track.merging(["clearPatch": .bool]) { old, _ in old })
         register("track.remove", ["id": id])
         register("track.move", ["id": id, "index": .integer(0, Int(Int32.max))])
@@ -270,6 +340,12 @@ enum Canto {
         register("aux.move", ["id": id, "index": .integer(0, AuxChannel.limit - 1)])
         register("aux.remove", ["id": id])
         register("send.set", ["track": id, "aux": id, "level": .number(0, 1)])
+        let channel: Fields = ["track": id, "aux": id]
+        let slot = Field.integer(0, Int(Int32.max))
+        register("effect.add", ["plugin": plugin], channel.merging(["index": slot]) { old, _ in old }, oneOf: ["track", "aux"])
+        register("effect.set", ["index": slot, "bypass": .bool], channel, oneOf: ["track", "aux"])
+        register("effect.move", ["index": slot, "to": slot], channel, oneOf: ["track", "aux"])
+        register("effect.remove", ["index": slot], channel, oneOf: ["track", "aux"])
         register("sound.apply", ["track": id, "sound": sound], ["soundRevision": revision])
         register("sound.template", ["track": id, "template": .choice(SoundTemplate.allCases.map(\.rawValue))])
         register("sound.technique.set", ["track": id, "id": id, "name": .text(), "trigger": trigger])
@@ -286,19 +362,58 @@ enum Canto {
         register("notes.add", ["track": id, "notes": notes])
         register("note.set", ["id": id, "track": id], note.merging(expression) { old, _ in old })
         register("note.remove", ["id": id, "track": id])
+        let selection: Fields = ["noteIDs": .array(id, 1), "bars": .text("One-based bars, e.g. 2-5. Select attacks only."),
+                                 "passage": .text("Passage ID on this track")]
+        func registerSelection(_ name: String, _ optional: Fields = [:]) {
+            register(name, ["track": id], selection.merging(optional) { old, _ in old }, oneOf: selection.keys.sorted())
+        }
+        registerSelection("notes.set", expression.merging([
+            "transpose": .integer(-127, 127), "shift": .integer(-Int(Int32.max), Int(Int32.max)),
+            "velocityDelta": .integer(-126, 126)
+        ]) { old, _ in old })
+        registerSelection("notes.remove")
+        registerSelection("notes.duplicate", [
+            "target": .text("Destination track ID. Defaults to the original track."),
+            "start": position, "transpose": .integer(-127, 127)
+        ])
+        registerSelection("loop.selection")
         register("cc.set", ["track": id, "tick": position, "number": midi, "value": midi])
         register("cc.remove", ["track": id, "tick": position, "number": midi])
         register("cc.ramp", ["track": id, "start": position, "end": position,
                              "from": midi, "to": midi], ["step": duration, "number": midi])
         register("marker.set", ["tick": position, "name": .text()])
         register("marker.remove", ["tick": position])
-        register("motif.define", ["name": .text(), "notes": motifNotes], ["id": id])
+        let prose = Field.nullable(.text("Free-form musical intent. Null clears it."))
+        let length = Field.nullable(duration)
+        registerSelection("motif.capture", ["id": id, "name": .text(), "text": prose])
+        register("motif.duplicate", ["source": id], copy)
+        register("motif.define", ["name": .text()], ["id": id, "text": prose, "notes": motifNotes, "length": length])
+        register("motif.set", ["id": id], ["name": .text(), "text": prose, "length": length])
+        register("motif.note.add", note.merging(["motif": id]) { old, _ in old }, sketchNote)
+        register("motif.note.set", ["motif": id, "id": id], note.merging(sketchMarkings) { old, _ in old })
+        register("motif.note.remove", ["motif": id, "id": id])
         register("motif.remove", ["id": id])
-        register("motif.place", ["id": id, "track": id, "start": position], [
+        register("motif.place", ["id": id, "track": id], [
+            "start": position, "spot": .text("Link this spot. Its onset is the default start."),
+            "alignNote": .text("Sketch note ID whose attack lands on the spot. Omit start."),
             "transpose": .integer(-127, 127), "stretch": .number(0.01, 100),
             "invertAround": midi, "retrograde": .bool, "count": .integer(1, 1024), "interval": duration,
             "velocity": expression["velocity"]!
         ])
+        let elapsed = Field.number(0, Double(Int32.max))
+        let spot: Fields = [
+            "name": .nullable(.text("Optional title. Without one, the app shows the first line of text.")),
+            "text": prose, "motif": .nullable(id), "tick": position, "endTick": .nullable(position),
+            "seconds": elapsed, "endSeconds": .nullable(elapsed)
+        ]
+        register("spot.add", [:], spot.merging(["id": id]) { old, _ in old })
+        register("spot.set", ["id": id], spot)
+        register("spot.remove", ["id": id])
+        let links: Fields = ["motif": .nullable(id), "spot": .nullable(id)]
+        let passage: Fields = ["track": id, "noteIDs": .array(id, 1)]
+        register("passage.add", passage, links.merging(["id": id]) { old, _ in old })
+        register("passage.set", ["id": id], passage.merging(links) { old, _ in old })
+        register("passage.remove", ["id": id])
         return fields
     }()
 }

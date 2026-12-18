@@ -6,34 +6,46 @@ struct CLI {
     static let help = """
     canto · Cantovellum score editor
     Usage
+      canto help COMMAND | OPERATION | guide
       canto list [DIRECTORY]
       canto new FILE [--blank | --template PROJECT.canto] [--title TEXT]
                      [--bars N] [--meter N/D] [--tempo BPM] [--key FIFTHS] [--mode major|minor]
       canto demo FILE
-      canto read FILE [--track ID] [--bars A-B] [--compact]
+      canto overview FILE
+      canto read FILE [--track ID] [--bars A-B] [--compact] [--motif ID | --spot ID | --passage ID]
+                      [--field brief] [--tick N] [--note-ids JSON] [--exact]
+      canto read [FILE] --reference JSON_OR_DASH [--exact]
       canto validate FILE
       canto analyze FILE [--track ID] [--bars A-B] [--playback]
       canto edit FILE --revision N [--project-id ID] [--dry-run] [--full]
                       [--json ARRAY | --input PATH]
-      canto schema [COMMAND | OPERATION | operations | markings]
+      canto schema [COMMAND | OPERATION | commands | operations | markings | full]
       canto instruments | plugins
       canto sounds [--program NAME] [--sound NAME_OR_ID]
       canto sound-save FILE --revision N --track ID [--project-id ID] [--patch TEXT]
                        (--name TEXT | --update ID --sound-revision N) [--default]
       canto sound-default --sound NAME_OR_ID [--program NAME] [--sound-revision N]
       canto sound-remove --sound ID --sound-revision N
-      canto render FILE OUTPUT.wav [--track ID] [--bus mix|dry|wet|aux:ID]
-                   [--loop | --bars A-B] [--builtin | --trust-plugins]
+      canto render FILE OUTPUT [--codec aac|alac] [--track ID] [--bus mix|dry|wet|aux:ID]
+                   [--loop | --bars A-B | --spot ID] [--builtin | --trust-plugins]
+                   [--revision N --json ARRAY | --revision N --input PATH]
+      canto render FILE OUTPUT --motif ID [--loop | --spot ID] [--codec aac|alac]
       canto import SOURCE FILE
       canto export FILE OUTPUT
       canto mcp [--root DIRECTORY] [--isolated-sounds | --shared-sounds]
 
+    Start with overview. Pass --project-id ID and --revision N to guard reads,
+    analysis, validation, edits, renders and exports. Use edit --dry-run before saving.
+    See canto help note.add for one operation or canto schema operations for the index.
+    """
+
+    static let guide = """
     Files
       FILE is a .canto project. Create, import, export and render require a new path.
       Import/export support .mid, .midi, .musicxml and .xml (uncompressed).
       New projects start at revision 1 with piano. Use --blank for zero tracks.
       --template reuses track IDs, patches, mix, meter, tempo, key, mode and bars.
-      Notes, controls, markers, patterns, loops, mute and solo reset. Explicit
+      Brief, sketches, spots, passages, music, loops, mute and solo reset. Explicit
       settings override inherited values. The template stays unchanged.
       Read with --compact to omit impulse samples and Audio Unit presets.
       Set meter with --meter 6/8. The denominator must be a power of two.
@@ -41,12 +53,25 @@ struct CLI {
       Reads include track and note IDs. Bars are one-based and inclusive. Overlapping
       notes retain their original absolute start. Bar reads include the latest
       prior CC by track and number in openingControls.
-      Full WAV renders include instrument release and aux tails. --loop or --bars renders the
+      Render .wav (24-bit PCM), .m4a (AAC 256 kbps, or --codec alac for 24-bit
+      Apple Lossless), or .mp3 (320 kbps, needs local LAME or FFmpeg).
+      Full renders include instrument release and aux tails. --loop or --bars renders the
       exact selection with pre-roll and no extra tail. Results include start and
-      end ticks, duration in seconds, samplePeak, peakDBFS and clippedSamples.
+      end ticks, format, codec, duration in seconds, samplePeak, peakDBFS and clippedSamples.
       Trust Audio Units only for known scores. --builtin previews the score in
       General MIDI without loading any saved plug-ins or inserts. It keeps
       convolution and silences returns that depend on active inserts alone.
+
+    Composition
+      Read score.brief for creative direction, motifs for piano sketches, spots
+      for timed direction and passages for the score notes linked to them.
+      Focus on one ID for linked notes only. Add --bars for surrounding music.
+      Use --field brief for just the brief, --tick for the bar at the playhead
+      or --note-ids '["n1","n2"]' with --track or --motif for a selection.
+      Use score.set with brief and motif.define with text to begin without notes.
+      Use spot.add with tick for musical positions or seconds for fixed time.
+      Use motif.place with spot and alignNote to land a pickup on a picture cue.
+      Render --motif for the sketch alone on piano. Add --loop for its exact length.
 
     Mixer
       New scores have one Symphonic Hall return (ID hall). Set sends with send.set.
@@ -104,14 +129,19 @@ struct CLI {
       "articulation":"spiccato" or "marks":["conSordino","spiccato"].
       Use canto schema operations for summaries. Run canto schema motif.place
       or any operation name for fields, limits and an example. Available operations
-      score.set   loop.set    marker.set    marker.remove
-      track.add   track.set   track.move    track.remove
+      score.set   loop.set    loop.selection   marker.set    marker.remove
+      track.add   track.set   track.move    track.remove    track.duplicate
       aux.add     aux.set     aux.move      aux.remove    send.set
+      effect.add  effect.set  effect.move   effect.remove
       sound.apply sound.map   sound.map.reset   sound.template
       sound.technique.set     sound.technique.remove     sound.technique.reset
-      note.add    notes.add   note.set      note.remove
+      note.add    notes.add   note.set      note.remove     notes.set    notes.remove    notes.duplicate
       cc.set      cc.ramp     cc.remove
-      motif.define            motif.place   motif.remove
+      motif.define            motif.set     motif.place    motif.remove
+      motif.capture           motif.duplicate
+      motif.note.add          motif.note.set              motif.note.remove
+      spot.add    spot.set    spot.remove
+      passage.add passage.set passage.remove
 
     Example
       canto new cue.canto --blank --bars 8
@@ -124,12 +154,15 @@ struct CLI {
       canto read cue.canto --track vln --bars 2
       canto edit cue.canto --revision 2 <<'JSON'
       [
-        {"op":"motif.define","id":"rise","name":"Rise","notes":[
-          {"pitch":"D4","start":0,"duration":240},{"pitch":"E4","start":240}]},
-        {"op":"motif.place","id":"rise","track":"vln","start":"3:1:0","count":2}
+        {"op":"motif.define","id":"rise","name":"Rise","text":"Arrive on E.","notes":[
+          {"pitch":"D4","start":0,"duration":240},{"id":"arrival","pitch":"E4","start":240}]},
+        {"op":"spot.add","id":"look","name":"Recognition","tick":"3:1:0","motif":"rise"},
+        {"op":"motif.place","id":"rise","track":"vln","spot":"look","alignNote":"arrival"}
       ]
       JSON
+      canto read cue.canto --spot look --compact
       canto render cue.canto excerpt.wav --bars 2-3
+      canto render cue.canto archive.m4a --codec alac
       canto export cue.canto cue.mid
       canto new variation.canto --template cue.canto --tempo 92 --meter 6/8
       canto read variation.canto --compact
@@ -157,14 +190,81 @@ struct CLI {
       over stdio. Its tools accept plain file names under --root (default cwd).
     """
 
+    private static let flags = ["--dry-run": "dryRun", "--project-id": "projectId",
+                                "--note-ids": "noteIDs", "--sound-revision": "soundRevision"]
+
+    private static func help(for topic: String) throws -> String {
+        if topic == "guide" { return help + "\n\n" + guide }
+        if topic == "mcp" {
+            return """
+            canto mcp [--root DIRECTORY] [--isolated-sounds | --shared-sounds]
+            Serve MCP over stdio. Files must be directly inside the root (default cwd).
+            Sounds and defaults are shared with the Mac app unless --isolated-sounds is set.
+            """
+        }
+        if case .object(let required, let optional, let choices) = Canto.operations[topic] {
+            let info = try Canto.guide(topic)
+            let example: JSON = try info.required("example")
+            let description: String = try info.required("description")
+            let other = optional.keys.filter { !choices.contains($0) }.sorted()
+            let choice = choices.isEmpty ? "" : "\nOne of     " + choices.joined(separator: ", ")
+            return """
+            \(topic) · \(description)
+            Required   \(required.keys.sorted().joined(separator: ", "))\(choice)
+            Optional   \(other.isEmpty ? "none" : other.joined(separator: ", "))
+            Example    [\(String(decoding: encode(example), as: UTF8.self))]
+            Use canto schema \(topic) for types and limits.
+            """
+        }
+        guard let command = Canto.commands.first(where: { $0.name == topic || $0.toolName == topic }) else {
+            throw Failure("Unknown topic \(topic). See canto --help or canto schema operations.", code: "usage")
+        }
+        var usage = "canto \(command.name)"
+        if command.name == "list" { usage += " [DIRECTORY]" }
+        if command.name == "schema" { usage += " [COMMAND | OPERATION | commands | operations | markings | full]" }
+        for key in command.positional { usage += " " + key.uppercased() }
+        for fields in [command.required, command.options] {
+            for key in fields.keys.sorted() where !command.positional.contains(key) && key != "command" {
+                guard let field = fields[key] else { continue }
+                var option = flags.first(where: { $0.value == key })?.key ?? "--\(key)"
+                switch field {
+                case .bool: break
+                case .integer, .number: option += " N"
+                case .array: option += " JSON"
+                case .choice(let values): option += " " + values.joined(separator: "|")
+                case .operations: option = "--json ARRAY | --input PATH"
+                default:
+                    let labels = ["projectId": "ID", "track": "ID", "spot": "ID", "motif": "ID", "passage": "ID",
+                                  "bars": "A-B", "meter": "N/D", "bus": "mix|dry|wet|aux:ID", "template": "FILE"]
+                    option += " " + (labels[key] ?? key.uppercased())
+                }
+                usage += command.options[key] == nil && key != "operations" ? " \(option)" : " [\(option)]"
+            }
+        }
+        var extra = ""
+        switch command.name {
+        case "read":
+            usage += "\ncanto read [FILE] --reference JSON_OR_DASH [--exact]"
+            extra = "\nPipe Copy Reference to canto read --reference - from the project directory."
+        case "edit":
+            extra = "\nSupply a JSON array on stdin, with --json or with --input. See canto schema operations or canto help note.set."
+        case "render":
+            usage += " [--trust-plugins]"
+            extra = "\nTo audition an edit without saving, include --revision and --json or --input."
+        default: break
+        }
+        return usage + "\n" + command.summary + extra
+    }
+
     static func main() async {
         let args = Array(CommandLine.arguments.dropFirst())
-        if args.isEmpty || args.first == "help" || args.contains("--help") || args.first == "-h" {
-            print(help)
-            return
-        }
         let result: JSON
         do {
+            if args.isEmpty || args.first == "help" || args.contains("--help") || args.contains("-h") {
+                let topic = args.first(where: { !["help", "-h", "--help"].contains($0) })
+                print(try topic.map(help(for:)) ?? help)
+                return
+            }
             if args.first == "mcp" {
                 var path: String?
                 var shared: Bool?
@@ -216,12 +316,27 @@ struct CLI {
         emit(result)
     }
 
+    private static func reference(_ value: String) throws -> JSON {
+        let data = value == "-" ? FileHandle.standardInput.readDataToEndOfFile() : Data(value.utf8)
+        let input = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        func decode(_ text: String) -> JSON? {
+            try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? JSON
+        }
+        guard let object = decode(input) ?? input.split(whereSeparator: \.isNewline).last.flatMap({ decode(String($0)) }),
+              let name = object["file"] as? String, !name.contains("/"), !name.hasPrefix("."),
+              name.lowercased().hasSuffix(".canto"), object["projectId"] is String, object["revision"] != nil else {
+            throw Failure("Expected Copy Reference text or JSON with a .canto file name, projectId and revision.")
+        }
+        return object
+    }
+
     private static func parse(_ command: Command, _ arguments: [String]) throws -> (JSON, Bool) {
         var tokens = arguments.makeIterator()
         var positional = command.positional
         if command.name == "schema" { positional = ["command"] }
         var input: JSON = [:]
         var payload: Data?
+        var copied: JSON?
         var trust = false
         while let token = tokens.next() {
             guard token.hasPrefix("--") else {
@@ -231,7 +346,14 @@ struct CLI {
                 input[key] = token
                 continue
             }
-            if command.name == "edit", token == "--input" || token == "--json" {
+            if command.name == "read", token == "--reference" {
+                guard copied == nil, let value = tokens.next() else {
+                    throw Failure("Use --reference once with JSON or - for stdin.", code: "usage")
+                }
+                copied = try reference(value)
+                continue
+            }
+            if command.name == "edit" || command.name == "render", token == "--input" || token == "--json" {
                 guard payload == nil, let value = tokens.next() else {
                     throw Failure("Provide one --json ARRAY or --input PATH", code: "usage")
                 }
@@ -247,16 +369,10 @@ struct CLI {
                 trust = true
                 continue
             }
-            let key: String
-            switch token {
-            case "--dry-run": key = "dryRun"
-            case "--project-id": key = "projectId"
-            case "--sound-revision": key = "soundRevision"
-            default: key = String(token.dropFirst(2))
-            }
+            let key = flags[token] ?? String(token.dropFirst(2))
             guard key != "operations", let field = command.required[key] ?? command.options[key],
                   !command.positional.contains(key), input[key] == nil else {
-                throw Failure("Unknown or duplicate option \(token). See canto --help", code: "usage")
+                throw Failure("Unknown or duplicate option \(token). See canto \(command.name) --help", code: "usage")
             }
             if case .bool = field { input[key] = true; continue }
             guard let value = tokens.next() else { throw Failure("Missing value for \(token)", code: "usage") }
@@ -267,12 +383,29 @@ struct CLI {
             case .number:
                 guard let number = Double(value) else { throw Failure("\(token) requires a number") }
                 input[key] = number
+            case .array:
+                guard let items = try? JSONSerialization.jsonObject(with: Data(value.utf8)) as? [Any] else {
+                    throw Failure("\(token) requires a JSON array")
+                }
+                input[key] = items
             default: input[key] = value
             }
         }
-        if command.name == "edit" {
+        if var copied {
+            if let file = input["file"] as? String {
+                guard URL(fileURLWithPath: file).lastPathComponent == copied["file"] as? String else {
+                    throw Failure("The supplied file name must match Copy Reference.")
+                }
+                copied["file"] = nil
+            }
+            for (key, value) in copied {
+                guard input[key] == nil else { throw Failure("Copy Reference already provides \(key).") }
+                input[key] = value
+            }
+        }
+        if command.name == "edit" || payload != nil {
             guard input["file"] != nil, input["revision"] != nil else {
-                throw Failure("Edit requires FILE and --revision N", code: "usage")
+                throw Failure("Edit operations require FILE and --revision N", code: "usage")
             }
             guard payload != nil || isatty(STDIN_FILENO) == 0 else {
                 throw Failure("Pipe an edit array or provide --json ARRAY or --input PATH", code: "usage")

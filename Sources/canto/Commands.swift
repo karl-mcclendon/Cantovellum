@@ -124,21 +124,57 @@ extension Canto {
             return try metadata(ScoreStore.save(score, to: url, expectedRevision: nil))
         default: break
         }
-        let score = try ScoreStore.load(url)
+        var score = try ScoreStore.load(url)
+        let expectedID = arguments["projectId"] as? String
+        let expectedRevision = arguments["revision"] as? Int
+        func checkIdentity(_ current: Score) throws {
+            if let expectedID, expectedID != current.id {
+                throw Failure("A different project occupies this path. Read it again before editing.",
+                              code: "conflict", details: ["expectedProjectId": expectedID, "actualProjectId": current.id,
+                                                          "expected": expectedRevision as Any, "actual": current.revision])
+            }
+        }
+        try checkIdentity(score)
+        if let expectedRevision, expectedRevision != score.revision {
+            if name == "read" || name == "overview" {
+                throw Failure("This reference is stale. Read again without revision and compare the selection before editing.",
+                              code: "conflict", details: ["expected": expectedRevision, "actual": score.revision])
+            }
+            throw ScoreError.conflict(expected: expectedRevision, actual: score.revision)
+        }
+        func proposedEdit() throws -> (editor: Editor, results: [JSON]) {
+            guard expectedRevision != nil else { throw Failure("Supply revision when previewing operations.") }
+            let operations: [JSON] = try arguments.required("operations")
+            var editor = Editor(score, libraryURL: libraryURL) { file in
+                try ImpulseLoader.load(path("impulse", value: file))
+            }
+            let results = try editor.apply(operations)
+            return (editor, results)
+        }
         switch name {
+        case "overview":
+            return try score.overview(file: arguments.required("file"))
         case "validate":
             if let conflict = score.playbackIssues.first { throw conflict.failure(in: score) }
             var result = metadata(score)
             result["warnings"] = score.tracks.flatMap { $0.overrideIssues(in: score).map { $0.failure.diagnostic } }
             return result
         case "read", "analyze":
-            let selection = try Selection(score, arguments: arguments)
+            let filters = try Selection.resolveReference(arguments, in: score)
+            let selection = try Selection(score, arguments: filters)
             var result: JSON
             if name == "read" {
-                let compact = arguments["compact"] as? Bool == true
-                result = ["score": try document(selection.score, compact: compact)]
+                let exact = arguments["exact"] as? Bool == true
+                let compact = exact || arguments["compact"] as? Bool == true
+                result = ["score": try document(selection.score, compact: compact, exact: exact)]
+                if exact { result["exact"] = true }
+                if filters["bars"] != nil, !exact || filters["noteIDs"] == nil {
+                    result["openingControls"] = selection.openingControls(from: score)
+                }
                 if compact { result["compact"] = true }
-                if arguments["bars"] != nil { result["openingControls"] = selection.openingControls(from: score) }
+                result["tick"] = arguments["tick"]
+                result["noteIDs"] = arguments["noteIDs"]
+                result["field"] = arguments["field"]
             } else {
                 result = try selection.analysis(in: score, playback: arguments["playback"] as? Bool == true,
                                                 sounds: SoundLookup(url: libraryURL))
@@ -150,26 +186,10 @@ extension Canto {
             return result
         case "edit", "sound-save":
             let revision: Int = try arguments.required("revision")
-            let expectedID = arguments["projectId"] as? String
-            func checkIdentity(_ current: Score) throws {
-                if let expectedID, expectedID != current.id {
-                    throw Failure("A different project occupies this path. Read it again before editing.",
-                                  code: "conflict", details: ["expectedProjectId": expectedID, "actualProjectId": current.id,
-                                                              "expected": revision, "actual": current.revision])
-                }
-            }
-            try checkIdentity(score)
-            guard revision == score.revision else {
-                throw ScoreError.conflict(expected: revision, actual: score.revision)
-            }
             if name == "sound-save" {
                 return try saveSound(arguments, score: score, url: libraryURL)
             }
-            let operations: [JSON] = try arguments.required("operations")
-            var editor = Editor(score, libraryURL: libraryURL) { file in
-                try ImpulseLoader.load(path("impulse", value: file))
-            }
-            let results = try editor.apply(operations)
+            let (editor, results) = try proposedEdit()
             let full = arguments["full"] as? Bool == true
             if arguments["dryRun"] as? Bool == true {
                 let preview = full ? try document(editor.score) : try editor.preview(from: score)
@@ -190,7 +210,48 @@ extension Canto {
             return result
         case "render", "export":
             let output = try path("output")
-            let builtin = arguments["builtin"] as? Bool == true
+            var result: JSON = ["id": score.id, "revision": score.revision, "output": arguments["output"] as Any]
+            if arguments["operations"] != nil {
+                let proposal = try proposedEdit()
+                result["preview"] = try proposal.editor.preview(from: score)
+                result["warnings"] = proposal.editor.warnings
+                result["results"] = compact(proposal.results)
+                result["resultCount"] = proposal.results.count
+                score = proposal.editor.score
+            }
+            let motif = arguments["motif"] as? String
+            let spot = arguments["spot"] as? String
+            let standalone = motif != nil && spot == nil
+            let builtin = standalone || arguments["builtin"] as? Bool == true
+            var loop = arguments["loop"] as? Bool == true
+            if spot != nil, loop || arguments["bars"] != nil {
+                throw Failure("Use one of spot, bars or loop to choose a render window.")
+            }
+            if motif != nil, arguments["track"] != nil || arguments["bars"] != nil || arguments["bus"] != nil || (standalone && trustPlugins) {
+                throw Failure("For a piano sketch, omit track, bars and bus. Only the full mix at a spot can use trusted plug-ins.")
+            }
+            if let spot {
+                guard let target = score.spots.first(where: { $0.id == spot }) else {
+                    throw Failure("Unknown spot \(spot)", code: "not_found")
+                }
+                let window: Range<Int>
+                if let motif {
+                    guard let source = score.motifs.first(where: { $0.id == motif }) else {
+                        throw Failure("Unknown sketch \(motif)", code: "not_found")
+                    }
+                    let preview = try score.audition(source, at: target)
+                    score = preview.score
+                    window = preview.range
+                } else {
+                    guard let range = target.previewRange(in: score) else {
+                        throw Failure("Spot \(spot) starts beyond the score. Extend the score or move the spot.")
+                    }
+                    window = range
+                }
+                score.loopStart = window.lowerBound
+                score.loopEnd = window.upperBound
+                loop = true
+            }
             let bus = arguments["bus"] as? String ?? "mix"
             let mixOutput: MixOutput
             switch bus {
@@ -205,10 +266,13 @@ extension Canto {
                 }
                 mixOutput = .aux(id)
             }
+            let format: BounceFormat?
             if name == "export" {
+                format = nil
                 try checkFormat(output)
             } else {
-                guard output.pathExtension.lowercased() == "wav" else { throw Failure("Expected a .wav destination") }
+                let codec = (arguments["codec"] as? String).flatMap(BounceFormat.init(rawValue:))
+                format = try BounceFormat.resolve(codec, for: output)
                 if let id = arguments["track"] as? String, !score.tracks.contains(where: { $0.id == id }) {
                     throw Failure("Unknown track \(id)", code: "not_found")
                 }
@@ -219,7 +283,9 @@ extension Canto {
                 }
             }
             var renderScore = score
-            if builtin {
+            if let motif, standalone {
+                renderScore = try pianoSketch(motif, in: score)
+            } else if builtin {
                 for (index, aux) in score.auxes.enumerated() {
                     if aux.space == nil, aux.effects.contains(where: { !$0.bypass }) {
                         renderScore.auxes[index].volume = 0
@@ -237,7 +303,6 @@ extension Canto {
                     renderScore.tracks[index] = part
                 }
             }
-            var loop = arguments["loop"] as? Bool == true
             if let bars = arguments["bars"] as? String {
                 guard !loop else { throw Failure("Choose either bars or loop for a render") }
                 let window = try Selection.barRange(bars, in: score)
@@ -247,23 +312,27 @@ extension Canto {
             }
             var stats: RenderStats?
             try await writeNew(output) { temporary in
-                if name == "export" {
-                    try InterchangeIO.write(score, to: temporary)
-                } else {
+                if let format {
                     do {
                         stats = try await Mixdown.render(renderScore, to: temporary,
-                                                         trackID: arguments["track"] as? String, loop: loop, output: mixOutput)
+                                                         trackID: arguments["track"] as? String, loop: loop,
+                                                         output: mixOutput, format: format)
                     } catch let issue as PlaybackIssue {
                         throw issue.failure(in: renderScore)
                     }
+                } else {
+                    try InterchangeIO.write(score, to: temporary)
                 }
             }
-            var result: JSON = ["revision": score.revision, "output": arguments["output"] as Any]
-            if let stats {
+            if let stats, let format {
+                result["format"] = format.fileExtension
+                result["codec"] = format.codec
+                result["motif"] = motif
+                result["spot"] = spot
                 result["builtin"] = builtin
                 result["bus"] = bus
                 result["start"] = loop ? renderScore.loopStart : 0
-                result["end"] = loop ? renderScore.loopEnd : score.lengthTicks
+                result["end"] = loop ? renderScore.loopEnd : renderScore.lengthTicks
                 result["duration"] = stats.duration
                 result["samplePeak"] = stats.samplePeak
                 result["peakDBFS"] = stats.peakDBFS as Any
@@ -273,6 +342,22 @@ extension Canto {
         default:
             throw Failure("Unknown command \(name)")
         }
+    }
+
+    private static func pianoSketch(_ id: String, in score: Score) throws -> Score {
+        guard let motif = score.motifs.first(where: { $0.id == id }) else {
+            throw Failure("Unknown sketch \(id)", code: "not_found")
+        }
+        guard !motif.notes.isEmpty else { throw Failure("Sketch \(id) has no notes. Use motif.note.add first.") }
+        let bass = Set(motif.bassNoteIDs)
+        let tracks = [
+            Track(id: "treble", reverb: 0, notes: motif.notes.filter { !bass.contains($0.id) }),
+            Track(id: "bass", clef: .bass, reverb: 0, notes: motif.notes.filter { bass.contains($0.id) })
+        ]
+        let length = motif.durationTicks
+        let bars = (length + score.ticksPerBar - 1) / score.ticksPerBar
+        return Score(title: motif.name, tempo: score.tempo, numerator: score.numerator, denominator: score.denominator,
+                     key: score.key, mode: score.mode, bars: bars, tracks: tracks, auxes: [], loopEnd: length)
     }
 
     private static func checkFormat(_ url: URL) throws {

@@ -128,12 +128,24 @@ arguments `["mcp", "--root", "/absolute/path/to/scores"]`. Use a dedicated
 directory of working copies. Scores and exports stay within that root.
 Saving through a symbolic link fails.
 
+Start with `canto_overview` or `canto overview FILE`. Reuse the returned
+`reference` fields to guard a focused read, preview, bounce or edit.
+Use `canto help notes.set` for a selection edit and `canto schema operations`
+for the full operation index. [Audition a proposed edit](docs/CLI.md#audition-an-excerpt)
+before saving it.
+
 **MCP clients can modify the shared sound library by default.** The editor
 accepts matching instruments and presets without further confirmation.
 After updating `canto`, restart the MCP server. To keep using the previous
 library inside the root, add [`--isolated-sounds`](docs/CLI.md#mcp-over-stdio)
 before restarting. The previous library stays intact. No sounds migrate
 automatically.
+
+**Copy Reference** (⇧⌘C) copies a readable label and the JSON for a focused
+[agent read](docs/CLI.md#composing-together). Use the score's folder as the
+MCP root. After a saved edit, open the revision menu to inspect prose or
+choose a changed passage. **Listen to Changes** compares the original
+and current music. **Undo** restores the previous version in memory.
 
 Try this request with a copy of *Brookwake* in that directory.
 
@@ -144,20 +156,21 @@ Try this request with a copy of *Brookwake* in that directory.
 > both calls. On conflict, reread and reconcile. Render bars 24–27 to a
 > new WAV and report clipping.
 
-Each automatic reload of the same clean score adds an undo step. **⌘Z**
-restores the previous music in memory. Saving creates another revision.
+Each automatic reload of the same clean score adds an undo step.
+Saving the restored score creates another revision.
 **Reload from Disk** clears history. Use **Save As** to keep unsaved work.
 
 ## Compatibility and limits
 
 - Keep the `.canto` master. Saving a custom sound, playback articulation,
   explicit spelling, combined marks, slur, tie or playing direction upgrades
-  the file to [schema 2](docs/API.md). Older builds may lose new fields.
+  the file to at least [schema 2](docs/API.md). Brief, spotting, passage
+  links and extended sketch data require schema 3. Keep a copy for older builds.
 - [MIDI and MusicXML](docs/INTERCHANGE.md) omit playback articulations, sound
   maps, plug-in state, project IDs and loops. Each score uses one tempo,
   meter and major or minor key. Staff notation is concert pitch.
-- Step entry accepts Core MIDI notes. Physical controllers remain unverified.
-  Real-time MIDI recording and print-ready parts are outside this preview.
+- Score entry uses the mouse and computer keyboard. MIDI files can be
+  imported or exported. Print-ready parts are outside this preview.
 - Install [Audio Units](docs/Plugins.md) and sample libraries separately.
   Opening a score stops playback and prepares built-in sounds and trusted
   patches in the background. Press **Play** while loading to see progress.

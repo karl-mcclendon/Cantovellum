@@ -36,25 +36,19 @@ enum MCP {
                     "protocolVersion": version,
                     "capabilities": ["tools": ["listChanged": false]],
                     "serverInfo": ["name": "cantovellum", "version": "0.1.0"],
-                    "instructions": "Find .canto projects with canto_list. Use plain file names within the configured directory. " +
-                        "Use canto_read before " +
-                        "canto_edit and pass id as projectId together with revision. " +
-                        "Reconcile conflicts against a fresh read. Use dryRun to preview. " +
-                        "List choices with canto_sounds by program. Use sound.apply in canto_edit with track and sound IDs. " +
-                        "Use canto_schema with command markings for written IDs. Set articulation or marks on notes. " +
-                        "Use canto_analyze with playback for sound.techniques. Override notes with playbackTechnique by ID, " +
-                        "or set it to null to follow written marks. Use the first note of each tie and a shared ID for a chord. " +
-                        "Map a mark with sound.map and techniqueId. Restore one or all rules with sound.map.reset. " +
-                        "Save a part's sound with canto_sound_save using file, track, revision and name. " +
+                    "instructions": "Use canto_list for plain file names in the configured directory. Start with canto_overview and reuse its reference fields. " +
+                        "Pass Copy Reference JSON to canto_read, or select track and bars, motif (piano sketch), spot (timed direction) or passage (linked notes). " +
+                        "Use compact to omit preset bytes. For noteIDs use exact to isolate the selection. " +
+                        "Call canto_schema with command operations for the index, an op name for fields and an example, or markings for notation. " +
+                        "Preview with canto_edit dryRun or canto_render with operations. Save with canto_edit using the same projectId, revision and operations. " +
+                        "On conflict read again and reconcile. Check warnings and use canto_analyze with playback for technique IDs. " +
                         (sharedSounds ? "The sound library is shared with the Mac app and CLI. Saved sounds are reusable there. " +
-                            "Changing a default affects future parts across projects. " :
-                            "The sound library is isolated to this server's root directory. ") +
-                        "Use send.set for post-fader sends, aux.set for returns and bus on canto_render for stems. " +
-                        "Applying a sound copies its preset into the score. Use compact reads and omit full previews to exclude preset bytes and impulse samples."
+                            "Changing a default affects future parts across projects." :
+                            "The sound library is isolated to this server's root directory.")
                 ]
             case "ping": result = [:]
             case "tools/list" where initialized:
-                result = ["tools": Canto.commands.map(\.tool)]
+                result = ["tools": Canto.commands.map { $0.tool(discovery: true) }]
             case "tools/call" where initialized:
                 guard let name = params["name"] as? String,
                       let command = Canto.commands.first(where: { $0.toolName == name }),

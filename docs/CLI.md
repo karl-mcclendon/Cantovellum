@@ -4,6 +4,30 @@ Run `make build` from the checkout for `.build/debug/canto`, or
 `make package` for `dist/canto`. The CLI and local MCP server share
 command definitions, validation and document storage with the app.
 
+## Start with a saved project
+
+Run `canto overview FILE` or call `canto_overview` with `{"file":"cue.canto"}`.
+The index includes timing, markers, loop, track and sketch IDs, note counts,
+spots and passage links. The brief is limited to 512 characters and sketch
+and spot text to 160. Use `read --field brief` or a focused read for the full
+text. The index excludes notes, controller events and preset bytes.
+
+Reuse the fields in `reference` (`file`, `projectId` and `revision`) in the
+next MCP call. In the shell, use `--project-id ID --revision N` to check
+the same snapshot on `overview`, `read`, `validate`, `analyze`, `edit`, `render`
+or `export`. If the project changed, inspect it again before continuing.
+
+| Goal | CLI | MCP |
+| --- | --- | --- |
+| Inspect the music in two bars | `read cue.canto --track fl --bars 2-3 --exact` | `canto_read` with `track`, `bars` and `exact: true` |
+| Inspect one passage | `read cue.canto --passage answer --exact` | `canto_read` with `passage` and `exact: true` |
+| Look up an operation | `help notes.set` or `schema notes.set` | `canto_schema` with `{"command":"notes.set"}` |
+| Check an edit | `edit cue.canto --revision 2 --input edit.json --dry-run` | `canto_edit` with `operations` and `dryRun: true` |
+| Hear the proposal | `render cue.canto test.wav --bars 2-3 --revision 2 --input edit.json` | `canto_render` with the same `operations`, `bars` and a new `output` |
+
+Prefix shell commands with `canto`. Use `canto COMMAND --help` for flags
+or `canto help guide` for the full walkthrough.
+
 ## First project
 
 Run this zsh block from the repository root after `make build`. It requires
@@ -41,8 +65,8 @@ Use `demo FILE` for an orchestrated example. By default `new FILE` creates
 one piano track. Creation, import, export and render require new paths.
 
 MIDI and uncompressed MusicXML use the extensions `.mid`, `.midi`, `.xml`
-and `.musicxml`. Keep the original project to retain stable IDs, phrase
-templates and Audio Unit settings.
+and `.musicxml`. Keep the original project to retain stable IDs, the brief,
+piano sketches, spotting directions, passage links and Audio Unit settings.
 
 ## Reuse an ensemble
 
@@ -64,8 +88,9 @@ This independent example uses the parts and mix from *Waterside*.
 
 A template creates a separate project at revision 1. It retains track IDs and
 order, names, clefs, programs, Audio Unit presets, effects, sends, auxes,
-meter, tempo, key, mode and bar count. Notes, controller events and patterns
-start empty. Mute and solo reset. The loop is disabled and spans the new
+meter, tempo, key, mode and bar count. Notes, controller events, markers,
+the brief, sketches, spots and passages start empty. Mute and solo reset.
+The loop is disabled and spans the new
 project. The default title is `Untitled`. Override settings with `--title`,
 `--bars`, `--meter`, `--tempo`, `--key` or `--mode`. For a new project or
 template, `--meter N/D` accepts numerators 1–32 and power-of-two denominators
@@ -320,8 +345,8 @@ from the same read. A file can be replaced by another project at the same
 revision. The optional ID check detects this case. Project creation, reads,
 previews and saved edits return top-level `id` and `revision` fields.
 
-1. Save pending GUI edits. Run `canto read FILE` to get the score and its
-   current ID and revision. Use `validate FILE` for a smaller summary.
+1. Save pending GUI edits. Run `canto overview FILE` for the ID, revision and
+   project index. Use `read` to inspect the relevant music.
 2. Run `canto schema operations` for a summary or `canto schema note.add` for
    the fields, timing and an example. Supply operations as a JSON array via
    stdin, `--input PATH` or `--json ARRAY`.
@@ -356,7 +381,93 @@ batches leave the project unchanged. On an ID mismatch, `error.code` is
 `conflict` and the error includes `expectedProjectId`, `actualProjectId` and the
 two revision numbers. Note errors identify zero-based paths such as
 `operations[2].notes[1].duration`. If a note would cross the project boundary,
-`error.maxDuration` gives the remaining ticks.
+`error.maxDuration` gives the remaining ticks. For an invalid operation,
+`error.operationIndex` locates the failed entry and `error.schema` is the
+topic to pass to `canto schema` or `canto_schema`. An unknown field also
+returns `error.allowedFields`.
+
+## Composing together
+
+Start with a brief, a piano sketch and a direction at a point in the film.
+All three can exist before the first track. On a new 16-bar project at 60 BPM,
+use this batch to land the final A at 00:47, with E and G leading into it.
+
+```zsh
+canto new return.canto --blank --bars 16 --tempo 60
+canto edit return.canto --revision 1 <<'JSON'
+[
+  {"op":"score.set","brief":"Delay the bass until Mara looks up."},
+  {"op":"motif.define","id":"mara","name":"Mara",
+   "text":"The A should feel like home."},
+  {"op":"spot.add","id":"look","name":"Recognition","seconds":47,
+   "text":"Start swell here.","motif":"mara"},
+  {"op":"motif.note.add","motif":"mara","id":"e",
+   "pitch":"E4","start":0,"duration":240},
+  {"op":"motif.note.add","motif":"mara","id":"g",
+   "pitch":"G4","start":240,"duration":240},
+  {"op":"motif.note.add","motif":"mara","id":"a",
+   "pitch":"A4","start":480,"duration":960},
+  {"op":"track.add","id":"vla","program":"Viola"},
+  {"op":"motif.place","id":"mara","track":"vla","spot":"look","alignNote":"a"}
+]
+JSON
+canto read return.canto --spot look --compact
+canto render return.canto mara.wav --motif mara
+```
+
+Use `read --motif ID`, `--spot ID` or `--passage ID` to inspect a single item,
+its links and the linked score notes. The brief and track details remain
+available even when no notes are linked. Add `--bars 11-13` for surrounding
+music in those bars. For MCP, the same read uses
+`{"file":"return.canto","spot":"look","compact":true,"bars":"11-13"}`.
+
+**Copy Reference** in the app includes a JSON line. Pass it directly to
+`canto_read` to verify the project ID and revision and read the selection
+without preset bytes. On a stale revision, omit `revision` for a fresh
+read and compare the selection before editing. Keep `projectId` to detect
+file replacement.
+Use `--field brief` for the brief, `--tick N` for the bar at the playhead or
+`--note-ids '["a"]'` with `--motif mara` or a track ID. The response repeats
+the selected `noteIDs` alongside the surrounding sketch or bars.
+
+In the shell, pipe either the entire **Copy Reference** text or its JSON
+line to `canto read --reference -` from the score directory. Alternatively
+use `canto read /path/to/cue.canto --reference -`. The file name must
+match, and the identity and revision checks still apply.
+
+Add `--exact` (`exact: true`) to isolate the selected notes, a passage
+and its notes, one sketch, one spot, or a bar range. Exact reads include
+`pitchName` and `position` on notes. They omit unrelated composition
+material, the brief, mixer settings, presets and effects. Exact bar reads
+include controllers and `openingControls` unless you specify `noteIDs`.
+
+- **Brief** lives in `score.brief`. Set it with `score.set`. Clear the brief or
+  a sketch or spot's `text` with JSON `null`.
+- **Sketches** live in `score.motifs`. Starts are relative to the sketch.
+  Each note has an ID local to that sketch and a piano `staff`. On creation,
+  notes below C4 default to `bass` and the rest to `treble`. Override either
+  with `staff`. Stored `bassNoteIDs` lists the lower staff, so an empty list
+  puts every note on treble. Set `length` in ticks to include trailing rests.
+  With `length` omitted or cleared, `durationTicks` follows the last note end.
+- **Spots** live in `score.spots`. Use `tick` and optional `endTick` for musical
+  time, or `seconds` and optional `endSeconds` for fixed elapsed time. Changing
+  tempo preserves the chosen anchor. Clear the matching end with `null` to
+  return to a single point. Reads report `anchor` (`music` or `time`), `tick`,
+  `position`, `elapsedSeconds` and the corresponding range end fields.
+  Fixed spots beyond the project carry `outsideScore: true`. A spot's
+  `motifID` records the intended sketch. Several spots may share a time.
+- **Passages** in `score.passages` identify actual uses by `trackID` and
+  `noteIDs`. Each references a `motifID`, a `spotID` or both. Placement returns
+  `ids` for the new notes and `passageIDs` for the links. Editing a sketch or
+  moving a spot leaves the copied music intact. Use `note.set` for a copy
+  and `motif.note.set` for the sketch. To link a variation, use `passage.add`
+  with existing score note IDs. Removing notes prunes empty passages.
+
+Compact previews show `briefChange` and changed groups in `motifChanges`,
+`spotChanges` and `passageChanges`. Each group includes `count` and up to 16
+entries in `sample` with before and after values where applicable. Sketch
+edits include nested `noteChanges`. Use `--dry-run --full` for complete text
+and all notes.
 
 ## Timing and selection
 
@@ -391,7 +502,9 @@ track and CC number it gives the last event strictly before the start. For
 example, `.openingControls.lead["11"]` can contain `{"tick":3720,"value":116}`.
 A point at the first tick is in `score` and supersedes this value. An empty map
 indicates no earlier points. A marker at the project end is included with the
-last bar. Pattern definitions remain available.
+last bar. Bar reads include overlapping spots and passages linked to the
+visible notes or spots. Passage note IDs can extend beyond the window.
+Sketch definitions remain available.
 
 Analysis reports sounding ranges, peak voices, duplicate pitch overlaps and
 heuristic warnings for common orchestral programs. Winds and brass assume one
@@ -402,18 +515,38 @@ These warnings do not block saving.
 
 ## Batch reference
 
-Run `canto schema` for all tool schemas or `canto schema edit` for exact
-required fields and bounds. The edit schema is at
+Run `canto schema` for the same compact catalog as MCP `tools/list`. Both
+list every allowed operation name. Use `canto schema operations` for
+descriptions, `canto schema note.add` for one example and schema, or
+`canto schema edit` for every operation's fields and bounds. Use
+`canto schema full` to expand every tool. The full edit schema is at
 `.tools[0].inputSchema.properties.operations.items.oneOf`. Unknown fields are
 rejected. [The canon](../Examples/canon.json) demonstrates an ordered batch.
 
+**Selection edits** require `track` and exactly one of `noteIDs`, `passage`
+or `bars`. Bar edits affect notes starting in the inclusive bar range.
+A note held over from a previous bar stays unchanged. An empty selection,
+missing or repeated ID, invalid pitch or out-of-bounds shift rejects the batch.
+
+```json
+[
+  {"op":"motif.capture","track":"fl","bars":"1-2","id":"opening","name":"Opening"},
+  {"op":"notes.set","track":"fl","bars":"1-2","velocity":"mp","transpose":2},
+  {"op":"loop.selection","track":"fl","bars":"1-2"}
+]
+```
+
 | Operation | Behavior |
 | --- | --- |
-| `score.set` | Patch title, tempo, bars, numerator, denominator, key and mode. Meter changes preserve absolute note ticks. A loop ending at project end follows the new length. |
+| `score.set` | Patch title, brief, tempo, bars, numerator, denominator, key and mode. Meter changes preserve absolute note ticks. A loop ending at project end follows the new length. |
 | `loop.set` | Patch start, end, enabled or intro. Both switches default to false. |
+| `loop.selection` | Enable the cycle from the first selected attack to the last selected note end. |
 | `track.add`, `track.set`, `track.remove`, `track.move` | Use track ID. The move index is zero-based. Use `canto instruments` for General MIDI programs and names. Track creation infers the clef from the program. |
+| `track.duplicate` | Copy `source` immediately after the original, with its sound, mix, music and controls. Optionally set the new `id` and `name`. |
 | `aux.add`, `aux.set`, `aux.remove`, `aux.move` | Use a stable aux ID. Supply a name when adding. Moving changes the zero-based display index. Removing also clears the sends. |
 | `send.set` | Set a post-fader send by `track` and `aux` ID. Linear `level` runs from 0 (off) to 1 (unity). |
+| `effect.add` | Choose `track` or `aux`. Supply an effect from `canto plugins` in `plugin` and an optional zero-based `index`. The default appends. |
+| `effect.set`, `effect.move`, `effect.remove` | Select one channel and `index`. Set `bypass`, move `to` another zero-based index, or remove the insert. Remaining presets stay intact. |
 | `sound.apply` | Set `track` and `sound` by ID, unique name, `builtin` or `default`. Optional `soundRevision` guards against a changed library version. |
 | `sound.template` | Replace one part’s mappings using `builtIn`, `bbcsoCoreFlute` or `berkleeFlute`. |
 | `sound.map` | Map a `written` mark to a `techniqueId` or supply `technique` and `trigger` manually. Adjust `match`, `gate`, `velocity` offset or `repeatTremolo`. |
@@ -423,12 +556,18 @@ rejected. [The canon](../Examples/canon.json) demonstrates an ordered batch.
 | `sound.technique.reset` | Restore the selected track's catalog and linked triggers. |
 | `note.add`, `notes.add` | Supply a track ID and notes with pitch and start. A single note uses fields directly. Bulk insertion uses a notes array. Default duration is 480 and velocity is 88. |
 | `note.set`, `note.remove` | Supply track and note ID. Patches preserve other fields. |
+| `notes.set`, `notes.remove` | Patch a selection or remove it. Use `transpose` in semitones, `shift` in ticks, or common fields such as `duration`, `velocity` and `marks`. Choose `velocityDelta` instead of `velocity` to adjust dynamics by a signed amount while preserving their relative levels. All resulting velocities must be in 1–127. |
+| `notes.duplicate` | Copy the selection to `target` at `start` with optional `transpose`. Defaults to the original track at the end of the selection. Copies get fresh IDs. |
 | `marker.set`, `marker.remove` | Replace or remove markers at a tick. Results include the marker name, or the list of names if several were removed together. |
 | `cc.set`, `cc.remove` | Replace or remove a controller number at a tick on one track. |
 | `cc.ramp` | Linearly interpolate from and to over the inclusive start and end ticks, replacing existing points on that controller. Defaults to CC11 expression every 120 ticks. If the end equals the project boundary, the final value lands on the preceding tick. The result gives the resolved start and end. |
-| `motif.define` | Create or replace a template by ID with a name and relative notes. Redefinition affects future placements. |
-| `motif.place` | Supply motif ID, track and start. Optionally reverse time with retrograde, stretch timing, invert pitch around a MIDI pivot, transpose in semitones, override velocity and repeat with count and interval. Default interval is the transformed length. |
-| `motif.remove` | Delete the pattern. Its previous uses are ordinary editable notes and remain intact. |
+| `motif.define`, `motif.set`, `motif.remove` | Define a piano sketch with a name and optional ID, text, length and notes. Redefining an ID replaces its notes only when supplied. Set patches metadata. Removing a sketch preserves its score notes. |
+| `motif.capture` | Save selected notes as a piano sketch and link their source as a passage. Returns `id`, sketch note `ids` and `passageID`. The first attack becomes tick zero. |
+| `motif.duplicate` | Copy `source` with fresh note IDs, text, staff assignments and length. Optionally supply a new `id` and `name`. Existing links stay with the original. |
+| `motif.note.add`, `motif.note.set`, `motif.note.remove` | Use `motif` and sketch note `id`. Add requires pitch and start. Set preserves the staff unless explicitly changed. |
+| `motif.place` | Supply motif ID, track and start or spot. With a spot, use `alignNote` to align a sketch note or `start` to place freely while retaining the link. Optional transforms include retrograde, stretch, invertAround, transpose and velocity. Repeat with count and interval. Default interval is the transformed length. |
+| `spot.add`, `spot.set`, `spot.remove` | Supply `tick` or `seconds`. Without a name, the app displays the first line of text. Set patches by ID. Optional `name`, `text`, `motif`, `endTick` or `endSeconds` accept null. Removing a spot preserves sketches and score notes. |
+| `passage.add`, `passage.set`, `passage.remove` | Add with `track`, `noteIDs` and at least one of `motif` or `spot`. Set updates links by ID. Remove detaches the link and leaves notes intact. |
 
 Pitches accept scientific names such as `C4`, `F#5` and `Bb3`, or MIDI numbers
 0–127. Velocities accept numbers 1–127 or `ppp pp p mp mf f ff fff`, mapped to
@@ -446,6 +585,13 @@ and gain 0.4. New parts send 0.2 to it. Additional returns start at unity
 with sends off. Inspect all send levels and return settings with
 `canto analyze cue.canto | jq '{tracks, auxes}'`. Full project JSON stores
 the send to ID `hall` as `reverb` and other levels in `sends`.
+
+Inspect the ordered `effects` arrays on tracks and auxes in `analyze`.
+Each entry includes `hasState` and `bypass`. Use an individual operation
+such as `{"op":"effect.set","track":"fl","index":0,"bypass":true}` to
+preserve the preset without sending its bytes. Assigning the `effects`
+array in `track.set` or `aux.set` replaces the complete chain. Resolve
+indices in order after each insertion, move or removal.
 
 This batch changes the default room, adds a return and sets two send levels.
 
@@ -479,7 +625,48 @@ for the audible returns, or `aux:ID` for one return regardless of its mute
 or solo state. MCP takes the same values in `bus`. The response identifies
 the selected bus.
 
+## Choose a bounce format
+
+The output filename selects the [audio format](AUDIO.md#bounce-formats).
+M4A defaults to AAC. Use `--codec alac` for Apple Lossless. The codec
+option applies only to `.m4a` files. MP3 requires local LAME or FFmpeg
+with the LAME encoder.
+
+```zsh
+canto render cue.canto master.wav
+canto render cue.canto review.m4a
+canto render cue.canto archive.m4a --codec alac
+canto render cue.canto preview.mp3 --bars 2-3
+```
+
+The same choices apply to parts, buses, cycles and sketches. For MCP,
+call `canto_render` with
+`{"file":"cue.canto","output":"archive.m4a","codec":"alac"}`.
+Results include `format` (`wav`, `m4a` or `mp3`) and `codec` (`pcm`,
+`aac`, `alac` or `mp3`). Peak and clipping statistics describe the mix
+before encoding.
+
 ## Audition an excerpt
+
+To hear proposed edits, supply the same `--revision`, `--project-id` and
+`--input` or `--json` to `render` as to `edit`. In MCP pass `operations`
+and the guarded `reference` fields to `canto_render`. Only the audio file
+is written. The response includes the same `preview` summary as an edit
+dry run, warnings, sampled results and the source revision. A revision
+is required whenever you supply operations.
+
+Use `render cue.canto scene.wav --spot look` to hear the spot or its
+range with one bar of context on each side. Add `--motif rise` to play
+the sketch on piano against the score at the spot, with up to two quarter
+notes of context on either side of the music. Use `--builtin` to preview
+scores with plug-ins from MCP. These previews leave the saved score intact.
+
+Use `canto render return.canto mara.wav --motif mara` to hear just the
+sketch on built-in piano, even in an empty arrangement. It uses the project
+tempo and meter and skips saved plug-ins and effects. The full render ends
+after the last bar and release. Add `--loop` for the exact sketch duration,
+including written rests. In MCP use `canto_render` with
+`{"file":"return.canto","output":"mara.wav","motif":"mara"}`.
 
 Use `canto render cue.canto excerpt.wav --bars 2-3` for two complete bars. The
 equivalent MCP arguments for `canto_render` are
@@ -488,9 +675,9 @@ equivalent MCP arguments for `canto_render` are
 included and the first tick of bar 4 is excluded. The result reports absolute
 `start` and `end` ticks.
 
-Choose either `--bars` or `--loop`. Both render a fixed-length cycle. Pre-roll
+Choose one of `--bars`, `--spot` or `--loop` for a fixed-length cycle. Pre-roll
 repeats the selected region to carry release tails into its start. It does not
-play the preceding bars. Sustained notes restart at the boundary. The WAV
+play the preceding bars. Sustained notes restart at the boundary. The mix
 contains one cycle with no appended tail. The saved loop and revision stay
 unchanged.
 
@@ -512,7 +699,7 @@ stays active. If a return relies entirely on active inserts, the preview
 silences that return to prevent a second dry signal. This leaves the score
 unchanged. To temporarily bypass a
 single Audio Unit while preserving the patch, use `track.set` with
-`"bypass":true`. Full WAV output includes two seconds of instrument release
+`"bypass":true`. Full audio output includes two seconds of instrument release
 plus the return tail. Loop rendering uses the exact configured region even when
 playback looping is disabled. The response reports `duration` in seconds,
 `samplePeak` as a linear amplitude, `peakDBFS` in dBFS (null for silence) and
@@ -558,8 +745,8 @@ reuse an ensemble, then `canto_read` with
 Discover tools with `tools/list` and project names with `canto_list` and empty
 arguments. Listing stays inside the configured directory. Tool names prefix
 the command with `canto_` and replace hyphens with underscores.
-Call `canto_read`, then `canto_edit`. Use the returned `id` as `projectId` and
-the matching `revision` in place of the example values.
+Call `canto_overview`, then `canto_read` for the selection. Pass the fields
+from `reference` to `canto_edit` in place of the example values.
 
 ```json
 {

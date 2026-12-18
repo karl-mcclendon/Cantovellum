@@ -24,14 +24,36 @@ function expect_error {
 
 "$binary" --help | grep 'canto edit' >/dev/null
 "$binary" --help | grep -- '--isolated-sounds' >/dev/null
+editHelp=$("$binary" edit --help)
+noteHelp=$("$binary" help note.set)
+[[ "$editHelp" == *--revision* && "$editHelp" == *--dry-run* && "$editHelp" != *--isolated-sounds* ]]
+[[ "$noteHelp" == *note.set* && "$noteHelp" == *pitch* && "$noteHelp" != *--isolated-sounds* ]]
 expect_error 2 usage mcp --shared-sounds --isolated-sounds </dev/null
 expect_error 2 usage mcp --isolated-sounds --shared-sounds </dev/null
 expect_error 2 usage mcp --shared-sounds --shared-sounds </dev/null
 expect_error 2 usage mcp --isolated-sounds --isolated-sounds </dev/null
-"$binary" schema edit | jq -e '.tools[0].inputSchema.properties.operations.items.oneOf | length >= 18' >/dev/null
-"$binary" schema operations | jq -e '.operations | length == 30 and has("sound.map.reset")
+"$binary" schema >catalog.json
+"$binary" schema edit | jq '.tools[0].inputSchema.properties.operations.items.oneOf | INDEX(.properties.op.enum[0])' >strict.json
+jq 'keys' strict.json >operations.json
+"$binary" schema operations >summaries.json
+jq -e --slurpfile names operations.json '.operations | keys == $names[0] and has("sound.map.reset")
+    and has("spot.add") and has("motif.note.set") and has("passage.add")
+    and has("notes.set") and has("notes.remove") and has("motif.capture") and has("notes.duplicate") and has("loop.selection")
     and has("aux.add") and has("aux.set") and has("aux.remove") and has("aux.move") and has("send.set")
-    and has("sound.technique.set") and has("sound.technique.remove") and has("sound.technique.reset")' >/dev/null
+    and has("sound.technique.set") and has("sound.technique.remove") and has("sound.technique.reset")' summaries.json >/dev/null
+{
+    print -r -- '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}'
+    print -r -- '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+    jq -c '.[] | {jsonrpc:"2.0",id:.,method:"tools/call",params:{name:"canto_schema",arguments:{command:.}}}' operations.json
+} | "$binary" mcp --root "$work" --isolated-sounds >guides.jsonl
+jq -se --slurpfile strict strict.json --slurpfile summaries summaries.json '
+    .[1:] | (map(.id) | sort) == ($strict[0] | keys) and all(.[];
+        .id as $op | (.result.content[0].text | fromjson) as $guide | ($guide.example | keys) as $fields |
+        (.result | has("structuredContent") | not) and $guide.operation == $op and $guide.example.op == $op
+        and $guide.description == $summaries[0].operations[$op] and $guide.inputSchema == $strict[0][$op]
+        and ($guide.inputSchema.required - $fields) == [] and ($fields - ($guide.inputSchema.properties | keys)) == []
+        and ($guide.inputSchema.oneOf == null or ([$guide.inputSchema.oneOf[] | select((.required - $fields) == [])] | length == 1))
+    )' guides.jsonl >/dev/null
 "$binary" schema motif.place | jq -e '.example.op == .operation and .inputSchema.properties.count.minimum == 1' >/dev/null
 "$binary" instruments | jq -e '.instruments[40].name == "Violin"' >/dev/null
 "$binary" new minor.canto --bars 1 --tempo 120 --key -1 --mode minor |
@@ -82,7 +104,8 @@ jq -e '.error.path == "operations[2].notes[1].duration" and .error.maxDuration =
   {"op":"score.set","bars":8,"numerator":7,"denominator":8},
   {"op":"track.add","id":"p"},
   {"op":"cc.ramp","track":"p","start":"8:7:0","end":"9:1:0","from":10,"to":100}
-]' | jq -e '.results[2].end == 13439' >/dev/null
+]' | jq -e '.results[2] | .end == 13439 and .number == 11 and .from == 10 and .to == 100
+    and .step == 120 and .replacedPoints == 0' >/dev/null
 expect_error 3 conflict new canon.canto
 expect_error 2 usage edit canon.canto --input "$fixture"
 "$binary" edit canon.canto --revision 1 --dry-run --input "$fixture" |
@@ -125,8 +148,32 @@ cmp ensemble.canto source-copy
         and .effects[1].hasState == false)' >/dev/null
 "$binary" edit variation.canto --revision 1 --dry-run --json '[{"op":"track.set","id":"lead","volume":0.6}]' >preview.json
 [[ $(wc -c < preview.json) -lt 2048 ]]
+jq -e '.preview.tracks[0].volume * 100 | round == 60' preview.json >/dev/null
 "$binary" edit variation.canto --revision 1 --dry-run --full --json '[{"op":"track.set","id":"lead","volume":0.6}]' |
     jq -e '.preview.tracks[0].instrument.state | length == 65536' >/dev/null
+expect_error 2 invalid edit variation.canto --revision 1 --json '[{"op":"effect.remove","track":"lead","aux":"hall","index":0}]'
+expect_error 2 invalid edit variation.canto --revision 1 --json '[{"op":"effect.remove","index":0}]'
+expect_error 2 invalid edit variation.canto --revision 1 --json '[{"op":"effect.set","track":"lead","index":2,"bypass":true}]'
+expect_error 1 not_found edit variation.canto --revision 1 --json '[{"op":"effect.remove","aux":"missing","index":0}]'
+inserts='[
+  {"op":"effect.add","track":"lead","index":1,"plugin":{"name":"Limiter","type":"aufx","subtype":"limt","manufacturer":"demo","state":"AgME"}},
+  {"op":"effect.move","track":"lead","index":1,"to":0},
+  {"op":"effect.set","track":"lead","index":0,"bypass":true},
+  {"op":"effect.remove","track":"lead","index":2},
+  {"op":"effect.add","aux":"hall","plugin":{"name":"Filter","type":"aufx","subtype":"filt","manufacturer":"demo","state":"AQID"}}
+]'
+"$binary" edit variation.canto --revision 1 --dry-run --json "$inserts" |
+    jq -e '.preview.tracks[0].effects[0].hasState and .preview.auxes[0].effects[0].hasState
+        and all(.. | objects; has("state") | not)' >/dev/null
+"$binary" edit variation.canto --revision 1 --json "$inserts" |
+    jq -e '.revision == 2 and all(.. | objects; has("state") | not)' >/dev/null
+"$binary" analyze variation.canto --track lead | jq -e '.tracks[0] as $part |
+    ($part.volume * 100 | round == 70) and ($part.pan * 100 | round == -35) and $part.mute == false and $part.solo == false
+    and $part.effects[0].hasState and $part.effects[0].bypass and .auxes[0].effects[0].hasState
+    and all(.. | objects; has("state") | not)' >/dev/null
+"$binary" read variation.canto | jq -e --slurpfile old ensemble.json '.score | .tracks[0] as $part |
+    [$part.effects[].name] == ["Limiter","Room"] and $part.effects[0].state == "AgME" and .auxes[0].effects[0].state == "AQID"
+    and $part.instrument == $old[0].score.tracks[0].instrument and $part.effects[1] == $old[0].score.tracks[0].effects[0]' >/dev/null
 cp canon.canto unchanged.canto
 expect_error 3 conflict edit canon.canto --revision 1 --input "$fixture"
 expect_error 2 invalid edit canon.canto --revision 2 --json '[{"op":"score.set","tempo":120},{"op":"note.add","track":"bass","pitch":"C3","start":7679}]'
@@ -148,9 +195,28 @@ for format in mid musicxml; do
 done
 expect_error 2 invalid render canon.canto rejected.wav --loop --bars 2
 expect_error 2 invalid render canon.canto rejected.wav --bars 2-5
+expect_error 2 invalid render canon.canto rejected.wav --codec aac
+expect_error 2 invalid render canon.canto rejected.mp3 --codec alac
+expect_error 2 invalid render canon.canto rejected.m4a --codec mp3
+expect_error 2 invalid render canon.canto rejected.ogg
+"$binary" schema render | jq -e '.tools[0].inputSchema.properties.codec.enum | sort == ["aac","alac"]' >/dev/null
 "$binary" render canon.canto excerpt.wav --bars 2-3 |
-    jq -e '.start == 1920 and .end == 5760 and (.duration * 48000 | round == 213333) and .samplePeak > 0' >/dev/null
-[[ ! -e rejected.wav && $(head -c 4 excerpt.wav) == RIFF ]]
+    jq -e '.format == "wav" and .codec == "pcm" and .start == 1920 and .end == 5760
+        and (.duration * 48000 | round == 213333) and .samplePeak > 0' >/dev/null
+[[ ! -e rejected.wav && ! -e rejected.mp3 && ! -e rejected.m4a && ! -e rejected.ogg && $(head -c 4 excerpt.wav) == RIFF ]]
+"$binary" render canon.canto excerpt.M4A --bars 2-3 |
+    jq -e '.format == "m4a" and .codec == "aac" and (.duration * 48000 | round == 213333) and .samplePeak > 0' >/dev/null
+afinfo excerpt.M4A | grep 'aac ' >/dev/null
+cp excerpt.M4A saved-audio
+expect_error 3 conflict render canon.canto excerpt.M4A --codec alac
+cmp excerpt.M4A saved-audio
+if "$binary" render canon.canto excerpt.mp3 --bars 2-3 >mp3.json 2>mp3-error.json; then
+    jq -e '.format == "mp3" and .codec == "mp3" and (.duration * 48000 | round == 213333) and .samplePeak > 0' mp3.json >/dev/null
+    afinfo excerpt.mp3 | grep 'MPG3' >/dev/null
+else
+    [[ $? == 1 && ! -e excerpt.mp3 ]]
+    jq -e '.error.code == "io" and (.error.message | contains("requires LAME or FFmpeg"))' mp3-error.json >/dev/null
+fi
 cmp canon.canto unchanged.canto
 "$binary" render canon.canto lead.wav --track lead --loop |
     jq -e '.duration > 8.88 and .duration < 8.90 and .samplePeak > 0 and .peakDBFS < 0 and .clippedSamples >= 0' >/dev/null
@@ -187,6 +253,9 @@ expect_error 1 not_found render aux.canto rejected.wav --bus aux:missing
     jq -e '.bus == "dry" and .duration == 2 and .samplePeak > 0' >/dev/null
 "$binary" render aux.canto wet.wav --bus wet --loop |
     jq -e '.bus == "wet" and .duration == 2 and .samplePeak > 0' >/dev/null
+"$binary" render aux.canto wet.m4a --bus wet --loop --codec alac |
+    jq -e '.format == "m4a" and .codec == "alac" and .bus == "wet" and .duration == 2 and .samplePeak > 0' >/dev/null
+afinfo wet.m4a | grep 'alac' >/dev/null
 ln -s excerpt.wav linked.wav
 "$binary" mcp --root "$work" >aux.jsonl <<'RPC'
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
@@ -221,9 +290,18 @@ jq -se 'length == 3 and (.[1:] | all(.result.isError and .result.structuredConte
 {"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"canto_render","arguments":{"file":"canon.canto","output":"preview.wav","bars":"2-3","track":"lead"}}}
 {"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"canto_new","arguments":{"file":"triple.canto","template":"ensemble.canto","meter":"3/4"}}}
 {"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"canto_analyze","arguments":{"file":"winds.canto","bars":"2"}}}
+{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"canto_render","arguments":{"file":"canon.canto","output":"preview.m4a","codec":"alac","bars":"2-3","track":"lead"}}}
+{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"canto_render","arguments":{"file":"canon.canto","output":"rejected.wav","codec":"aac"}}}
+{"jsonrpc":"2.0","id":18,"method":"tools/call","params":{"name":"canto_render","arguments":{"file":"canon.canto","output":"excerpt.M4A","codec":"alac"}}}
 RPC
-jq -se --arg appVersion "$appVersion" '.[0].result.serverInfo.version == $appVersion
-    and .[0].result.protocolVersion == "2025-11-25" and length == 15 and (.[1].result.tools | any(.name == "canto_edit")) and .[2].result.isError
+jq -se --arg appVersion "$appVersion" --slurpfile names operations.json --slurpfile catalog catalog.json '
+    .[0].result.serverInfo.version == $appVersion and .[1].result.tools == $catalog[0].tools
+    and .[0].result.protocolVersion == "2025-11-25" and length == 18 and .[2].result.isError
+    and ([.[1].result.tools[] | select(.name == "canto_edit" or .name == "canto_render") | .inputSchema.properties.operations.items] |
+        length == 2 and all(.[]; (has("oneOf") | not) and (.properties.op.enum | sort) == $names[0]))
+    and (.[15].result.structuredContent | .format == "m4a" and .codec == "alac" and .samplePeak > 0 and .end == 5760)
+    and (.[16].result | .isError and .structuredContent.error.code == "invalid")
+    and (.[17].result | .isError and .structuredContent.error.code == "conflict")
     and .[13].result.structuredContent.meter == "3/4"
     and (.[14].result.structuredContent.warnings | any(.code == "multiple_voices" and .tick == 1680))
     and .[11].result.structuredContent.openingControls.lead["11"].value == 116
@@ -234,9 +312,13 @@ jq -se --arg appVersion "$appVersion" '.[0].result.serverInfo.version == $appVer
     and (.[8:11] | all(.result.isError and .result.structuredContent.error.code == "invalid"))
     and (.[5].result.structuredContent.files | contains(["canon.canto"]) and (contains(["linked.canto"]) | not))
     and .[3].result.structuredContent.revision == 4 and .[4].result.structuredContent.error.code == "conflict"' rpc.jsonl >/dev/null
-[[ ! -e rejected.canto ]]
+[[ ! -e rejected.canto && ! -e rejected.wav && -s preview.m4a ]]
+cmp excerpt.M4A saved-audio
 "$binary" validate canon.canto | jq -e '.revision == 4 and (.tracks | length == 2)' >/dev/null
 "$binary" demo demo.canto | jq -e '.revision == 1 and (.tracks | length > 1)' >/dev/null
+"$binary" read demo.canto --track flute --bars 1-2 --exact |
+    jq -e '.score | [.tracks[].id] == ["flute"] and (.tracks[0].notes | length > 0 and all(.[]; .start < 2880))
+        and .motifs == [] and .spots == [] and .passages == []' >/dev/null
 
 "$binary" new shared.canto --blank >/dev/null
 previous=$("$binary" read shared.canto | jq -er 'select(.id == .score.id and .revision == 1) | .id')
@@ -279,5 +361,187 @@ jq -se '.[1].result.structuredContent.results[0] | .intro and .enabled' intro.js
 "$binary" read intro.canto --compact | jq -e '.score.loopIntro and .score.loopEnabled' >/dev/null
 "$binary" analyze intro.canto | jq -e '.loop | .intro and .start == 57600 and .end == 134400' >/dev/null
 expect_error 2 invalid edit intro.canto --revision 2 --json '[{"op":"loop.set","intro":1}]'
+
+project=$("$binary" new return.canto --blank --bars 16 --tempo 60 | jq -er .id)
+"$binary" edit return.canto --project-id "$project" --revision 1 --json '[
+  {"op":"score.set","brief":"Hold back the bass."},
+  {"op":"motif.define","id":"mara","name":"Mara","text":"Land on A."},
+  {"op":"spot.add","id":"look","name":"Recognition","seconds":47,"motif":"mara"},
+  {"op":"spot.add","id":"swell","tick":"10:1:0","endTick":"12:1:0","text":"Start swell here."},
+  {"op":"spot.add","id":"after","name":"After cut","seconds":64.001},
+  {"op":"spot.add","id":"cut","name":"Cut","tick":"17:1:0"},
+  {"op":"spot.add","id":"late","name":"End credits","seconds":72}
+]' | jq -e '.revision == 2' >/dev/null
+"$binary" read return.canto --motif mara --compact |
+    jq -e '.score | .brief == "Hold back the bass." and .tracks == [] and .motifs[0].notes == []
+        and [.spots[].id] == ["look"] and .spots[0].position == "12:4:0"' >/dev/null
+"$binary" read return.canto --spot late | jq -e '.score | .motifs == [] and .spots[0].outsideScore' >/dev/null
+"$binary" read return.canto --compact | jq -e '.score.spots | map(.id)[-3:] == ["cut","after","late"] and .[-2].outsideScore' >/dev/null
+"$binary" read return.canto --bars 16 | jq -e '[.score.spots[].id] == ["cut"]' >/dev/null
+expect_error 2 invalid render return.canto empty.wav --motif mara
+"$binary" read return.canto --bars 11 | jq -e '.score.spots | map(.id) == ["swell"] and .[0].endElapsedSeconds == 44
+    and .[0].name == "" and .[0].text == "Start swell here."' >/dev/null
+expect_error 2 invalid read return.canto --motif mara --spot look
+expect_error 1 not_found read return.canto --spot missing
+expect_error 2 invalid edit return.canto --revision 2 --json '[{"op":"spot.set","id":"look","tick":0,"seconds":1}]'
+expect_error 1 not_found edit return.canto --revision 2 --json '[{"op":"spot.set","id":"look","motif":"missing"}]'
+"$binary" edit return.canto --revision 2 --dry-run --json '[
+  {"op":"score.set","brief":"Stay quiet."},{"op":"motif.set","id":"mara","text":"Hold A."},
+  {"op":"spot.set","id":"look","text":"Wait."}
+]' | jq -e '.preview | .briefChange.before == "Hold back the bass." and .briefChange.after == "Stay quiet."
+    and .motifChanges.sample[0].after.text == "Hold A." and .spotChanges.sample[0].after.text == "Wait."
+    and .trackChanges == 0' >/dev/null
+"$binary" edit return.canto --revision 2 --json '[
+  {"op":"track.add","id":"vla","program":"Viola"},
+  {"op":"motif.note.add","motif":"mara","id":"e","pitch":"E4","start":0,"duration":240},
+  {"op":"motif.note.add","motif":"mara","id":"g","pitch":"G4","start":240,"duration":240},
+  {"op":"motif.note.add","motif":"mara","id":"a","pitch":"A4","start":480,"duration":960},
+  {"op":"motif.set","id":"mara","length":1920},
+  {"op":"motif.place","id":"mara","track":"vla","spot":"look","alignNote":"a"},
+  {"op":"note.add","track":"vla","pitch":"D3","start":0,"id":"echo"},
+  {"op":"passage.add","id":"answer","track":"vla","noteIDs":["echo"],"spot":"look"}
+]' | jq -e '.revision == 3 and .results[5].start == 22080 and (.results[5].passageIDs|length) == 1' >/dev/null
+"$binary" read return.canto --bars 1 |
+    jq -e '.score | [.spots[].id] == ["look"] and [.passages[].id] == ["answer"]' >/dev/null
+"$binary" read return.canto --passage answer |
+    jq -e '.score | [.tracks[].notes[].id] == ["echo"] and [.motifs[].id] == ["mara"]' >/dev/null
+"$binary" render return.canto sketch.wav --motif mara --loop |
+    jq -e '.motif == "mara" and .builtin and .start == 0 and .end == 1920 and .duration == 4 and .samplePeak > 0' >/dev/null
+"$binary" read return.canto --track vla --note-ids '["echo"]' --project-id "$project" --revision 3 |
+    jq -e '.start == 0 and .end == 1920 and .noteIDs == ["echo"] and [.score.tracks[].notes[].id] == ["echo"]' >/dev/null
+expect_error 3 conflict read return.canto --project-id "$project" --revision 2 --spot look
+expect_error 1 not_found read return.canto --motif mara --note-ids '["echo"]'
+expect_error 1 not_found edit return.canto --revision 3 --json '[{"op":"passage.set","id":"answer","noteIDs":["missing"]}]'
+"$binary" mcp --root "$work" --isolated-sounds >composition.jsonl <<RPC
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"canto_schema","arguments":{"command":"motif.note.set"}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"canto_edit","arguments":{"file":"return.canto","projectId":"$project","revision":3,"operations":[{"op":"motif.note.set","motif":"mara","id":"a","pitch":"A3","staff":"bass"},{"op":"spot.set","id":"look","text":"Wait until A."}]}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"canto_read","arguments":{"file":"return.canto","spot":"look","compact":true}}}
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"canto_edit","arguments":{"file":"return.canto","projectId":"$project","revision":3,"operations":[{"op":"motif.remove","id":"mara"}]}}}
+{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"canto_read","arguments":{"file":"return.canto","projectId":"$project","revision":4,"field":"brief"}}}
+{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"canto_read","arguments":{"file":"return.canto","projectId":"$project","revision":4,"motif":"mara","noteIDs":["a"]}}}
+{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"canto_read","arguments":{"file":"return.canto","projectId":"$project","revision":4,"track":"vla","tick":22560}}}
+RPC
+jq -se '.[1].result.structuredContent.example.op == "motif.note.set" and .[2].result.structuredContent.revision == 4
+    and (.[3].result.structuredContent.score | .brief == "Hold back the bass." and .spots[0].text == "Wait until A."
+        and .motifs[0].durationTicks == 1920 and .motifs[0].notes[2].staff == "bass" and .motifs[0].notes[2].pitch == 57
+        and .tracks[0].notes[2].pitch == 69 and .tracks[0].notes[2].start == 22560 and (.passages|length) == 2)
+    and .[4].result.structuredContent.error.code == "conflict"
+    and (.[5].result.structuredContent.score | .brief == "Hold back the bass." and .tracks == [])
+    and (.[6].result.structuredContent | .noteIDs == ["a"] and .score.motifs[0].id == "mara")
+    and (.[7].result.structuredContent | .tick == 22560 and .start == 21120 and .end == 23040)' composition.jsonl >/dev/null
+"$binary" read return.canto --motif mara --note-ids '["a"]' --exact |
+    jq -e '.score | .tracks == [] and [.motifs[].notes[].id] == ["a"]' >/dev/null
+"$binary" read return.canto --motif mara --exact |
+    jq -e '.score | .tracks == [] and .passages == [] and .spots == [] and [.motifs[].notes[].id] == ["e","g","a"]' >/dev/null
+"$binary" read return.canto --spot look --exact |
+    jq -e '.score | .tracks == [] and .motifs == [] and .passages == [] and [.spots[].id] == ["look"]' >/dev/null
+"$binary" read return.canto --passage answer --exact |
+    jq -e '.score | [.tracks[].id] == ["vla"] and [.tracks[].notes[].id] == ["echo"]
+        and (.tracks[0].notes[0] | .pitchName == "D3" and .position == "1:1:0")' >/dev/null
+"$binary" render return.canto placed.wav --revision 4 --motif mara --spot look --builtin |
+    jq -e '.motif == "mara" and .spot == "look" and .start == 21600 and .end == 24960 and .samplePeak > 0' >/dev/null
+"$binary" render return.canto cue.wav --spot swell --builtin |
+    jq -e '.spot == "swell" and .start == 15360 and .end == 23040 and .samplePeak > 0' >/dev/null
+expect_error 2 invalid render return.canto rejected.wav --spot swell --loop
+expect_error 2 invalid render return.canto rejected.wav --spot swell --bars 10
+"$binary" new reuse.canto --template return.canto >/dev/null
+"$binary" read reuse.canto | jq -e '.score | .brief == "" and .motifs == [] and .spots == [] and .passages == []' >/dev/null
+"$binary" edit return.canto --revision 4 --json '[
+  {"op":"score.set","tempo":80},{"op":"note.remove","track":"vla","id":"echo"},
+  {"op":"motif.note.remove","motif":"mara","id":"a"}
+]' >/dev/null
+"$binary" read return.canto --spot look | jq -e '.score | .spots[0].tick == 30080 and .spots[0].elapsedSeconds == 47
+    and (.passages|length) == 1 and .motifs[0].bassNoteIDs == [] and .tracks[0].notes[2].start == 22560' >/dev/null
+"$binary" edit return.canto --revision 5 --json '[{"op":"spot.remove","id":"look"},{"op":"motif.remove","id":"mara"}]' >/dev/null
+"$binary" read return.canto | jq -e '.score | .passages == [] and (.tracks[0].notes|length) == 3' >/dev/null
+
+"$binary" new agent.canto --blank --bars 2 --tempo 120 >/dev/null
+"$binary" edit agent.canto --revision 1 --json '[
+  {"op":"score.set","brief":"Leave room for the reply."},
+  {"op":"track.add","id":"cl","program":"Clarinet","sound":"builtin"},
+  {"op":"notes.add","track":"cl","notes":[
+    {"id":"held","start":1680,"pitch":60,"duration":480,"velocity":120},
+    {"id":"reply","start":2400,"pitch":62,"duration":240},
+    {"id":"tail","start":3000,"pitch":65,"duration":240}]},
+  {"op":"motif.capture","id":"answer","name":"Answer","track":"cl","noteIDs":["held","reply"]},
+  {"op":"spot.add","id":"hit","tick":0,"motif":"answer"}
+]' | jq -e '.revision == 2' >/dev/null
+"$binary" overview agent.canto >overview.json
+jq -e '.reference.file == "agent.canto" and .reference.projectId == .id and .reference.revision == .revision
+    and .revision == 2 and .ppq == 480 and .brief == "Leave room for the reply."
+    and (.tracks[0] | .id == "cl" and .noteCount == 3 and .controlCount == 0)
+    and (.motifs[0] | .id == "answer" and .noteCount == 2)
+    and (.spots[0] | .id == "hit" and .position == "1:1:0")
+    and .passages[0].noteCount == 2 and all(.tracks[], .motifs[]; has("notes") | not)' overview.json >/dev/null
+{
+    print -r -- 'Reply · Clarinet · Bar 2'
+    jq -c '.reference + {track:"cl",bars:"2-2",compact:true,noteIDs:["tail"]}' overview.json
+} | "$binary" read --reference - --exact |
+    jq -e '.score | [.tracks[].notes[].id] == ["tail"] and .motifs == []' >/dev/null
+expect_error 2 invalid read agent.canto --track cl --exact
+expect_error 2 invalid edit agent.canto --revision 2 --json '[{"op":"notes.add","track":"cl","notes":[{"start":0,"pitch":60,"bad":1}]}]'
+jq -e '.error | .path == "operations[0].notes[0].bad" and .operationIndex == 0 and .schema == "notes.add"' err >/dev/null
+
+project=$(jq -er .id overview.json)
+passage=$(jq -er '.passages[0].id' overview.json)
+cp agent.canto before-preview
+expect_error 2 invalid edit agent.canto --revision 2 --json '[{"op":"notes.set","track":"cl","bars":"2","noteIDs":["reply"],"shift":10}]'
+expect_error 1 not_found edit agent.canto --revision 2 --json '[{"op":"notes.remove","track":"cl","noteIDs":["reply","missing"]}]'
+expect_error 2 invalid edit agent.canto --revision 2 --json '[{"op":"notes.duplicate","track":"cl","bars":"2","transpose":80}]'
+expect_error 2 invalid edit agent.canto --revision 2 --json '[{"op":"notes.set","track":"cl","bars":"1-2","velocityDelta":10}]'
+expect_error 2 invalid edit agent.canto --revision 2 --json '[{"op":"notes.set","track":"cl","bars":"2","velocity":90,"velocityDelta":-5}]'
+expect_error 2 usage render agent.canto rejected.wav --json '[{"op":"notes.remove","track":"cl","bars":"1"}]'
+[[ ! -e rejected.wav ]]
+"$binary" edit agent.canto --revision 2 --dry-run --full --json '[
+  {"op":"track.add","id":"fl","program":"Flute","sound":"builtin"},
+  {"op":"loop.selection","track":"cl","noteIDs":["reply","held"]},
+  {"op":"notes.duplicate","track":"cl","noteIDs":["held","reply"],"start":0,"target":"fl","transpose":12},
+  {"op":"notes.duplicate","track":"cl","noteIDs":["reply"]}
+]' | jq -e '.preview | .loopEnabled and .loopStart == 1680 and .loopEnd == 2640
+    and (.tracks[1].notes | sort_by(.start) | map([.pitch,.start,.duration]) == [[72,0,480],[74,720,240]])
+    and (.tracks[0].notes | any(.start == 2640 and .pitch == 62))
+    and ([.tracks[].notes[].id] | unique | length == 6)' >/dev/null
+"$binary" edit agent.canto --revision 2 --dry-run --full --json '[
+  {"op":"track.duplicate","source":"cl","id":"cl2"},{"op":"motif.duplicate","source":"answer","id":"variation"}
+]' | jq -e '.preview | [.tracks[].id] == ["cl","cl2"] and ([.tracks[].notes[].id] | unique | length == 6)
+    and [.motifs[].id] == ["answer","variation"] and ([.motifs[].notes[].id] | unique | length == 4)
+    and (.passages | length == 1)' >/dev/null
+draft='[{"op":"notes.remove","track":"cl","bars":"1"}]'
+"$binary" edit agent.canto --revision 2 --dry-run --json "$draft" >draft.json
+"$binary" render agent.canto draft.wav --revision 2 --builtin --bars 1 --json "$draft" |
+    jq -e --slurpfile edit draft.json '.preview == $edit[0].preview and .preview.noteChanges.removed == 1
+        and .revision == 2 and .samplePeak == 0' >/dev/null
+cmp agent.canto before-preview
+jq -c . <<RPC | "$binary" mcp --root "$work" --isolated-sounds >agent.jsonl
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"canto_overview","arguments":{"file":"agent.canto"}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"canto_edit","arguments":{"file":"agent.canto","projectId":"$project","revision":2,"operations":[
+  {"op":"notes.set","track":"cl","bars":"2","shift":120,"transpose":2,"velocity":64,"duration":180},
+  {"op":"notes.set","track":"cl","passage":"$passage","marks":["tenuto"],"velocityDelta":-8},
+  {"op":"notes.remove","track":"cl","noteIDs":["tail"]}]}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"canto_read","arguments":{"file":"agent.canto","track":"cl","noteIDs":["reply"],"exact":true}}}
+RPC
+jq -se --slurpfile overview overview.json 'map(.result.structuredContent) |
+    .[1].reference == $overview[0].reference and .[2].revision == 3
+    and [.[3].score.tracks[].notes[].id] == ["reply"]' agent.jsonl >/dev/null
+"$binary" read agent.canto | jq -e '.score.tracks[0].notes | length == 2
+    and (.[0] | .id == "held" and .start == 1680 and .pitch == 60 and .duration == 480 and .velocity == 112 and .marks == ["tenuto"])
+    and (.[1] | .id == "reply" and .start == 2520 and .pitch == 64 and .duration == 180 and .velocity == 56 and .marks == ["tenuto"])' >/dev/null
+cp agent.canto before-conflicts
+reference=$(jq -c .reference overview.json)
+expect_error 3 conflict read --reference "$reference"
+jq -e '.error | .expected == 2 and .actual == 3' err >/dev/null
+expect_error 2 invalid read --reference "$reference" --revision 3
+expect_error 3 conflict read --reference "$(jq -c --arg id "$previous" '.reference + {projectId:$id,revision:3}' overview.json)"
+jq -e --arg id "$project" '.error.actualProjectId == $id' err >/dev/null
+expect_error 3 conflict validate agent.canto --project-id "$project" --revision 2
+expect_error 3 conflict analyze agent.canto --project-id "$project" --revision 2
+expect_error 3 conflict render agent.canto stale.wav --project-id "$project" --revision 2
+expect_error 3 conflict export agent.canto stale.mid --project-id "$project" --revision 2
+[[ ! -e stale.wav && ! -e stale.mid ]]
+cmp agent.canto before-conflicts
 /bin/zsh "$repo/scripts/sound-smoke.zsh" "$binary"
 print 'canto smoke checks passed'

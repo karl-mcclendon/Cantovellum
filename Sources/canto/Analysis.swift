@@ -19,6 +19,55 @@ struct Selection {
         return (first - 1) * score.ticksPerBar ..< last * score.ticksPerBar
     }
 
+    static func resolveReference(_ arguments: JSON, in score: Score) throws -> JSON {
+        var filters = arguments
+        if arguments["field"] != nil {
+            let others = ["bars", "track", "motif", "passage", "spot", "tick", "noteIDs"]
+            guard !others.contains(where: { arguments[$0] != nil }) else {
+                throw Failure("Read the brief separately from music selections.")
+            }
+        }
+        if let tick = arguments["tick"] as? Int {
+            guard tick <= score.lengthTicks, arguments["bars"] == nil else {
+                throw Failure("Supply a tick within 0...\(score.lengthTicks) or a bar range.")
+            }
+            filters["bars"] = String(min(score.bars, tick / score.ticksPerBar + 1))
+        }
+        if let ids = arguments["noteIDs"] as? [String] {
+            let source: [Note]
+            if let motif = arguments["motif"] as? String {
+                guard let sketch = score.motifs.first(where: { $0.id == motif }) else {
+                    throw Failure("Unknown sketch \(motif)", code: "not_found")
+                }
+                source = sketch.notes
+            } else if let track = arguments["track"] as? String {
+                guard let part = score.tracks.first(where: { $0.id == track }) else {
+                    throw Failure("Unknown track \(track)", code: "not_found")
+                }
+                source = part.notes
+            } else {
+                throw Failure("Supply the selected noteIDs with a motif or track ID.")
+            }
+            let wanted = Set(ids)
+            guard wanted.count == ids.count else { throw Failure("Select each note ID once.") }
+            let notes = source.filter { wanted.contains($0.id) }
+            if let missing = wanted.subtracting(notes.map(\.id)).sorted().first {
+                throw Failure("Unknown selected note \(missing)", code: "not_found")
+            }
+            if arguments["motif"] == nil {
+                if let bars = filters["bars"] as? String {
+                    let range = try barRange(bars, in: score)
+                    guard notes.allSatisfy({ $0.start < range.upperBound && $0.start + $0.duration > range.lowerBound }) else {
+                        throw Failure("The supplied bar range excludes selected notes.")
+                    }
+                } else if let start = notes.map(\.start).min(), let end = notes.map({ $0.start + $0.duration }).max() {
+                    filters["bars"] = "\(start / score.ticksPerBar + 1)-\((end - 1) / score.ticksPerBar + 1)"
+                }
+            }
+        }
+        return filters
+    }
+
     func openingControls(from source: Score) -> JSON {
         let selected = Set(score.tracks.map(\.id))
         var controls: JSON = [:]
@@ -60,7 +109,111 @@ struct Selection {
         } else {
             ticks = 0..<source.lengthTicks
         }
+        try Self.focusComposition(&value, arguments: arguments, ticks: ticks)
         score = value
+    }
+
+    private static func focusComposition(_ score: inout Score, arguments: JSON, ticks: Range<Int>) throws {
+        if arguments["exact"] as? Bool == true {
+            let keys = ["spot", "motif", "passage", "bars"].filter { arguments[$0] != nil }
+            guard keys.count == 1, let key = keys.first,
+                  key == "bars" || arguments["track"] == nil,
+                  key == "bars" || key == "motif" || arguments["noteIDs"] == nil else {
+                throw Failure("Use exact with one spot, sketch, passage, bar range or selection of notes.")
+            }
+            var selected = (arguments["noteIDs"] as? [String]).map { Set($0) }
+            score.auxes = []
+            score.markers = []
+            score.brief = ""
+            if let id = arguments["spot"] as? String {
+                score.spots.removeAll { $0.id != id }
+                guard !score.spots.isEmpty else { throw Failure("Unknown spot \(id)", code: "not_found") }
+            } else { score.spots = [] }
+            if let id = arguments["passage"] as? String {
+                score.passages.removeAll { $0.id != id }
+                guard let passage = score.passages.first else { throw Failure("Unknown passage \(id)", code: "not_found") }
+                selected = Set(passage.noteIDs)
+                score.tracks.removeAll { $0.id != passage.trackID }
+            } else { score.passages = [] }
+            if key == "motif" || key == "spot" { score.tracks = [] }
+            if let id = arguments["motif"] as? String {
+                score.motifs.removeAll { $0.id != id }
+                guard !score.motifs.isEmpty else { throw Failure("Unknown sketch \(id)", code: "not_found") }
+                if let selected {
+                    score.motifs[0].notes.removeAll { !selected.contains($0.id) }
+                    score.motifs[0].bassNoteIDs.removeAll { !selected.contains($0) }
+                }
+            } else { score.motifs = [] }
+            if let selected {
+                for index in score.tracks.indices {
+                    score.tracks[index].notes.removeAll { !selected.contains($0.id) }
+                    score.tracks[index].controls = []
+                }
+            }
+            return
+        }
+        if arguments["field"] as? String == "brief" {
+            score.tracks = []
+            score.auxes = []
+            score.markers = []
+            score.motifs = []
+            score.spots = []
+            score.passages = []
+            return
+        }
+        let keys = ["spot", "motif", "passage"].filter { arguments[$0] != nil }
+        guard keys.count <= 1 else { throw Failure("Focus on one spot, motif or passage ID at a time.") }
+        if let track = arguments["track"] as? String {
+            score.passages.removeAll { $0.trackID != track }
+        }
+        if let key = keys.first, let id = arguments[key] as? String {
+            switch key {
+            case "motif":
+                score.motifs.removeAll { $0.id != id }
+                guard !score.motifs.isEmpty else { throw Failure("Unknown sketch \(id)", code: "not_found") }
+                score.passages.removeAll { $0.motifID != id }
+            case "spot":
+                score.spots.removeAll { $0.id != id }
+                guard !score.spots.isEmpty else { throw Failure("Unknown spot \(id)", code: "not_found") }
+                score.passages.removeAll { $0.spotID != id }
+            default:
+                score.passages.removeAll { $0.id != id }
+                guard !score.passages.isEmpty else { throw Failure("Unknown passage \(id) in selection", code: "not_found") }
+            }
+            if key != "spot" {
+                let linked = Set(score.passages.compactMap(\.spotID))
+                score.spots.removeAll { !linked.contains($0.id) && !(key == "motif" && $0.motifID == id) }
+            }
+            if key != "motif" {
+                let linked = Set(score.passages.compactMap(\.motifID) + score.spots.compactMap(\.motifID))
+                score.motifs.removeAll { !linked.contains($0.id) }
+            }
+            if arguments["bars"] == nil {
+                let linked = Set(score.passages.flatMap(\.noteIDs))
+                for i in score.tracks.indices {
+                    score.tracks[i].notes.removeAll { !linked.contains($0.id) }
+                    score.tracks[i].controls = []
+                }
+                score.markers = []
+            }
+        } else if arguments["bars"] != nil, !score.spots.isEmpty || !score.passages.isEmpty {
+            var spots = Set<String>()
+            let window = score.seconds(at: ticks.lowerBound)..<score.seconds(at: ticks.upperBound)
+            for spot in score.spots {
+                let start = spot.seconds ?? score.seconds(at: spot.tick)
+                let end = spot.endSeconds ?? spot.endTick.map { score.seconds(at: $0) }
+                if window.contains(start) || (ticks.upperBound == score.lengthTicks && start == window.upperBound) ||
+                    (start < window.lowerBound && (end ?? start) > window.lowerBound) {
+                    spots.insert(spot.id)
+                }
+            }
+            let notes = Set(score.tracks.flatMap { $0.notes.map(\.id) })
+            score.passages.removeAll { passage in
+                !passage.noteIDs.contains(where: notes.contains) && passage.spotID.map(spots.contains) != true
+            }
+            spots.formUnion(score.passages.compactMap(\.spotID))
+            score.spots.removeAll { !spots.contains($0.id) }
+        }
     }
 
     func analysis(in source: Score, playback: Bool, sounds: SoundLookup) throws -> JSON {
@@ -114,7 +267,7 @@ struct Selection {
                 warnings.append(["code": "multiple_voices", "track": track.id, "peakVoices": peak,
                                  "tick": tick, "bar": tick / score.ticksPerBar + 1, "noteIDs": ids])
             }
-            var item = track.partSummary
+            var item = track.channelSummary
             item["notes"] = notes.count
             item["peakVoices"] = peak
             if let plugin = original.instrument, !available.contains(where: {

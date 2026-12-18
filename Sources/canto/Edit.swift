@@ -217,8 +217,7 @@ struct Editor {
                 results.append(result)
             } catch {
                 let issue = error as? Failure ?? Failure(error.localizedDescription)
-                var failure = issue.located(at: "operations[\(index)]")
-                failure.details["operationIndex"] = index
+                var failure = issue.located(at: "operations[\(index)]").inOperation(index, operation["op"] as? String)
                 if let path = failure.details["path"] as? String { failure.message = "\(path) — \(failure.message)" }
                 throw failure
             }
@@ -247,6 +246,7 @@ struct Editor {
                               details: ["track": track.id, "operationIndices": indices])
             }
         }
+        score.reconcileComposition()
         try score.validate()
         for track in score.tracks {
             let issues = track.overrideIssues(in: score)
@@ -278,6 +278,7 @@ struct Editor {
         case "score.set":
             let fullEnd = score.loopEnd == score.lengthTicks
             if let title = data["title"] as? String { score.title = title }
+            if data["brief"] != nil { score.brief = data["brief"] as? String ?? "" }
             if let tempo = data.number("tempo") { score.tempo = tempo }
             if let bars = data["bars"] as? Int { score.bars = bars }
             if let key = data["key"] as? Int { score.key = key }
@@ -301,6 +302,14 @@ struct Editor {
             track.restrictSends(to: score.auxes)
             score.tracks.append(track)
             return track.partSummary
+        case "track.duplicate":
+            let index = try trackIndex(data, key: "source")
+            let id = data["id"] as? String ?? UUID().uuidString
+            guard !score.tracks.contains(where: { $0.id == id }) else { throw Failure("Duplicate track \(id)") }
+            try reserve(score.tracks[index].notes.count + score.tracks[index].controls.count)
+            let copy = score.tracks[index].duplicate(id: id, name: data["name"] as? String)
+            score.tracks.insert(copy, at: index + 1)
+            return copy.partSummary
         case "track.set", "track.remove", "track.move":
             let index = try trackIndex(data, key: "id")
             let track = score.tracks[index]
@@ -352,6 +361,8 @@ struct Editor {
                 }
             }
             return result
+        case "effect.add", "effect.set", "effect.move", "effect.remove":
+            return try editEffect(name, data)
         case "note.add", "notes.add":
             let index = try trackIndex(data, key: "track")
             let sound = score.tracks[index].currentSound
@@ -359,6 +370,8 @@ struct Editor {
             for note in notes where note.playbackTechnique != nil { assignedOverrides.insert(note.id) }
             score.tracks[index].notes.append(contentsOf: notes)
             return ["ids": notes.map(\.id)]
+        case "notes.set", "notes.remove", "notes.duplicate", "loop.selection", "motif.capture":
+            return try editSelection(name, data)
         case "note.set", "note.remove":
             let index = try trackIndex(data, key: "track")
             let id: String = try data.required("id")
@@ -386,23 +399,196 @@ struct Editor {
             return labels.count == 1 ? ["tick": tick, "name": label] : ["tick": tick, "names": labels]
         case "cc.set", "cc.remove", "cc.ramp":
             return try control(data, ramp: name == "cc.ramp")
-        case "motif.define":
-            let motif = try Motif(id: data["id"] as? String ?? UUID().uuidString, name: data.required("name"),
-                                  notes: data.notes(in: score, relative: true))
-            try score.defineMotif(motif)
-            return ["id": motif.id]
-        case "motif.remove":
-            let id: String = try data.required("id")
-            guard score.motifs.contains(where: { $0.id == id }) else {
-                throw Failure("Unknown motif \(id)", code: "not_found")
+        case "motif.duplicate":
+            let source: String = try data.required("source")
+            guard let sketch = score.motifs.first(where: { $0.id == source }) else {
+                throw Failure("Unknown sketch \(source)", code: "not_found")
             }
-            try score.removeMotif(id)
-            return ["id": id]
+            let id = data["id"] as? String ?? UUID().uuidString
+            guard !score.motifs.contains(where: { $0.id == id }) else { throw Failure("Duplicate sketch \(id)") }
+            try reserve(sketch.notes.count)
+            let copy = sketch.duplicate(id: id, name: data["name"] as? String)
+            score.motifs.append(copy)
+            return ["id": id, "ids": copy.notes.map(\.id)]
+        case "motif.define", "motif.set", "motif.remove", "motif.note.add", "motif.note.set", "motif.note.remove":
+            return try editMotif(name, data)
+        case "spot.add", "spot.set", "spot.remove":
+            return try editSpot(name, data)
+        case "passage.add", "passage.set", "passage.remove":
+            return try editPassage(name, data)
         case "motif.place":
             return try place(data)
         default:
             throw Failure("Unknown operation \(name)")
         }
+    }
+
+    private func selectedNotes(_ data: JSON, on track: Track) throws -> [Int] {
+        if let bars = data["bars"] as? String {
+            let range = try Selection.barRange(bars, in: score)
+            let indices = track.notes.indices.filter { range.contains(track.notes[$0].start) }
+            guard !indices.isEmpty else {
+                throw Failure("No notes start in bars \(bars) on \(track.id).", code: "not_found").located(at: "bars")
+            }
+            return indices
+        }
+        let ids: [String]
+        if let passage = data["passage"] as? String {
+            guard let link = score.passages.first(where: { $0.id == passage && $0.trackID == track.id }) else {
+                throw Failure("Unknown passage \(passage) on \(track.id).", code: "not_found").located(at: "passage")
+            }
+            ids = link.noteIDs
+        } else {
+            ids = try data.required("noteIDs")
+        }
+        var wanted = Set(ids)
+        guard wanted.count == ids.count else { throw Failure("Select each note ID once.").located(at: "noteIDs") }
+        let indices = track.notes.indices.filter { wanted.remove(track.notes[$0].id) != nil }
+        if let missing = ids.firstIndex(where: wanted.contains) {
+            let location = data["passage"] == nil ? "noteIDs[\(missing)]" : "passage"
+            throw Failure("Unknown note \(ids[missing]) on \(track.id).", code: "not_found").located(at: location)
+        }
+        return indices
+    }
+
+    private mutating func editSelection(_ name: String, _ data: JSON) throws -> JSON {
+        let index = try trackIndex(data, key: "track")
+        let track = score.tracks[index]
+        let indices = try selectedNotes(data, on: track)
+        if name == "loop.selection" || name == "notes.duplicate" {
+            let notes = indices.map { track.notes[$0] }
+            guard let start = notes.map(\.start).min(), let end = notes.map({ $0.start + $0.duration }).max() else {
+                throw Failure("Select at least one note.")
+            }
+            if name == "loop.selection" {
+                score.loopStart = start
+                score.loopEnd = end
+                score.loopEnabled = true
+                return score.loopSummary
+            }
+            let target = try data["target"] == nil ? index : trackIndex(data, key: "target")
+            let tick = try data["start"] == nil ? end : data.position("start", in: score)
+            guard tick <= score.lengthTicks - (end - start) else {
+                throw Failure("Move the first copied attack earlier or extend the score.",
+                              details: ["maxStart": score.lengthTicks - (end - start)]).located(at: "start")
+            }
+            try reserve(notes.count)
+            let transpose = data["transpose"] as? Int ?? 0
+            var copy = Track(notes: notes)
+            for i in copy.notes.indices {
+                let pitch = copy.notes[i].pitch + transpose
+                guard (0...127).contains(pitch) else {
+                    throw Failure("Transposition puts note \(notes[i].id) outside MIDI range.",
+                                  details: ["noteID": notes[i].id]).located(at: "transpose")
+                }
+                copy.notes[i].pitch = pitch
+                copy.notes[i].start += tick - start
+                copy.notes[i].id = UUID().uuidString
+            }
+            copy.clearBrokenTies()
+            score.tracks[target].notes.append(contentsOf: copy.notes)
+            return ["ids": copy.notes.map(\.id), "track": score.tracks[target].id, "start": tick, "count": notes.count]
+        }
+        if name == "motif.capture" {
+            let id = data["id"] as? String ?? UUID().uuidString
+            guard !score.motifs.contains(where: { $0.id == id }) else { throw Failure("Duplicate sketch \(id)") }
+            try reserve(indices.count)
+            guard let result = score.capture(indices.map { track.notes[$0] }, on: track, id: id,
+                                             name: data["name"] as? String, text: data["text"] as? String ?? "") else {
+                throw Failure("Select notes to capture.")
+            }
+            score.motifs.append(result.sketch)
+            score.passages.append(result.passage)
+            return ["id": id, "ids": result.sketch.notes.map(\.id), "passageID": result.passage.id]
+        }
+        let ids = indices.map { track.notes[$0].id }
+        if name == "notes.remove" {
+            let selected = Set(ids)
+            score.tracks[index].notes.removeAll { selected.contains($0.id) }
+        } else {
+            guard data.keys.contains(where: { !["op", "track", "bars", "passage", "noteIDs"].contains($0) }) else {
+                throw Failure("Supply a change such as velocity, transpose or shift.")
+            }
+            let transpose = data["transpose"] as? Int ?? 0
+            let shift = data["shift"] as? Int ?? 0
+            if data["velocity"] != nil, data["velocityDelta"] != nil {
+                throw Failure("Choose velocity or velocityDelta.").located(at: "velocityDelta")
+            }
+            let delta = data["velocityDelta"] as? Int ?? 0
+            let sound = track.currentSound
+            var notes = track.notes
+            for i in indices {
+                var note = notes[i]
+                note.pitch += transpose
+                note.start += shift
+                note.velocity += delta
+                do {
+                    guard (0...127).contains(note.pitch) else {
+                        throw Failure("Transposition puts note \(note.id) outside MIDI range.").located(at: "transpose")
+                    }
+                    guard (0..<score.lengthTicks).contains(note.start) else {
+                        throw Failure("Shift puts note \(note.id) outside the score.").located(at: "shift")
+                    }
+                    guard (1...127).contains(note.velocity) else {
+                        throw Failure("Velocity \(note.velocity) on note \(note.id) is outside 1...127.").located(at: "velocityDelta")
+                    }
+                    notes[i] = try data.note(in: score, updating: note, sound: sound)
+                    if data["playbackTechnique"] is String { assignedOverrides.insert(note.id) }
+                } catch var failure as Failure {
+                    failure.details["noteID"] = note.id
+                    throw failure
+                }
+            }
+            score.tracks[index].notes = notes
+        }
+        return ["ids": ids, "count": ids.count]
+    }
+
+    private mutating func editEffect(_ operation: String, _ data: JSON) throws -> JSON {
+        func apply(to effects: inout [Plugin]) throws -> JSON {
+            let index = data["index"] as? Int ?? effects.count
+            let upper = operation == "effect.add" ? effects.count : effects.count - 1
+            guard index >= 0, index <= upper else {
+                throw Failure("Invalid insert index \(index). This channel has \(effects.count) inserts.",
+                              details: ["effectCount": effects.count]).located(at: "index")
+            }
+            var result: JSON = ["index": index]
+            switch operation {
+            case "effect.add":
+                let component: JSON = try data.required("plugin")
+                let plugin: Plugin
+                do { plugin = try component.plugin(instrument: false) }
+                catch let failure as Failure { throw failure.located(at: "plugin") }
+                effects.insert(plugin, at: index)
+                result["effect"] = Canto.component(plugin)
+            case "effect.set":
+                effects[index].bypass = try data.required("bypass")
+                result["effect"] = Canto.component(effects[index])
+            case "effect.move":
+                let destination: Int = try data.required("to")
+                guard effects.indices.contains(destination) else {
+                    throw Failure("Choose a destination in 0...\(effects.count - 1).").located(at: "to")
+                }
+                let plugin = effects.remove(at: index)
+                effects.insert(plugin, at: destination)
+                result["to"] = destination
+                result["effect"] = Canto.component(plugin)
+            case "effect.remove":
+                result["effect"] = Canto.component(effects.remove(at: index))
+            default: throw Failure("Unknown insert action \(operation)")
+            }
+            result["track"] = data["track"]
+            result["aux"] = data["aux"]
+            return result
+        }
+        if let id = data["aux"] as? String {
+            guard let index = score.auxes.firstIndex(where: { $0.id == id }) else {
+                throw Failure("Unknown aux channel \(id)", code: "not_found").located(at: "aux")
+            }
+            return try apply(to: &score.auxes[index].effects)
+        }
+        let index = try trackIndex(data, key: "track")
+        return try apply(to: &score.tracks[index].effects)
     }
 
     private mutating func editAux(_ operation: String, _ data: JSON) throws -> JSON {
@@ -490,32 +676,58 @@ struct Editor {
         if values.isEmpty && count == score.tracks[index].controls.count {
             throw Failure("No CC \(number) at \(start)", code: "not_found")
         }
+        let replaced = count - score.tracks[index].controls.count
         score.tracks[index].controls.append(contentsOf: values)
         score.tracks[index].controls.sort { ($0.tick, $0.number) < ($1.tick, $1.number) }
-        return ["points": values.count, "start": start, "end": end]
+        var result: JSON = ["track": score.tracks[index].id, "number": number, "points": values.count,
+                            "replacedPoints": replaced, "start": start, "end": end]
+        if ramp {
+            result["from"] = values.first?.value
+            result["to"] = values.last?.value
+            result["step"] = data["step"] as? Int ?? 120
+        } else {
+            result["value"] = values.first?.value
+        }
+        return result
     }
 
     private mutating func place(_ data: JSON) throws -> JSON {
         let index = try trackIndex(data, key: "track")
         let id: String = try data.required("id")
-        guard let motif = score.motifs.first(where: { $0.id == id }), !motif.notes.isEmpty else {
-            throw Failure("Unknown or empty motif \(id)", code: "not_found")
+        guard let motif = score.motifs.first(where: { $0.id == id }) else {
+            throw Failure("Unknown motif \(id)", code: "not_found")
         }
-        let start = try data.position("start", in: score)
+        guard !motif.notes.isEmpty else { throw Failure("Sketch \(id) has no notes. Use motif.note.add first.") }
         let transform = try MotifTransform(
             transpose: data["transpose"] as? Int ?? 0, stretch: data.number("stretch") ?? 1,
             retrograde: data["retrograde"] as? Bool ?? false, invertAround: data["invertAround"] as? Int,
             velocity: data.velocity()
         )
+        let spot = try linkedSpot(data["spot"] as? String)
+        let start: Int
+        if let noteID = data["alignNote"] as? String {
+            guard let spot, data["start"] == nil else { throw Failure("Use alignNote with spot and omit start.") }
+            guard let note = try transform.transformed(motif).first(where: { $0.id == noteID }) else {
+                throw Failure("Unknown note \(noteID) in sketch \(id)", code: "not_found")
+            }
+            start = spot.start(in: score) - note.start
+            guard start >= 0 else { throw Failure("This pickup needs \(-start) more ticks before the spot.") }
+        } else if data["start"] != nil {
+            start = try data.position("start", in: score)
+        } else if let spot {
+            start = spot.start(in: score)
+        } else {
+            throw Failure("Place the sketch at start or specify a spot ID.")
+        }
         let count = data["count"] as? Int ?? 1
         try reserve(motif.notes.count * count)
         let first = score.tracks[index].notes.count
         var notes = try score.placeMotif(id, on: score.tracks[index].id, at: start, transform: transform,
-                                         count: count, interval: data["interval"] as? Int)
+                                         count: count, interval: data["interval"] as? Int, spotID: spot?.id)
         if transform.retrograde {
             notes.sort(by: Selection.noteOrder)
             score.tracks[index].notes.replaceSubrange(first..., with: notes)
         }
-        return ["ids": notes.map(\.id)]
+        return ["ids": notes.map(\.id), "start": start, "passageIDs": score.passages.suffix(count).map(\.id)]
     }
 }

@@ -423,9 +423,6 @@ private struct StatusStrip: View {
             } else if w.stepSource == .keyboard {
                 Text("Step   C\(w.stepOctave)").foregroundStyle(Color.studioAccent)
                 Text("A W S E D F T G Y H U J K     Z / X   Octave     R   Rest     Esc   Exit")
-            } else if case .midi(let device) = w.stepSource {
-                Text("Step   \(device.name)").foregroundStyle(Color.studioAccent)
-                Text("Release notes to advance     Esc   Exit")
             } else if w.panel == .score && w.selectedTrack == nil {
                 Button("Add a part to start writing", action: w.addTrack)
             } else if w.panel == .score && w.entryTick == w.score.lengthTicks && w.tool == .pencil {

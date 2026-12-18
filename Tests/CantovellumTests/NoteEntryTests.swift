@@ -5,6 +5,69 @@ import XCTest
 
 final class NoteEntryTests: XCTestCase {
     @MainActor
+    func testTripletEntryAndLengthModifiersKeepGridIndependent() async throws {
+        let w = Workspace(score: Score(bars: 2, tracks: [Track()]))
+        defer { w.conductor.stop() }
+        w.setLength(240)
+        w.snap = 120
+        w.toggleTriplet()
+        XCTAssertTrue(w.isTriplet)
+        XCTAssertEqual(w.duration, 160)
+        XCTAssertEqual(w.snap, 120)
+        for letter in ["c", "d", "e"] { w.stepLetter(letter, shift: false) }
+        let notes = try XCTUnwrap(w.selectedTrack).notes
+        XCTAssertEqual(notes.map(\.start), [0, 160, 320])
+        XCTAssertEqual(notes.map(\.duration), [160, 160, 160])
+        XCTAssertEqual(w.entryTick, 480)
+        w.toggleDot()
+        XCTAssertTrue(w.isDotted)
+        XCTAssertFalse(w.isTriplet)
+        XCTAssertEqual(w.duration, 360)
+        w.toggleTriplet()
+        XCTAssertEqual(w.duration, 160)
+        w.toggleTriplet()
+        XCTAssertEqual(w.duration, 240)
+        w.setLength(1920)
+        XCTAssertFalse(w.canToggleTriplet)
+        w.toggleTriplet()
+        XCTAssertEqual(w.duration, 1920)
+        XCTAssertEqual(w.snap, 120)
+        for base in Workspace.noteLengths.dropFirst() {
+            w.setLength(base)
+            w.toggleTriplet()
+            let spacing = try XCTUnwrap(Workspace.gridLengths.first { $0.0 == w.duration })
+            XCTAssertTrue(spacing.1.hasSuffix(" T"))
+            w.snap = spacing.0
+            XCTAssertEqual(w.snapped(2 * spacing.0 + 1), 2 * spacing.0)
+        }
+        try w.score.validate()
+    }
+
+    @MainActor
+    func testTripletCorrectionsOnlyChangeSelectedNotesAndSupportUndo() async throws {
+        let part = Track(notes: [Note(start: 0, duration: 480), Note(start: 480, duration: 480)])
+        let w = Workspace(score: Score(tracks: [part]))
+        defer { w.conductor.stop() }
+        w.setLength(120)
+        w.selectNote(part.notes[0].id, trackID: part.id)
+        w.exitTool()
+        XCTAssertTrue(w.correcting)
+        w.toggleTriplet()
+        XCTAssertEqual(w.selectedTrack?.notes.map(\.duration), [320, 480])
+        XCTAssertTrue(w.isTriplet)
+        XCTAssertEqual(w.duration, 120)
+        w.undo()
+        XCTAssertEqual(w.selectedTrack, part)
+        w.redo()
+        w.selectedNoteIDs = Set(part.notes.map(\.id))
+        XCTAssertFalse(w.canToggleTriplet)
+        XCTAssertFalse(w.canToggleDot)
+        w.toggleTriplet()
+        XCTAssertEqual(w.selectedTrack?.notes.map(\.duration), [320, 480])
+        try w.score.validate()
+    }
+
+    @MainActor
     func testPaletteMarksApplyToKeyboardAndChordEntryUntilCleared() async throws {
         let w = Workspace(score: Score(bars: 2, tracks: [Track()]), sounds: SoundStore { SoundLibrary() })
         defer { w.conductor.stop() }
@@ -122,7 +185,7 @@ final class NoteEntryTests: XCTestCase {
     }
 
     @MainActor
-    func testInspectorNoteUsesCaretAndHonorsCancel() async throws {
+    func testAddNoteAtCaretHonorsCancel() async throws {
         let w = Workspace()
         defer { w.conductor.stop() }
         let original = w.score

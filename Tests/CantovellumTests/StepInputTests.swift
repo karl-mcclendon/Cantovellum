@@ -1,37 +1,93 @@
 import AppKit
-import CoreMIDI
 import ScoreCore
 import XCTest
 @testable import Cantovellum
 
 final class StepInputTests: XCTestCase {
-    func testCoreMIDINoteEvents() throws {
-        var list = MIDIEventList()
-        let initial = MIDIEventListInit(&list, ._1_0)
-        let messages: [UInt32] = [
-            MIDI1UPControlChange(0, 0, 11, 80),
-            MIDI1UPNoteOn(0, 0, 60, 99),
-            MIDI1UPNoteOn(0, 1, 60, 70),
-            MIDI1UPNoteOff(0, 0, 60, 30),
-            MIDI1UPNoteOn(0, 1, 60, 0)
-        ]
-        XCTAssertNotNil(MIDIEventListAdd(&list, MemoryLayout<MIDIEventList>.size, initial, 0, messages.count, messages))
-        let events = StepMessage.decode(&list)
-        XCTAssertEqual(events.map(\.velocity), [99, 70, 0, 0])
-        XCTAssertEqual(events.map(\.key), [60, 188, 60, 188])
-        var chord = StepChord()
-        for event in events.dropLast() { XCTAssertNil(chord.process(event)) }
-        XCTAssertEqual(chord.process(try XCTUnwrap(events.last)), [60: 70])
-        XCTAssertTrue(chord.isEmpty)
+    @MainActor
+    func testStepKeysSpanOneChromaticOctave() async {
+        let w = Workspace(score: .empty())
+        w.setStepSource(.keyboard)
+        XCTAssertEqual(Workspace.stepKeys, ["a", "w", "s", "e", "d", "f", "t", "g", "y", "h", "u", "j", "k"])
+        XCTAssertEqual(Workspace.stepKeys.indices.map { w.stepPitch($0) }, Array(60...72))
+        XCTAssertTrue(w.handleStepKey("x", down: true, repeating: true))
+        XCTAssertEqual(w.stepOctave, 4)
+        for _ in 0..<12 { XCTAssertTrue(w.handleStepKey("z", down: true, repeating: false)) }
+        XCTAssertEqual(w.stepPitch(0), 0)
+        for _ in 0..<12 { XCTAssertTrue(w.handleStepKey("x", down: true, repeating: false)) }
+        XCTAssertEqual(w.stepPitch(12), 120)
+        XCTAssertFalse(w.handleStepKey("n", down: true, repeating: false))
     }
 
-    func testChordCommitsOnLastRelease() {
-        var entry = StepChord()
-        XCTAssertNil(entry.process(StepMessage(key: 0, pitch: 60, velocity: 87)))
-        XCTAssertNil(entry.process(StepMessage(key: 4, pitch: 64, velocity: 95)))
-        XCTAssertNil(entry.process(StepMessage(key: 0, pitch: 60, velocity: 0)))
-        XCTAssertEqual(entry.process(StepMessage(key: 4, pitch: 64, velocity: 0)), [60: 87, 64: 95])
-        XCTAssertNil(entry.process(StepMessage(key: 4, pitch: 64, velocity: 0)))
+    @MainActor
+    func testChordKeepsOriginalPitchesAcrossOctaveChangeUntilLastRelease() async {
+        let w = Workspace(score: .empty())
+        defer { w.conductor.stop() }
+        w.setStepSource(.keyboard)
+        XCTAssertTrue(w.handleStepKey("a", down: true, repeating: false))
+        XCTAssertTrue(w.stepChord.isHeld(0))
+        XCTAssertTrue(w.handleStepKey("x", down: true, repeating: false))
+        XCTAssertTrue(w.handleStepKey("a", down: true, repeating: true))
+        XCTAssertTrue(w.handleStepKey("d", down: true, repeating: false))
+        XCTAssertTrue(w.handleStepKey("a", down: false, repeating: false))
+        XCTAssertFalse(w.stepChord.isHeld(0))
+        XCTAssertTrue(w.stepChord.isHeld(4))
+        XCTAssertEqual(w.entryTick, 0)
+        XCTAssertTrue(w.handleStepKey("d", down: false, repeating: false))
+        XCTAssertTrue(w.stepChord.isEmpty)
+        XCTAssertEqual(w.selectedNotes.map(\.pitch), [60, 76])
+        XCTAssertTrue(w.handleStepKey("d", down: false, repeating: false))
+        XCTAssertEqual(w.entryTick, w.duration)
+    }
+
+    @MainActor
+    func testVirtualStepKeysShareKeyboardChordAndCaret() async {
+        let w = Workspace(score: .empty())
+        defer { w.conductor.stop() }
+        w.chooseTool(.pencil)
+        w.tapStepKey(1)
+        w.setStepSource(.keyboard)
+        w.tapStepKey(-1)
+        w.tapStepKey(13)
+        XCTAssertEqual(w.entryTick, 0)
+        w.tapStepKey(1)
+        XCTAssertEqual(w.selectedNotes.map(\.pitch), [61])
+        XCTAssertEqual(w.playhead, w.duration)
+        XCTAssertTrue(w.handleStepKey("s", down: true, repeating: false))
+        w.tapStepKey(2)
+        w.tapStepKey(9)
+        XCTAssertTrue(w.stepChord.isHeld(2))
+        XCTAssertFalse(w.stepChord.isHeld(9))
+        XCTAssertEqual(w.entryTick, w.duration)
+        XCTAssertTrue(w.handleStepKey("s", down: false, repeating: false))
+        XCTAssertEqual(w.selectedNotes.map(\.pitch), [62, 69])
+        XCTAssertEqual(w.playhead, w.duration * 2)
+    }
+
+    @MainActor
+    func testSeekAndLeavingStepCancelHeldNotes() async {
+        let w = Workspace(score: .empty())
+        defer { w.conductor.stop() }
+        w.chooseTool(.pencil)
+        w.setStepSource(.keyboard)
+        XCTAssertTrue(w.handleStepKey("a", down: true, repeating: false))
+        w.seek(to: 960)
+        XCTAssertTrue(w.stepChord.isEmpty)
+        XCTAssertTrue(w.handleStepKey("a", down: false, repeating: false))
+        XCTAssertTrue(w.handleStepKey("s", down: true, repeating: false))
+        w.chooseTool(.pencil)
+        XCTAssertEqual(w.stepSource, .off)
+        XCTAssertEqual(w.tool, .pencil)
+        XCTAssertTrue(w.stepChord.isEmpty)
+        w.toggleStep()
+        XCTAssertTrue(w.handleStepKey("d", down: true, repeating: false))
+        w.toggleStep()
+        XCTAssertEqual(w.stepSource, .off)
+        XCTAssertEqual(w.tool, .pointer)
+        XCTAssertTrue(w.stepChord.isEmpty)
+        XCTAssertFalse(w.handleStepKey("d", down: false, repeating: false))
+        XCTAssertEqual(w.entryTick, 960)
+        XCTAssertFalse(w.isDirty)
     }
 
     @MainActor

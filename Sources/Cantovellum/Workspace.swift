@@ -110,10 +110,7 @@ final class Workspace: ObservableObject {
     var canPresentSheet: Bool { loadingProgress == nil && !showSettings && !showComposition && !editingSound }
     @Published var stepSource = StepSource.off
     @Published var stepOctave = 4
-    var stepSession = UUID()
-    var stepChord = StepChord()
-    var stepConnection: StepConnection?
-    var stepInputFocused: () -> Bool = { false }
+    @Published var stepChord = StepChord()
     @Published private var editorInspector = true
     @Published private var mixerInspector = false
     @Published var mixerAuxID: String?

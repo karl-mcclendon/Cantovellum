@@ -49,6 +49,24 @@ struct EntryConflict {
 extension Workspace {
     static let noteLengths = [1920, 960, 480, 240, 120, 60]
     static let noteLabels = ["Whole", "Half", "Quarter", "Eighth", "16th", "32nd"]
+    static let gridLengths = [(1920, "1/1"), (960, "1/2"), (480, "1/4"), (240, "1/8"), (120, "1/16"),
+                              (60, "1/32"), (640, "1/2 T"), (320, "1/4 T"), (160, "1/8 T"),
+                              (80, "1/16 T"), (40, "1/32 T")]
+
+    var showsWriteToolbox: Bool {
+        panel == .score && selectedTrack != nil && (tool == .pencil || stepSource == .keyboard)
+    }
+
+    var upcomingMarkings: String {
+        guard let first = nextMarks.first else { return "" }
+        return nextMarks.count == 1 ? first.title : "\(first.title) +\(nextMarks.count - 1)"
+    }
+
+    func exitTool() {
+        if tool == .pointer && stepSource == .off { selectedNoteIDs = [] }
+        restSelected = false
+        chooseTool(.pointer)
+    }
 
     static func durationName(_ ticks: Int) -> String {
         for (i, length) in noteLengths.enumerated() {
@@ -65,6 +83,18 @@ extension Workspace {
         let lengths = Set(selectedNotes.map(\.duration))
         return lengths.count == 1 ? lengths.first : nil
     }
+
+    var paletteRhythm: StaffRhythm? {
+        guard let ticks = shownDuration else { return nil }
+        return StaffRhythm.values.first {
+            $0.ticks == ticks && $0.dots <= 1 && Self.noteLengths.indices.contains($0.power)
+        }
+    }
+
+    var isDotted: Bool { paletteRhythm?.dots == 1 }
+    var isTriplet: Bool { paletteRhythm?.triplet == true }
+    var canToggleDot: Bool { paletteRhythm != nil }
+    var canToggleTriplet: Bool { (paletteRhythm?.power ?? 0) > 0 }
 
     func togglePaletteMark(_ mark: Articulation) {
         if correcting {
@@ -90,9 +120,15 @@ extension Workspace {
     }
 
     func toggleDot() {
-        guard let value = shownDuration else { return }
-        if Self.noteLengths.contains(value) { setLength(value * 3 / 2) }
-        else if let base = Self.noteLengths.first(where: { $0 * 3 / 2 == value }) { setLength(base) }
+        guard let rhythm = paletteRhythm else { return }
+        let base = Self.noteLengths[rhythm.power]
+        setLength(rhythm.dots == 1 ? base : base * 3 / 2)
+    }
+
+    func toggleTriplet() {
+        guard let rhythm = paletteRhythm, rhythm.power > 0 else { return }
+        let base = Self.noteLengths[rhythm.power]
+        setLength(rhythm.triplet ? base : base * 2 / 3)
     }
 
     func setAccidental(_ value: Int) {
@@ -120,7 +156,8 @@ extension Workspace {
     func placeCaret(at tick: Int) {
         entryTick = min(max(0, tick), score.lengthTicks)
         selectedNoteIDs = []
-        restSelected = tool == .pointer
+        restSelected = tool == .pointer && stepSource == .off
+        if stepSource == .keyboard { seek(to: entryTick) }
     }
 
     func stepLetter(_ letter: String, shift: Bool) {
@@ -138,7 +175,7 @@ extension Workspace {
         let ref = previous.map { key.step($0) } ?? middle
         let step = i + Int((Double(ref - i) / 7).rounded()) * 7
         let pitch = key.naturalPitch(step) + (accidental ?? key.alteration(step))
-        guard (0...127).contains(pitch) else { showNotice("Pitch outside the MIDI range."); return }
+        guard (0...127).contains(pitch) else { showNotice("Pitch outside the supported range of C−1 to G9."); return }
         let add = chord || shift
         let tick = add ? selectedNotes.first?.start ?? entryTick : entryTick
         write([pitch: 96], at: tick, length: duration, adding: add,

@@ -38,11 +38,6 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
                                   backing: .buffered, defer: false)
         self.window = window
         window.workspace = workspace
-        workspace.stepInputFocused = { [weak window] in
-            guard let window else { return false }
-            return NSApp.isActive && window.isKeyWindow && window.attachedSheet == nil
-                && !window.isEditingText && NSApp.modalWindow == nil && window.workspace?.loadingProgress == nil
-        }
         window.delegate = self
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua)

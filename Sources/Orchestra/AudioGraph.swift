@@ -1,6 +1,8 @@
 import AVFoundation
 import ScoreCore
 
+private let samplerLifecycleLock = NSLock()
+
 private final class AudioUnitOwner {
     private final class Storage: @unchecked Sendable {
         var unit: AVAudioUnit?
@@ -58,8 +60,10 @@ actor UnitRack {
         let owner = AudioUnitOwner(sampler)
         let bank = URL(fileURLWithPath: "/System/Library/Components/CoreAudio.component/Contents/Resources/gs_instruments.dls")
         let bankMSB = key.drums ? kAUSampler_DefaultPercussionBankMSB : kAUSampler_DefaultMelodicBankMSB
-        try sampler.loadSoundBankInstrument(at: bank, program: UInt8(key.drums ? 0 : key.program),
-                                            bankMSB: UInt8(bankMSB), bankLSB: 0)
+        try samplerLifecycleLock.withLock {
+            try sampler.loadSoundBankInstrument(at: bank, program: UInt8(key.drums ? 0 : key.program),
+                                                bankMSB: UInt8(bankMSB), bankLSB: 0)
+        }
         samplers[key] = owner
         return sampler
     }
@@ -399,11 +403,11 @@ final class AudioGraph {
             if let postPan { probes[track.id] = MixerProbe(postPan) }
         }
         mix(score)
-        try engine.start()
+        try samplerLifecycleLock.withLock { try engine.start() }
     }
 
     deinit {
-        engine.stop()
+        samplerLifecycleLock.withLock { engine.stop() }
         probes.removeAll()
         for owner in plugins {
             owner.unit.reset()

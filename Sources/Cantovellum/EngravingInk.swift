@@ -129,9 +129,8 @@ struct StaffInk {
         }
     }
 
-    func clef(_ clef: Clef, x: CGFloat, y: CGFloat) {
+    func clef(_ clef: Clef, x: CGFloat, y: CGFloat, ink: NSColor = .scoreInk) {
         let s = space
-        let ink = NSColor.scoreInk
         switch clef {
         case .treble:
             if symbol("𝄞", x: x, y: y - 0.25*s, height: s * 7.1, ink: ink) { return }

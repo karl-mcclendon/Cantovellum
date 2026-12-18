@@ -107,6 +107,19 @@ struct StaffColumn {
         let continuing = previous.flatMap { $0.tick + $0.value.ticks == tick ? $0.marks : nil }
         markings = StaffMarkings(marks, direction: direction, continuing: continuing ?? [])
     }
+
+    func forEachSymbol(middle: Int, up: Bool, _ draw: (StaffMarkings.Symbol, Articulation, CGFloat) -> Void) {
+        guard !markings.symbols.isEmpty else { return }
+        let step = up ? middle - low : high - middle
+        var distance = CGFloat(step) * 0.5 + (step.isMultiple(of: 2) ? 1.5 : 1)
+        for symbol in StaffMarkings.Symbol.allCases {
+            guard let mark = markings.symbols[symbol] else { continue }
+            if symbol != .dot && symbol != .tenuto { distance = max(3, distance) }
+            if symbol == .snap { distance += 0.22 }
+            draw(symbol, mark, up ? distance : -distance)
+            distance += symbol.advance
+        }
+    }
 }
 
 struct StaffSlur {
@@ -146,11 +159,21 @@ struct StaffMeasure {
         while start < columns.count {
             var end = start + 1
             let first = columns[start]
-            if first.value.flags > 0 {
+            if first.value.triplet {
+                let ticks = first.value.ticks
+                let span = ticks * 3
+                while end < columns.count, end - start < 3 {
+                    let next = columns[end]
+                    guard next.value.triplet, next.value.ticks == ticks,
+                          columns[end-1].tick + ticks == next.tick else { break }
+                    if groupTicks.isMultiple(of: span), next.tick.isMultiple(of: span) { break }
+                    end += 1
+                }
+            } else if first.value.flags > 0 {
                 while end < columns.count {
                     let next = columns[end]
                     let last = columns[end-1]
-                    guard next.value.flags > 0,
+                    guard next.value.flags > 0, !next.value.triplet,
                           next.tick / groupTicks == first.tick / groupTicks,
                           last.tick + last.value.ticks == next.tick else { break }
                     end += 1
@@ -167,7 +190,8 @@ struct StemGroup {
     let up: Bool
     let length: CGFloat
     let flagDepth: CGFloat
-    let extent: CGFloat
+    let beamRise: CGFloat
+    let pianoExtent: CGFloat
 
     init(_ columns: ArraySlice<StaffColumn>, middle: Int) {
         self.columns = columns
@@ -181,9 +205,86 @@ struct StemGroup {
             flagDepth = columns.count > 1 ? 0.52 + 0.79 * extra : 2.74 + 0.72 * extra
         } else { flagDepth = 0 }
         length = 3.48 + max(0.55 * CGFloat(max(0, flags - 2)), flagDepth)
+        let first = columns[columns.startIndex], last = columns[columns.endIndex - 1]
+        let steps = up ? first.high - last.high : first.low - last.low
+        beamRise = max(-0.95, min(0.95, CGFloat(steps) * 0.175))
         let slope = columns.count > 1 ? min(0.95, CGFloat(high - low) * 0.175) : 0
-        let triplet: CGFloat = columns.first?.value.triplet == true ? 1.8 : 0
-        extent = max(0, CGFloat(up ? high - middle : middle - low) / 2 + length) + slope + triplet
+        let triplet: CGFloat = first.value.triplet ? 1.8 : 0
+        pianoExtent = max(0, CGFloat(up ? high - middle : middle - low) / 2 + length) + slope + triplet
+    }
+
+    func scoreExtent(middle: Int) -> CGFloat {
+        var reach = abs(beamRise)
+        for i in columns.indices {
+            let edge = up ? columns[i].high - middle : middle - columns[i].low
+            let interior = i > columns.startIndex && i < columns.endIndex - 1
+            reach = max(reach, CGFloat(edge) * 0.5 + length + (interior ? abs(beamRise) : 0))
+        }
+        return columns.first?.value.triplet == true ? max(2, reach) + 1.8 : reach
+    }
+}
+
+private struct ScoreStaffSpacing {
+    static let gripClearance: CGFloat = 7.5
+    let above: CGFloat
+    let below: CGFloat
+    let dynamics: CGFloat
+
+    init(measures: [Int: StaffMeasure], slurs: [StaffSlur], middle: Int, grid: StaffGeometry) {
+        var top: CGFloat = 3.8
+        var bottom: CGFloat = 3.35
+        var baseline: CGFloat = 3.45
+        let radius = grid.ticksForDynamic
+        let dynamicTicks = measures.mapValues { measure in
+            measure.columns.compactMap { column in
+                column.dynamic != nil || column.marks.contains(.sforzando) ? column.tick : nil
+            }
+        }
+        func includeDepth(_ depth: CGFloat, from first: Int, to last: Int) {
+            bottom = max(bottom, depth)
+            guard depth + 1.15 > baseline else { return }
+            let range = (first - radius)...(last + radius)
+            for bar in max(0, range.lowerBound / grid.barTicks)...(range.upperBound / grid.barTicks) {
+                if dynamicTicks[bar]?.contains(where: range.contains) == true {
+                    baseline = depth + 1.15
+                    return
+                }
+            }
+        }
+        for span in slurs {
+            let upper = span.high + span.low >= 2 * middle
+            let edge = max(2, CGFloat(upper ? span.high - middle : middle - span.low) * 0.5)
+            let ends = upper ? span.startHigh + span.endHigh - 2 * middle : 2 * middle - span.startLow - span.endLow
+            let reach = edge + span.clearance + max(2.1, 2.45 - (edge - CGFloat(ends) * 0.25) * 0.23)
+            if upper { top = max(top, reach) }
+            else { includeDepth(reach, from: span.first, to: span.last) }
+        }
+        for measure in measures.values {
+            measure.forEachGroup(middle: middle, groupTicks: grid.groupTicks) { group in
+                guard let first = group.columns.first, let last = group.columns.last else { return }
+                if first.value.power > 0 {
+                    let extent = group.scoreExtent(middle: middle) + 0.1
+                    if group.up { top = max(top, extent) }
+                    else { includeDepth(extent, from: first.tick, to: last.tick) }
+                }
+                for column in group.columns {
+                    let accidental = column.heads.contains { $0.accidental != nil }
+                    let tied = column.heads.contains(where: \.tied)
+                    let clearance: CGFloat = column.approach ? 1.75 : accidental ? 1.6 : tied ? 1.3 : 0.85
+                    top = max(top, CGFloat(column.high - middle) * 0.5 + clearance)
+                    var depth = CGFloat(middle - column.low) * 0.5 + clearance
+                    column.forEachSymbol(middle: middle, up: group.up) { symbol, _, offset in
+                        let reach: CGFloat = symbol == .tenuto ? 0.15 : symbol == .dot ? 0.25 : symbol.advance / 2
+                        top = max(top, reach - offset)
+                        depth = max(depth, reach + offset)
+                    }
+                    includeDepth(depth, from: column.tick, to: column.tick)
+                }
+            }
+        }
+        above = top + 0.4
+        dynamics = baseline
+        below = measures.isEmpty ? bottom : max(bottom, baseline + 1)
     }
 }
 
@@ -193,6 +294,7 @@ struct EngravedPart {
     let slurs: [StaffSlur]
     private let highSpace: CGFloat
     private let lowSpace: CGFloat
+    private let scoreDepth: CGFloat?
     private let directionSpace: CGFloat
     private(set) var top: CGFloat = 0
     private(set) var directionY: CGFloat = 0
@@ -200,8 +302,8 @@ struct EngravedPart {
     private(set) var bottom: CGFloat = 0
     private(set) var dynamicsY: CGFloat = 0
 
-    func height(padding: CGFloat) -> CGFloat {
-        above(padding) + below(padding) + tail(padding)
+    func staffSpaces(padding: CGFloat) -> CGFloat {
+        above(padding) + (scoreDepth ?? (below(padding) + tail(padding)))
     }
 
     private func above(_ padding: CGFloat) -> CGFloat { highSpace + directionSpace + padding * 1.55 }
@@ -210,12 +312,13 @@ struct EngravedPart {
 
     private func tail(_ padding: CGFloat) -> CGFloat { 1.6 + padding * 0.5 }
 
-    mutating func position(at top: CGFloat, space: CGFloat, padding: CGFloat) {
+    mutating func position(at top: CGFloat, space: CGFloat, padding: CGFloat, margin: CGFloat = 0) {
         self.top = top
-        directionY = top + (directionSpace - StaffMarkings.lineHeight / 2 + padding * 0.7) * space
-        center = top + above(padding) * space
+        directionY = top + margin + (directionSpace - StaffMarkings.lineHeight / 2 + padding * 0.7) * space
+        center = top + margin + above(padding) * space
         dynamicsY = center + below(padding) * space
-        bottom = dynamicsY + max(17, tail(padding) * space)
+        if let scoreDepth { bottom = center + scoreDepth * space + ScoreStaffSpacing.gripClearance }
+        else { bottom = dynamicsY + max(17, tail(padding) * space) + margin }
     }
 
     private static func displayedTick(_ tick: Int) -> Int {
@@ -327,10 +430,10 @@ struct EngravedPart {
         var below = CGFloat(middle - low) * 0.5 + 2
         let reference = middle
         for (index, measure) in measures {
-            if measure.columns.contains(where: { !$0.marks.isEmpty || $0.direction != nil }) {
+            if geometry.piano, measure.columns.contains(where: { $0.value.triplet || !$0.marks.isEmpty || $0.direction != nil }) {
                 measure.forEachGroup(middle: middle, groupTicks: geometry.groupTicks) { group in
-                    if group.up { above = max(above, group.extent + 0.3) }
-                    else { below = max(below, group.extent + 1.3) }
+                    if group.up { above = max(above, group.pianoExtent + 0.3) }
+                    else { below = max(below, group.pianoExtent + 1.3) }
                     for col in group.columns where !col.markings.symbols.isEmpty {
                         let edge = CGFloat(group.up ? reference - col.low : col.high - reference) * 0.5
                         let extent = max(3, edge + 1.5) + col.markings.stackHeight
@@ -350,6 +453,14 @@ struct EngravedPart {
         if !explicit, span.count > 1 { spans.append(StaffSlur(span[...])) }
         slurs = spans
         self.measures = measures
+        directionSpace = CGFloat(lines) * StaffMarkings.lineHeight
+        if !geometry.piano {
+            let spacing = ScoreStaffSpacing(measures: measures, slurs: spans, middle: middle, grid: geometry)
+            highSpace = spacing.above
+            lowSpace = spacing.dynamics
+            scoreDepth = spacing.below
+            return
+        }
         for span in spans {
             if span.high + span.low >= 2 * middle {
                 above = max(above, max(2, CGFloat(span.high - middle) * 0.5) + span.clearance + 2.6)
@@ -357,9 +468,9 @@ struct EngravedPart {
                 below = max(below, max(2, CGFloat(middle - span.low) * 0.5) + span.clearance + 3.6)
             }
         }
-        directionSpace = CGFloat(lines) * StaffMarkings.lineHeight
         highSpace = above
         lowSpace = below
+        scoreDepth = nil
     }
 
     func y(_ step: Int, space: CGFloat) -> CGFloat {
@@ -372,6 +483,7 @@ struct EngravedPart {
 }
 
 struct StaffGeometry {
+    static let partHeaderWidth: CGFloat = 152
     let key: KeySignature
     let barTicks: Int
     let groupTicks: Int
@@ -380,9 +492,17 @@ struct StaffGeometry {
     let zoom: Double
     var space: CGFloat
     private let beatWidth: CGFloat
+    var ticksForDynamic: Int { Int(ceil(3.5 * space * CGFloat(barTicks) / beatWidth)) }
     private let prefixWidth: CGFloat
-    var barWidth: CGFloat { beatWidth + inset }
-    var origin: CGFloat { labelWidth + space * prefixWidth }
+    let piano: Bool
+    var viewportWidth: CGFloat = 0
+    var barWidth: CGFloat {
+        let fitted = (viewportWidth - origin - 32) / CGFloat(barCount)
+        return max(beatWidth + inset, fitted * zoom)
+    }
+    private var prefixStart: CGFloat { piano ? 7 : labelWidth }
+    var staffStart: CGFloat { prefixStart + 1.45 * space }
+    var origin: CGFloat { prefixStart + space * prefixWidth }
     let labelWidth: CGFloat
     let header: CGFloat
     var inset: CGFloat { space * 2.25 }
@@ -390,8 +510,9 @@ struct StaffGeometry {
     private var positions = [CGFloat]()
     private var compressed = [Int: [(tick: Int, x: CGFloat)]]()
 
-    init(_ score: Score, zoom: Double) {
+    init(_ score: Score, zoom: Double, piano: Bool = false) {
         key = score.keySignature
+        self.piano = piano
         self.zoom = zoom
         barTicks = max(1, score.ticksPerBar)
         beatTicks = max(1, Score.ppq * 4 / max(score.denominator, 1))
@@ -401,7 +522,7 @@ struct StaffGeometry {
         length = barCount * barTicks
         space = max(5.75, 8.2 * sqrt(zoom))
         beatWidth = max(2, CGFloat(barTicks) / CGFloat(Score.ppq)) * 51 * zoom
-        labelWidth = 188
+        labelWidth = piano ? 0 : Self.partHeaderWidth
         header = score.markers.isEmpty ? 29 : 46
         prefixWidth = 8.75 + CGFloat(abs(score.key)) * 1.12 + (score.numerator > 9 || score.denominator > 9 ? 1.1 : 0)
     }
@@ -523,34 +644,41 @@ struct EngravingLayout {
     private(set) var size: CGSize = .zero
     private var viewportHeight: CGFloat = -1
 
-    init(score: Score, zoom: Double, height: CGFloat = 0) {
-        let grid = StaffGeometry(score, zoom: zoom)
+    init(score: Score, zoom: Double, height: CGFloat = 0, width: CGFloat = 0, piano: Bool = false) {
+        let grid = StaffGeometry(score, zoom: zoom, piano: piano)
         geometry = grid
         rows = score.tracks.map { EngravedPart(track: $0, geometry: grid) }
-        fit(height: height)
+        fit(height: height, width: width)
     }
 
     @discardableResult
-    mutating func fit(height: CGFloat) -> Bool {
+    mutating func fit(height: CGFloat, width: CGFloat = 0) -> Bool {
         let viewport = floor(max(0, height))
-        guard viewport != viewportHeight else { return false }
+        let fittedWidth = geometry.piano ? floor(max(0, width)) : 0
+        let resized = geometry.viewportWidth != fittedWidth
+        guard viewport != viewportHeight || resized else { return false }
         viewportHeight = viewport
-        let compact = rows.reduce(CGFloat.zero) { $0 + $1.height(padding: 0) }
-        let normal = rows.reduce(CGFloat.zero) { $0 + $1.height(padding: 1) }
-        let available = viewport > 0 ? max(0, viewport - geometry.header - 4) : normal * 8.2
-        let padding = min(1, max(0, (available / 8.2 - compact) / max(1, normal - compact)))
-        let base = min(8.2, max(6.3, available / max(1, compact)))
+        geometry.viewportWidth = fittedWidth
+        let compact = rows.reduce(CGFloat.zero) { $0 + $1.staffSpaces(padding: 0) }
+        let normal = geometry.piano ? rows.reduce(CGFloat.zero) { $0 + $1.staffSpaces(padding: 1) } : compact
+        let grips = geometry.piano ? 0 : ScoreStaffSpacing.gripClearance * CGFloat(rows.count)
+        let available = viewport > 0 ? max(0, viewport - geometry.header - grips - 4) : normal * 8.2
+        let padding = geometry.piano ? min(1, max(0, (available / 8.2 - compact) / max(1, normal - compact))) : 0
+        let normalSpace = min(8.2, max(6.3, available / max(1, compact)))
+        let base = geometry.piano ? max(normalSpace, min(13, available / max(1, normal))) : normalSpace
         let space = max(5.75, base * sqrt(geometry.zoom))
-        if space != geometry.space || size == .zero {
+        if space != geometry.space || size == .zero || resized {
             geometry.space = space
             geometry.align(rows)
         }
+        let margin = geometry.piano ? min(2.5*space, max(0, (available - normal*space)/4)) : 0
         var top = geometry.header
         for i in rows.indices {
-            rows[i].position(at: top, space: space, padding: padding)
+            rows[i].position(at: top, space: space, padding: padding, margin: margin)
             top = rows[i].bottom
         }
-        size = CGSize(width: geometry.end + 32, height: ceil(top + 3))
+        let contentWidth = geometry.end + 12 <= fittedWidth ? fittedWidth : geometry.end + 32
+        size = CGSize(width: contentWidth, height: ceil(top + 3))
         return true
     }
 }

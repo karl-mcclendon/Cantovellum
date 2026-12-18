@@ -66,8 +66,7 @@ struct StaffMeasurePainter {
         let stemX: (StaffColumn) -> CGFloat = { grid.x($0.tick) - direction * s * 0.58 }
         let firstX = stemX(first)
         let distance = max(1, stemX(last) - firstX)
-        let dy = y(up ? last.high : last.low) - y(up ? first.high : first.low)
-        let slope = max(-0.95*s, min(0.95*s, dy * 0.35)) / distance
+        let slope = stems.beamRise * s / distance
         let bases = group.map { column in
             y(up ? column.high : column.low) + direction * s * stems.length - (stemX(column) - firstX)*slope
         }
@@ -147,7 +146,17 @@ struct StaffMeasurePainter {
         if first.value.triplet {
             let mid = (firstX + stemX(last)) * 0.5
             let pos = up ? min(row.center - 2*s, beamY(mid)) : max(row.center + 2*s, beamY(mid))
-            pen.text("3", mid, pos + direction*s, pen.serif(s*1.45, italic: true), ink)
+            let labelY = pos + direction*s
+            if group.count == 3, first.value.flags == 0 {
+                for side: CGFloat in [-1, 1] {
+                    let x = mid + side * (distance * 0.5 + s * 0.14)
+                    let gap = mid + side * s * 0.68
+                    let edge = labelY + (x - mid) * slope
+                    pen.line(x, edge - direction * s * 0.54, x, edge, ink, s * 0.11)
+                    pen.line(x, edge, gap, labelY + (gap - mid) * slope, ink, s * 0.11)
+                }
+            }
+            pen.text("3", mid, labelY, pen.serif(s*1.45, italic: true), ink)
         }
     }
 
@@ -167,18 +176,10 @@ struct StaffMeasurePainter {
             let rect = CGRect(x: x + dx - width*s/2, y: y - height*s/2, width: width*s, height: height*s)
             onMark?(rect, note, style)
         }
-        let position = up ? col.low : col.high
-        let edge = y(position)
-        var yy = edge + side * s * (abs(position - row.middle) % 2 == 0 ? 1.5 : 1)
-        for symbol in StaffMarkings.Symbol.allCases {
-            guard let mark = col.markings.symbols[symbol] else { continue }
-            if symbol != .dot && symbol != .tenuto {
-                yy = up ? max(yy, row.center + 3*s) : min(yy, row.center - 3*s)
-            }
-            if symbol == .snap { yy += side * 0.22*s }
+        col.forEachSymbol(middle: row.middle, up: up) { symbol, mark, offset in
+            let yy = row.center + offset * s
             pen.symbol(symbol, at: x, y: yy, side: side, ink: ink)
             target(mark, yy, width: 1.55, height: symbol.advance - 0.18)
-            yy += side * symbol.advance * s
         }
         for (index, label) in col.markings.directions.enumerated() {
             let top = row.directionY - CGFloat(index) * StaffMarkings.lineHeight * s

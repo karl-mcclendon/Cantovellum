@@ -188,6 +188,36 @@ final class EngravingTests: XCTestCase {
         XCTAssertNil(workspace.undoName)
     }
 
+    private func stemGroupSizes(_ lengths: [Int], from start: Int = 0,
+                                numerator: Int = 4, denominator: Int = 4) throws -> [Int] {
+        var tick = start
+        let notes = lengths.map { length in
+            defer { tick += length }
+            return Note(start: tick, duration: length)
+        }
+        let score = Score(numerator: numerator, denominator: denominator, bars: 1, tracks: [Track(notes: notes)])
+        let layout = EngravingLayout(score: score, zoom: 1)
+        let row = try XCTUnwrap(layout.rows.first)
+        let measure = try XCTUnwrap(row.measures[0])
+        var sizes = [Int]()
+        measure.forEachGroup(middle: row.middle, groupTicks: layout.geometry.groupTicks) {
+            sizes.append($0.columns.count)
+        }
+        return sizes
+    }
+
+    func testTripletsSeparateFromStraightNotesAndAdjacentTriplets() throws {
+        XCTAssertEqual(try stemGroupSizes([240, 80, 80, 80, 80, 80, 80, 240]), [1, 3, 3, 1])
+        XCTAssertEqual(try stemGroupSizes(Array(repeating: 80, count: 6)), [3, 3])
+        XCTAssertEqual(try stemGroupSizes(Array(repeating: 80, count: 5), from: 80), [2, 3])
+    }
+
+    func testTripletsPreserveLongGroupsAndCompoundMeterBeaming() throws {
+        XCTAssertEqual(try stemGroupSizes([320, 320, 320, 320, 320, 320]), [3, 3])
+        XCTAssertEqual(try stemGroupSizes([240, 160, 160, 160, 240, 240, 240], numerator: 6, denominator: 8),
+                       [1, 3, 3])
+    }
+
     func testWrittenPitchAndLengthOnAnOffbeat() throws {
         var note = Note(pitch: 65, start: 1680, duration: 720, spelling: "F4")
         note.marks = [.accent, .staccato]
@@ -230,6 +260,29 @@ final class EngravingTests: XCTestCase {
         XCTAssertEqual(row.slurs.first?.last, 1680)
         XCTAssertEqual(row.measures[0]?.columns.last?.heads.first?.tied, true)
         XCTAssertEqual(row.measures[1]?.columns.first?.heads.first?.tied, false)
+    }
+
+    func testSixPartScoreFitsWithoutCompressingTheStaves() {
+        let score = Score.demo()
+        var layout = EngravingLayout(score: score, zoom: 1, height: 522, width: 1024)
+        XCTAssertEqual(layout.rows.count, 6)
+        XCTAssertEqual(layout.geometry.labelWidth, 152)
+        XCTAssertGreaterThanOrEqual(layout.geometry.space, 6.3)
+        XCTAssertLessThanOrEqual(layout.size.height, 522)
+
+        layout.fit(height: 722, width: 1440)
+        XCTAssertGreaterThanOrEqual(layout.geometry.space, 8.2)
+        XCTAssertLessThanOrEqual(layout.size.height, 610)
+        let height = layout.size.height
+        layout.fit(height: 1000, width: 1440)
+        XCTAssertEqual(layout.size.height, height)
+
+        layout.fit(height: 404, width: 900)
+        XCTAssertGreaterThanOrEqual(layout.geometry.space, 6.3)
+        XCTAssertGreaterThanOrEqual(layout.rows.filter { $0.bottom <= 404 }.count, 5)
+        let enlarged = EngravingLayout(score: score, zoom: 2, height: 404, width: 900)
+        XCTAssertGreaterThan(enlarged.geometry.space, layout.geometry.space)
+        XCTAssertGreaterThan(enlarged.size.height, layout.size.height)
     }
 
     @MainActor

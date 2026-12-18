@@ -7,10 +7,15 @@ sound keeps his notes, marks, clef, mix, automation and insert effects.
 
 ## Configure a sound
 
-1. Select a part and click **Sounds** or choose **Edit → Configure Sound…**.
-   In Select, clicking a printed staccato dot opens its row directly.
-2. Choose a compatible sound under **My Library**. To start from an installed
-   instrument, choose **New Audio Unit Sound**, load the patch in its editor,
+Choose **Cantovellum → Instrument Setup…** or click **Sounds** in the
+toolbar. You can set up sounds even when the score has no parts.
+
+1. The left pane lists all 128 instruments by family and shows each default.
+   Press **⌘F** to search by instrument, family, saved sound, patch or plug-in.
+   **Saved** shows only instruments with saved sounds.
+2. Select an instrument. Its built-in and saved sounds appear below the
+   list. A star marks the default. Choose a sound to edit its map.
+   For an installed plug-in, choose **New Audio Unit Sound**, load the patch,
    wait for the samples and click **Capture Patch**. The patch or edition
    field is a label. Use **Edit Patch…** to change the actual patch.
 3. Select a symbol or row. **As Written** identifies the marking. **Plays
@@ -19,23 +24,33 @@ sound keeps his notes, marks, clef, mix, automation and insert effects.
    [patch trigger](#map-a-patch) to control the sound.
 4. Pause playback and click **Audition**. Listen for Normal, the selected
    technique and Normal again. Check that the last note returns to the
-   original sound. No notes are added to the score.
-5. Choose **Use for Bob** to apply the draft to Bob alone, then **⌘S**.
-   To reuse it elsewhere, save it to the library before applying it.
+   original sound. This preview uses no settings from the open score.
+5. Choose **Save As…** and name the sound. **Make Default** sets it for
+   new parts across projects. To reset the default, select the built-in
+   sound and click **Make Default**.
+
+## Configure a part
+
+Select Bob and choose **Configure Part Sound…** from **Edit** or the
+inspector’s **Sound** menu. In Select, clicking a printed staccato dot
+opens its mapping directly. **Audition** uses the score tempo and Bob’s
+controller values. Choose **Use for Bob** to apply the draft to Bob alone,
+then **⌘S**. Save a copy to the library first if you want to reuse it.
 
 ## Save and compare versions
 
-| Action in Sound Library | Effect |
+| Action | Effect |
 | --- | --- |
 | **Save As…** | Creates version 1 with a unique name for this instrument. |
-| **Save Version…** | Updates a current library sound. The library keeps the latest version. Each score keeps the patch and map it used. |
-| **Make Default** | Sets the sound for new parts of this instrument across projects. Choose the built-in sound to reset it. |
-| **Review Updates…** | Compares the library sound against parts using the same sound ID, including local changes. |
+| **Save Version…** | Replaces the library version. If the sound is the default, new parts use the latest version automatically. Existing parts keep their patch and map. |
+| **Make Default** | Sets the sound for new parts of this instrument across projects. Existing parts keep their copies. |
+| **Review Updates…** in **Part Sound** | Compares the library sound against parts using the same sound ID, including local changes. |
 | **Remove from Library…** | Removes the entry and its default, if any. Saved scores retain their copies. |
 
-Select the latest library sound and open **Review Updates…**. Check the
-patch, trigger and playback differences for each part. **Update Selected
-Parts** replaces the checked parts' patches and maps, including local edits.
+In **Part Sound**, select the latest library sound and open **Review Updates…**.
+Check the patch, trigger and playback differences for each part.
+**Update Selected Parts** replaces the checked parts' patches and maps,
+including local edits.
 **⌘Z** undoes the score update as one action. Library saves, defaults and
 removals persist independently of score undo.
 
@@ -46,7 +61,7 @@ path in each process. An MCP server started with `--isolated-sounds` uses a
 separate library inside its root.
 
 The app checks for changes every second and when it becomes active.
-**Sound Library** and the **Sound** menu refresh automatically. Your draft
+**Instrument Setup** and the **Sound** menu refresh automatically. Your draft
 and the versions assigned to existing parts stay intact. If another client
 saves a newer version, choose **Save As…** to keep a separate copy of your
 draft or select the latest version to review it.

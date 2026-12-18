@@ -304,6 +304,129 @@ final class SoundLibraryTests: XCTestCase {
     }
 
     @MainActor
+    func testInstrumentSetupWithoutPartsUsesSharedDefaultsAcrossProjects() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = SoundStore { try SoundLibrary.load(from: url) }
+        let score = Score()
+        let workspace = Workspace(score: score, sounds: store)
+        XCTAssertNil(workspace.selectedTrack)
+        workspace.configureInstruments()
+        let editor = try XCTUnwrap(workspace.soundEditor)
+        XCTAssertTrue(editor.isGlobal)
+        XCTAssertEqual(editor.track.currentSound, .builtIn(program: 0))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+
+        let cello = Instrument.lookup(42)
+        var sound = SoundPreset(name: "Cello section", program: cello.program)
+        sound.setMapping(.init(written: .staccato, technique: "Short", gate: 0.3))
+        let saved = try store.update { try $0.save(sound, makeDefault: true) }
+        let preview = SoundEditor.preview(for: cello, library: store.library)
+        XCTAssertEqual(preview.currentSound, saved)
+        XCTAssertEqual(preview.clef, cello.clef)
+        let other = Workspace(score: Score(), sounds: SoundStore { try SoundLibrary.load(from: url) })
+        let part = other.makePart(cello)
+        XCTAssertEqual(part.currentSound, saved)
+        try store.update { try $0.setDefault(.builtIn(program: cello.program)) }
+        XCTAssertEqual(other.makePart(cello).currentSound, .builtIn(program: cello.program))
+        XCTAssertEqual(part.currentSound, saved)
+        XCTAssertEqual(workspace.score, score)
+        XCTAssertFalse(workspace.isDirty)
+        XCTAssertNil(workspace.undoName)
+    }
+
+    @MainActor
+    func testInstrumentSetupUsesLatestDefaultAndLeavesSelectedPartIntact() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var writer = SoundLibrary(url: url)
+        let pinned = try writer.save(SoundPreset(name: "Solo", program: 73), makeDefault: true)
+        let note = Note(pitch: 72, articulation: .staccato)
+        var part = Track(name: "Bob", program: 73, clef: .alto, volume: 0.42, pan: 0.22, mute: true,
+                         notes: [note], controls: [Control(number: 11)], effects: [Plugin(type: "aufx")])
+        try part.applySound(pinned)
+        let score = Score(tracks: [part])
+        let workspace = Workspace(score: score, sounds: SoundStore { try SoundLibrary.load(from: url) })
+        workspace.selectedNoteIDs = [note.id]
+        workspace.reviewPlugins = { _ in XCTFail("Browsing should not load an instrument."); return false }
+        let unavailable = Plugin(subtype: "Gone", manufacturer: "Test", state: Data([1]))
+        let latest = try writer.save(SoundPreset(name: "Section", program: 73, instrument: unavailable), makeDefault: true)
+        workspace.configureInstruments()
+        let editor = try XCTUnwrap(workspace.soundEditor)
+        XCTAssertTrue(editor.isGlobal)
+        XCTAssertEqual(editor.mark, .normal)
+        XCTAssertNotEqual(editor.track.id, part.id)
+        var expected = Track(id: editor.track.id, name: "Flute", program: 73)
+        try expected.applySound(latest)
+        XCTAssertEqual(editor.track, expected)
+        workspace.editSound()
+        XCTAssertEqual(workspace.soundEditor?.id, editor.id)
+        workspace.soundEditor = nil
+        workspace.editSound()
+        let local = try XCTUnwrap(workspace.soundEditor)
+        XCTAssertFalse(local.isGlobal)
+        XCTAssertEqual(local.track, part)
+        XCTAssertEqual(local.mark, .staccato)
+        workspace.configureInstruments()
+        XCTAssertEqual(workspace.soundEditor?.id, local.id)
+        XCTAssertEqual(workspace.score, score)
+        XCTAssertEqual(workspace.selectedNoteIDs, [note.id])
+        XCTAssertFalse(workspace.isDirty)
+        XCTAssertNil(workspace.undoName)
+    }
+
+    @MainActor
+    func testInstrumentBrowserFindsEveryInstrumentAndSearchesSavedAlternatives() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var library = SoundLibrary(url: url)
+        let groups = InstrumentBrowser.groups(in: library, search: "", savedOnly: false)
+        XCTAssertEqual(groups.flatMap { $0 }, Instrument.all)
+        XCTAssertTrue(groups.allSatisfy { Set($0.map(\.family)).count == 1 })
+        XCTAssertTrue(InstrumentBrowser.groups(in: library, search: "", savedOnly: true).isEmpty)
+        try library.save(SoundPreset(name: "Warm", program: 42))
+        try library.save(SoundPreset(name: "Soft", program: 73), makeDefault: true)
+        let plugin = Plugin(name: "Studio: Chamber Winds", state: Data([1]))
+        try library.save(SoundPreset(name: "Section", program: 73, instrument: plugin, patch: "Airy"))
+        func programs(_ query: String, savedOnly: Bool = false) -> [Int] {
+            InstrumentBrowser.groups(in: library, search: query, savedOnly: savedOnly).flatMap { $0.map(\.program) }
+        }
+        XCTAssertEqual(programs("", savedOnly: true), [42, 73])
+        XCTAssertEqual(programs("violoncello"), [42])
+        XCTAssertEqual(programs("  strings  ", savedOnly: true), [42])
+        XCTAssertEqual(programs("flute CHAMBER airy section"), [73])
+        XCTAssertTrue(programs("soft airy").isEmpty)
+        XCTAssertTrue(programs("oboe", savedOnly: true).isEmpty)
+    }
+
+    @MainActor
+    func testInstrumentSearchOnlyOpensAnUnambiguousSavedSoundOnReturn() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var library = SoundLibrary(url: url)
+        let plugin = Plugin(name: "Studio: Chamber Winds", state: Data([1]))
+        let solo = try library.save(SoundPreset(name: "Solo", program: 73, instrument: plugin), makeDefault: true)
+        let alternate = try library.save(SoundPreset(name: "Solo breath", program: 73, instrument: plugin, patch: "Airy"))
+        try library.save(SoundPreset(name: "Cello", program: 42, patch: "Airy"))
+
+        func submitted(_ search: String) -> SoundPreset? {
+            let groups = InstrumentBrowser.groups(in: library, search: search, savedOnly: true)
+            return InstrumentBrowser.searchSound(in: library, search: search, groups: groups)
+        }
+
+        XCTAssertEqual(submitted("flute AIRY"), alternate)
+        XCTAssertEqual(submitted("breath"), alternate)
+        XCTAssertEqual(submitted("solo"), solo)
+        XCTAssertNil(submitted("chamber winds"))
+        XCTAssertNil(submitted("airy"))
+        XCTAssertNil(submitted("cello"))
+        XCTAssertNil(submitted("violoncello"))
+        XCTAssertNil(submitted("strings"))
+        XCTAssertNil(submitted("unknown"))
+        XCTAssertNil(submitted(""))
+    }
+
+    @MainActor
     func testNewPartsLoadRevisedSoundsAndPreserveEarlierVersion() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
@@ -350,6 +473,9 @@ final class SoundLibraryTests: XCTestCase {
     @MainActor
     func testLibraryLayout() async throws {
         _ = NSApplication.shared
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = SoundStore { try SoundLibrary.load(from: url) }
         for advanced in [false, true] {
             var track = Track(name: "Bob", program: 73)
             if advanced {
@@ -362,8 +488,18 @@ final class SoundLibraryTests: XCTestCase {
                 }
                 try track.applySound(sample)
             }
-            let workspace = Workspace(score: Score(tracks: [track]))
-            let editor = SoundEditor(track: track, mark: .staccato)
+            let workspace = Workspace(score: Score(tracks: [track]), sounds: store)
+            workspace.editSound(mark: .staccato)
+            try snapshot(workspace, filename: advanced ? "SoundTriggers.png" : "SoundLibrary.png")
+        }
+        _ = try store.update { try $0.save(SoundPreset(name: "Solo flute", program: 73), makeDefault: true) }
+        _ = try store.update { try $0.save(SoundPreset(name: "Flute section", program: 73)) }
+        let workspace = Workspace(score: Score(tracks: [Track(name: "Bob", program: 73)]), sounds: store)
+        workspace.configureInstruments()
+        try snapshot(workspace, filename: "InstrumentSetup.png")
+
+        func snapshot(_ workspace: Workspace, filename: String) throws {
+            let editor = try XCTUnwrap(workspace.soundEditor)
             let host = NSHostingView(rootView: SoundLibraryView(workspace: workspace, editor: editor))
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),
                                   styleMask: .borderless, backing: .buffered, defer: false)
@@ -379,7 +515,6 @@ final class SoundLibraryTests: XCTestCase {
             if let path = ProcessInfo.processInfo.environment["CANTOVELLUM_PREVIEW_DIR"] {
                 let directory = URL(fileURLWithPath: path, isDirectory: true)
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                let filename = advanced ? "SoundTriggers.png" : "SoundLibrary.png"
                 try data.write(to: directory.appendingPathComponent(filename), options: .atomic)
             }
         }

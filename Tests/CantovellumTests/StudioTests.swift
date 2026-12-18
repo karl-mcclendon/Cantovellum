@@ -45,6 +45,76 @@ final class StudioTests: XCTestCase {
     }
 
     @MainActor
+    func testInstrumentSetupMenuBlocksScoreCommandsUntilDismissed() async throws {
+        _ = NSApplication.shared
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let score = Score(tracks: [Track()])
+        let workspace = Workspace(score: score, sounds: SoundStore { SoundLibrary(url: url) })
+        let controller = ApplicationController(workspace: workspace)
+        defer { withExtendedLifetime(controller) {} }
+        let root = controller.makeMenu().root
+        func command(_ menu: String, _ title: String) throws -> ActionItem {
+            try XCTUnwrap(root.item(withTitle: menu)?.submenu?.item(withTitle: title) as? ActionItem, title)
+        }
+        let setup = try command("Cantovellum", "Instrument Setup…")
+        let part = try command("Edit", "Configure Part Sound…")
+        let add = try command("Edit", "Add Part")
+        let undo = try command("Edit", "Undo")
+        let cycle = try command("Transport", "Cycle")
+        let commands = try [setup, part, add, undo, cycle, command("File", "New Score"), command("File", "Open…"),
+                            command("File", "Save"), command("File", "Score Settings…"), command("View", "Inspector")]
+        workspace.selectedTrackID = ""
+        XCTAssertTrue(setup.validateMenuItem(setup))
+        XCTAssertFalse(part.validateMenuItem(part))
+        workspace.selectedTrackID = score.tracks[0].id
+        workspace.edit("Rename") { $0.title = "Renamed" }
+        let before = workspace.score
+        for item in commands { XCTAssertTrue(item.validateMenuItem(item), item.title) }
+        setup.invoke(nil)
+        let editor = try XCTUnwrap(workspace.soundEditor)
+        XCTAssertTrue(editor.isGlobal)
+        for item in commands { XCTAssertFalse(item.validateMenuItem(item), item.title) }
+        for item in [add, undo, cycle] { item.invoke(nil) }
+        XCTAssertEqual(workspace.score, before)
+        XCTAssertEqual(workspace.soundEditor?.id, editor.id)
+        workspace.soundEditor = nil
+        for item in commands { XCTAssertTrue(item.validateMenuItem(item), item.title) }
+        part.invoke(nil)
+        XCTAssertEqual(workspace.soundEditor?.isGlobal, false)
+        XCTAssertFalse(setup.validateMenuItem(setup))
+    }
+
+    @MainActor
+    func testUnsavedSoundDraftSurvivesCanceledQuitAndExternalOpen() async throws {
+        let app = NSApplication.shared
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".canto")
+        defer { try? FileManager.default.removeItem(at: path) }
+        let replacement = try ScoreStore.save(.empty(), to: path, expectedRevision: nil)
+        let score = Score(tracks: [Track(program: 73)])
+        let workspace = Workspace(score: score, sounds: SoundStore { SoundLibrary(url: path.appendingPathExtension("json")) })
+        let controller = ApplicationController(workspace: workspace)
+        workspace.configureInstruments()
+        let editor = try XCTUnwrap(workspace.soundEditor)
+        workspace.hasUnsavedSoundDraft = true
+        workspace.confirmDiscardSound = { false }
+        XCTAssertEqual(controller.applicationShouldTerminate(app), .terminateCancel)
+        XCTAssertFalse(workspace.open(path))
+        XCTAssertEqual(workspace.soundEditor?.id, editor.id)
+        XCTAssertTrue(workspace.hasUnsavedSoundDraft)
+        XCTAssertEqual(workspace.score, score)
+
+        workspace.confirmDiscardSound = { true }
+        XCTAssertTrue(workspace.prepareToReplace())
+        XCTAssertTrue(try workspace.readProject(path, for: .open))
+        XCTAssertNil(workspace.soundEditor)
+        XCTAssertFalse(workspace.hasUnsavedSoundDraft)
+        XCTAssertEqual(workspace.score, replacement)
+        workspace.configureInstruments()
+        workspace.confirmDiscardSound = { XCTFail("A clean editor should not prompt."); return false }
+        XCTAssertEqual(controller.applicationShouldTerminate(app), .terminateNow)
+    }
+
+    @MainActor
     func testStudioLayouts() async throws {
         for panel in EditorPanel.allCases {
             let workspace = Workspace()

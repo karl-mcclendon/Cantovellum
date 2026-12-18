@@ -52,16 +52,17 @@ See the [editor guide](docs/GUI.md) for MIDI input and other shortcuts.
 
 ## Reuse a sound
 
-Add a Flute part and double-click its name to rename it Bob. Click
-**Sounds** and select **Built-in Flute**. Choose **Staccato**, set
-**Length %** to 30 and click **Audition**. The middle note plays shorter.
-Its written duration stays the same.
+Choose **Cantovellum → Instrument Setup…** or click **Sounds** in the
+toolbar, even with no parts in the score. Search for `Flute` and press
+Return. Choose **Built-in Flute**, select **Staccato** and set **Length %**
+to 30. Click **Audition** to hear the shorter middle note without changing
+the score.
 
-Choose **Save As…** in the Sound Library to name the sound. **Make Default**
-sets it for new flutes across projects. Choose **Use for Bob** to apply it
-to this part, then save the score. Each part keeps its own copy when the
-library changes. See [sounds and Audio Units](docs/Plugins.md) for patch
-capture, version updates and keyswitches.
+Choose **Save As…** to name the sound, then **Make Default** for new
+flutes across projects. The app, CLI and MCP share sounds and defaults.
+Existing parts keep their copies. To change one, select it and choose
+**Edit → Configure Part Sound…**. See [sounds and Audio Units](docs/Plugins.md)
+for patch capture, version updates and keyswitches.
 
 ## Run an agent edit
 

@@ -35,9 +35,10 @@ effective attacks, triggers and conflicts without loading instruments.
   stop playback. Split the part or change the map.
 
 With playback paused, click a note to hear its markings and controller
-context. **Audition** in the Sound Library plays a three-note example at
-the score tempo using controller values at the playhead. It tests the
-transition from Normal to the selected technique and back.
+context. **Audition** plays three notes, moving from Normal to the selected
+technique and back. **Instrument Setup** uses a separate preview with the
+default tempo and no controller, mix or insert settings from the score.
+**Part Sound** uses the score tempo and controller values at the playhead.
 
 ## Orchestra API
 

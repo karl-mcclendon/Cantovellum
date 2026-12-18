@@ -8,6 +8,13 @@ struct SoundEditor: Identifiable {
     let track: Track
     let mark: Articulation
     var editPatch = false
+    var isGlobal = false
+
+    static func preview(for instrument: Instrument, library: SoundLibrary) -> Track {
+        var track = Track(name: instrument.name, program: instrument.program, clef: instrument.clef)
+        try? track.applySound(library.defaultSound(for: instrument.program))
+        return track
+    }
 }
 
 @MainActor
@@ -160,11 +167,18 @@ extension Workspace {
         sounds.makePart(instrument)
     }
 
+    func configureInstruments() {
+        guard canPresentSheet else { return }
+        sounds.reload()
+        let instrument = Instrument.lookup(selectedTrack?.program ?? 0)
+        let preview = SoundEditor.preview(for: instrument, library: sounds.library)
+        soundEditor = SoundEditor(track: preview, mark: .normal, isGlobal: true)
+    }
+
     func editSound(trackID: String? = nil, mark: Articulation? = nil, editPatch: Bool = false) {
         let id = trackID ?? selectedTrackID
-        guard soundEditor == nil, finishPluginEdits(for: id),
+        guard canPresentSheet, finishPluginEdits(for: id),
               let track = score.tracks.first(where: { $0.id == id }) else { return }
-        setStepSource(.off)
         sounds.reload()
         let note = id == selectedTrackID ? selectedNotes.first : nil
         soundEditor = SoundEditor(track: track, mark: mark ?? note?.articulation ?? .normal, editPatch: editPatch)

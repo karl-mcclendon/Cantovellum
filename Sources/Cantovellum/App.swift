@@ -6,7 +6,7 @@ import SwiftUI
 @main
 @MainActor
 final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
-    private let workspace = Workspace()
+    private let workspace: Workspace
     private var window: EditorWindow?
     private var fileMonitor: AnyCancellable?
     private var titleMonitor: AnyCancellable?
@@ -14,16 +14,24 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
     private var openedFromFinder = false
     private var allowedToClose = false
 
+    init(workspace: Workspace) {
+        self.workspace = workspace
+        super.init()
+    }
+
     static func main() {
         let app = NSApplication.shared
-        let controller = ApplicationController()
+        let controller = ApplicationController(workspace: Workspace())
         app.setActivationPolicy(.regular)
         app.delegate = controller
         withExtendedLifetime(controller) { app.run() }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        installMenu()
+        let menu = makeMenu()
+        NSApp.servicesMenu = menu.services
+        NSApp.windowsMenu = menu.windows
+        NSApp.mainMenu = menu.root
         let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1400, height: 900)
         let frame = NSRect(x: 0, y: 0, width: min(1510, visible.width - 40), height: min(960, visible.height - 70))
         let window = EditorWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -122,15 +130,19 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
             menu.addItem(.separator())
             menu.command("Clear Menu") { documents.clearRecentDocuments(nil) }
         }
+        menu.scopeCommands(to: workspace)
     }
 
-    private func installMenu() {
+    func makeMenu() -> (root: NSMenu, services: NSMenu, windows: NSMenu) {
         let w = workspace
+        let canPresentSheet = { [weak self] in w.canPresentSheet && self?.window?.attachedSheet == nil }
         let root = NSMenu()
         let app = root.section("Cantovellum")
         app.standard("About Cantovellum", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
         app.addItem(.separator())
-        NSApp.servicesMenu = app.section("Services")
+        app.command("Instrument Setup…", enabled: canPresentSheet) { w.configureInstruments() }
+        app.addItem(.separator())
+        let services = app.section("Services")
         app.addItem(.separator())
         app.standard("Hide Cantovellum", #selector(NSApplication.hide(_:)), "h")
         app.standard("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option])
@@ -148,7 +160,7 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
         file.addItem(withTitle: recent.title, action: nil, keyEquivalent: "").submenu = recent
         file.command("Import MIDI or MusicXML…", "i", [.command, .shift]) { w.chooseProject(importing: true) }
         file.addItem(.separator())
-        file.command("Score Settings…", ",", enabled: { !w.showComposition && !w.showSettings }) { w.showSettings = true }
+        file.command("Score Settings…", ",", enabled: canPresentSheet) { w.showSettings = true }
         file.standard("Close", #selector(NSWindow.performClose(_:)), "w")
         file.command("Save", "s") { w.save() }
         file.command("Save As…", "s", [.command, .shift]) { w.save(as: true) }
@@ -162,42 +174,45 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
         file.command("Bounce Selected Part…", enabled: { canExport() && w.selectedTrack != nil }) { w.export(.wav, part: w.selectedTrack) }
 
         let edit = root.section("Edit")
-        let textView = { NSApp.keyWindow?.firstResponder as? NSTextView }
+        let textView = { NSApp?.keyWindow?.firstResponder as? NSTextView }
         let canEdit = { textView() != nil || !w.selectedNoteIDs.isEmpty }
-        edit.command("Undo", "z", enabled: { textView()?.undoManager?.canUndo == true || w.undoName != nil }) {
+        let undoName = { w.soundEditor == nil ? w.undoName : nil }
+        let redoName = { w.soundEditor == nil ? w.redoName : nil }
+        edit.command("Undo", "z", textEditing: true, enabled: { textView()?.undoManager?.canUndo == true || undoName() != nil }) {
             if let undo = textView()?.undoManager, undo.canUndo { undo.undo() } else { w.undo() }
-        }.label = { w.undoName.map { "Undo " + $0 } ?? "Undo" }
-        edit.command("Redo", "z", [.command, .shift], enabled: { textView()?.undoManager?.canRedo == true || w.redoName != nil }) {
+        }.label = { undoName().map { "Undo " + $0 } ?? "Undo" }
+        edit.command("Redo", "z", [.command, .shift], textEditing: true,
+                     enabled: { textView()?.undoManager?.canRedo == true || redoName() != nil }) {
             if let undo = textView()?.undoManager, undo.canRedo { undo.redo() } else { w.redo() }
-        }.label = { w.redoName.map { "Redo " + $0 } ?? "Redo" }
+        }.label = { redoName().map { "Redo " + $0 } ?? "Redo" }
         edit.addItem(.separator())
         let copy = {
             if let text = textView() { text.copy(nil) } else { w.copySelection() }
         }
-        edit.command("Cut", "x", enabled: canEdit) {
+        edit.command("Cut", "x", textEditing: true, enabled: canEdit) {
             if let text = textView() { text.cut(nil) } else { copy(); w.deleteSelection() }
         }
-        edit.command("Copy", "c", enabled: canEdit, copy)
-        edit.command("Paste", "v", enabled: { textView() != nil || w.canPaste }) {
+        edit.command("Copy", "c", textEditing: true, enabled: canEdit, copy)
+        edit.command("Paste", "v", textEditing: true, enabled: { textView() != nil || w.canPaste }) {
             if let text = textView() { text.paste(nil) } else { w.pasteNotes() }
         }
         edit.command("Duplicate Notes", "d", enabled: { !w.selectedNoteIDs.isEmpty }) { w.duplicateSelection() }
-        edit.command("Delete", enabled: canEdit) {
+        edit.command("Delete", textEditing: true, enabled: canEdit) {
             if let text = textView() { text.deleteBackward(nil) } else { w.deleteSelection() }
         }
-        edit.command("Select All", "a") {
+        edit.command("Select All", "a", textEditing: true) {
             if let text = textView() { text.selectAll(nil) } else { w.selectedNoteIDs = Set(w.selectedTrack?.notes.map(\.id) ?? []) }
         }
         edit.command("Deselect All", "a", [.command, .shift]) { w.selectedNoteIDs = [] }
         edit.addItem(.separator())
         edit.command("Add Part", "n", [.command, .option]) { w.addTrack() }
         edit.command("Remove Selected Part…", enabled: { w.selectedTrack != nil }) { w.requestTrackRemoval(w.selectedTrackID) }
-        edit.command("Configure Sound…", enabled: { w.selectedTrack != nil && w.soundEditor == nil }) { w.editSound() }
+        edit.command("Configure Part Sound…", enabled: { w.selectedTrack != nil && canPresentSheet() }) { w.editSound() }
 
-        edit.command("Step Input", "k", enabled: { w.selectedTrack != nil && !w.showComposition },
+        edit.command("Step Input", "k", enabled: { w.selectedTrack != nil && canPresentSheet() },
                      checked: { w.stepSource != .off }) { w.toggleStep() }
-        edit.command("Expression & Markers…", "e", enabled: { !w.showComposition && !w.showSettings }) { w.showComposition = true }
-        edit.command("Open Instrument Editor…", "u", enabled: { w.selectedTrack?.instrument != nil }) {
+        edit.command("Expression & Markers…", "e", enabled: canPresentSheet) { w.showComposition = true }
+        edit.command("Open Instrument Editor…", "u", enabled: { w.selectedTrack?.instrument != nil && canPresentSheet() }) {
             if let track = w.selectedTrack { w.editPlugin(in: track) }
         }
 
@@ -229,8 +244,8 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
         windows.standard("Zoom", #selector(NSWindow.performZoom(_:)))
         windows.addItem(.separator())
         windows.standard("Bring All to Front", #selector(NSApplication.arrangeInFront(_:)))
-        NSApp.windowsMenu = windows
-        NSApp.mainMenu = root
+        for menu in [file, edit, play, view] { menu.scopeCommands(to: w) }
+        return (root, services, windows)
     }
 }
 
@@ -251,8 +266,7 @@ final class EditorWindow: NSWindow {
         }
         guard event.type == .keyDown || event.type == .keyUp, let w = workspace, !isEditingText,
               event.modifierFlags.intersection([.control, .command, .option]).isEmpty,
-              NSApp.modalWindow == nil, attachedSheet == nil, w.soundEditor == nil,
-              !w.showSettings, !w.showComposition else { return super.sendEvent(event) }
+              NSApp.modalWindow == nil, attachedSheet == nil, w.canPresentSheet else { return super.sendEvent(event) }
         if let key = event.charactersIgnoringModifiers?.lowercased(),
            w.handleStepKey(key, down: event.type == .keyDown, repeating: event.isARepeat) { return }
         guard event.type == .keyDown else { return super.sendEvent(event) }
@@ -319,22 +333,35 @@ private extension Workspace {
 
 @MainActor
 final class ActionItem: NSMenuItem, NSMenuItemValidation {
+    weak var workspace: Workspace?
+    var textEditing = false
     var handler: () -> Void = {}
     var available: () -> Bool = { true }
     var checked: () -> Bool = { false }
     var label: (() -> String)?
 
-    @objc func invoke(_ sender: Any?) { handler() }
+    private var canInvoke: Bool {
+        guard workspace?.soundEditor == nil || (textEditing && NSApp?.keyWindow?.firstResponder is NSTextView) else { return false }
+        return available()
+    }
+
+    @objc func invoke(_ sender: Any?) {
+        if canInvoke { handler() }
+    }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         state = checked() ? .on : .off
         if let label { title = label() }
-        return available()
+        return canInvoke
     }
 }
 
 @MainActor
 extension NSMenu {
+    fileprivate func scopeCommands(to workspace: Workspace) {
+        for case let item as ActionItem in items { item.workspace = workspace }
+    }
+
     func section(_ name: String) -> NSMenu {
         let menu = NSMenu(title: name)
         addItem(withTitle: name, action: nil, keyEquivalent: "").submenu = menu
@@ -347,10 +374,12 @@ extension NSMenu {
 
     @discardableResult
     func command(_ title: String, _ key: String = "", _ modifiers: NSEvent.ModifierFlags = .command,
+                 textEditing: Bool = false,
                  enabled: @escaping () -> Bool = { true }, checked: @escaping () -> Bool = { false },
                  _ run: @escaping () -> Void) -> ActionItem {
         let item = ActionItem(title: title, action: #selector(ActionItem.invoke(_:)), keyEquivalent: key)
         item.target = item
+        item.textEditing = textEditing
         item.handler = run
         item.available = enabled
         item.checked = checked

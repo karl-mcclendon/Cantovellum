@@ -244,10 +244,11 @@ private struct NoteInspector: View {
         }
     }
 
-    private var articulation: some View {
+    @ViewBuilder private var articulation: some View {
         let marks = common(\.marks)
         let title = marks.map { $0.isEmpty ? "Normal" : $0.map { $0.rawValue.capitalized }.joined(separator: " + ") } ?? "Mixed"
-        return row("Articulation") {
+        let warning = mappingWarning(for: marks)
+        row("Articulation") {
             Menu(title) {
                 ForEach(Articulation.allCases, id: \.self) { style in
                     Toggle(style.rawValue.capitalized, isOn: Binding(
@@ -258,10 +259,24 @@ private struct NoteInspector: View {
             }
             .help("Toggle marks independently. Normal clears the selected markings.")
             Button {
-                workspace.editSound(trackID: track.id, mark: notes.first?.articulation)
+                workspace.editSound(trackID: track.id, mark: warning?.written ?? notes.first?.articulation)
             } label: { Image(systemName: "waveform") }
+            .accessibilityLabel("Map the selected articulation")
             .help("Map the selected articulation")
         }
+        if let warning {
+            let reason = warning.trigger.kind == .unverified ? "Unverified trigger" : warning.match.title
+            Text("\(reason) · \(warning.written.title) → \(warning.technique)")
+                .font(.system(size: 11))
+                .foregroundStyle(Color.studioLoop)
+                .lineLimit(2)
+        }
+    }
+
+    private func mappingWarning(for marks: [Articulation]?) -> ArticulationMapping? {
+        guard let marks, track.instrument?.bypass != true, !track.currentSound.unavailable else { return nil }
+        let mappings = (marks.isEmpty ? [.normal] : marks).map(track.currentSound.mapping(for:))
+        return mappings.first { $0.trigger.kind == .unverified } ?? mappings.first { $0.match != .exact }
     }
 
     @ViewBuilder private var phrase: some View {

@@ -7,7 +7,10 @@ struct SoundLibraryView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var workspace: Workspace
     @ObservedObject private var store: SoundStore
-    private let part: Track
+    private let editorID: UUID
+    private let isGlobal: Bool
+    @StateObject private var preview = Conductor()
+    @State private var part: Track
     @State private var base: SoundPreset
     @State private var draft: SoundPreset
     @State private var mark: Articulation
@@ -33,7 +36,9 @@ struct SoundLibraryView: View {
     init(workspace: Workspace, editor: SoundEditor) {
         self.workspace = workspace
         self.store = workspace.sounds
-        part = editor.track
+        editorID = editor.id
+        isGlobal = editor.isGlobal
+        _part = State(initialValue: editor.track)
         _base = State(initialValue: editor.track.currentSound)
         _draft = State(initialValue: editor.track.currentSound)
         _mark = State(initialValue: editor.mark)
@@ -49,6 +54,11 @@ struct SoundLibraryView: View {
     private var modified: Bool { base != draft }
     private var isApplied: Bool { draft == part.currentSound }
     private var revision: SoundPreset? { saved.first { $0.id == base.id && $0.revision == base.revision } }
+    private var refreshedSound: SoundPreset? {
+        guard isGlobal, base.revision > 0, !isSaved, store.problem == nil,
+              !modified, !openPatch, saveInfo == nil, !confirmDelete, !confirmTemplate else { return nil }
+        return saved.first { $0.id == base.id } ?? preferred
+    }
     private var defaultHelp: String {
         if draft.unavailable { return "This plug-in is unavailable." }
         if modified || isCustom { return "Save this sound before making it the default." }
@@ -67,13 +77,18 @@ struct SoundLibraryView: View {
         Binding(get: { draft.mapping(for: mark) }, set: { draft.setMapping($0) })
     }
 
+    private var auditionHelp: String {
+        mark == .normal ? "Audition plays three notes with the normal articulation."
+            : "Audition plays Normal → \(mark.title) → Normal."
+    }
+
     var body: some View {
         let screen = NSScreen.main?.visibleFrame.size ?? CGSize(width: 1280, height: 820)
         VStack(spacing: 0) {
             titleBar
             Divider()
             HStack(spacing: 0) {
-                shelf
+                if isGlobal { browser } else { shelf }
                 Divider()
                 VStack(alignment: .leading, spacing: 0) {
                     soundTitle
@@ -109,7 +124,8 @@ struct SoundLibraryView: View {
             }
         }
         .sheet(item: $saveInfo) { info in
-            SoundSaveSheet(draft: draft, update: info.update, save: save)
+            SoundSaveSheet(draft: draft, update: info.update,
+                           updatingDefault: info.update && base.id == preferred.id, save: save)
         }
         .sheet(item: $comparing, onDismiss: { if didUpdate { dismiss() } }) { sound in
             SoundVersionSheet(workspace: workspace, sound: sound, preferredPart: part.id) { didUpdate = true }
@@ -127,7 +143,7 @@ struct SoundLibraryView: View {
                 nextAction = nil
             }
         } message: {
-            Text("This draft has not been saved or assigned to \(part.name).")
+            Text(isGlobal ? "This draft has not been saved to the library." : "This draft has not been saved or assigned to \(part.name).")
         }
         .alert("Remove \(base.name) from My Library?", isPresented: $confirmDelete) {
             Button("Cancel", role: .cancel) {}
@@ -139,18 +155,33 @@ struct SoundLibraryView: View {
             problem = ""
             if modified { status = "" }
         }
+        .onChange(of: modified || openPatch || saveInfo != nil, initial: true) { _, pending in
+            if workspace.soundEditor?.id == editorID { workspace.hasUnsavedSoundDraft = pending }
+        }
+        .onChange(of: refreshedSound) { _, sound in
+            if let sound { load(sound) }
+        }
+        .onChange(of: isGlobal ? preview.errorMessage : nil) { _, error in
+            if let error { problem = error }
+        }
+        .onDisappear { if isGlobal { preview.stop() } }
     }
 
     private var titleBar: some View {
         HStack(spacing: 14) {
-            Label("Sound Library", systemImage: "waveform")
+            Label(isGlobal ? "Instrument Setup" : "Part Sound", systemImage: "waveform")
                 .font(.system(size: 15, weight: .semibold))
             Divider().frame(height: 20)
-            Text(part.name).fontWeight(.semibold)
-            Text(instrument.name).foregroundStyle(.secondary)
-            Label(part.currentSound.versionName, systemImage: "pin.fill")
-                .foregroundStyle(Color.studioAccent)
-                .help("Current sound stored in this score")
+            if isGlobal {
+                Text(instrument.name).fontWeight(.semibold)
+                Text("Defaults for new parts across projects").foregroundStyle(.secondary)
+            } else {
+                Text(part.name).fontWeight(.semibold)
+                Text(instrument.name).foregroundStyle(.secondary)
+                Label(part.currentSound.versionName, systemImage: "pin.fill")
+                    .foregroundStyle(Color.studioAccent)
+                    .help("Current sound stored in this score")
+            }
             Spacer(minLength: 0)
             Button("Done") { request { dismiss() } }.keyboardShortcut(.cancelAction)
         }
@@ -158,6 +189,26 @@ struct SoundLibraryView: View {
         .padding(.horizontal, 16)
         .frame(height: 48)
         .background(Color.studioRaised)
+    }
+
+    private var browser: some View {
+        InstrumentBrowser(library: store.library, program: part.program, selected: base, onInstrument: { item in
+            if item.program != part.program { request { select(item) } }
+        }, onSound: { sound in
+            if sound != base { request { select(Instrument.lookup(sound.program), sound: sound) } }
+        }, onNew: { plugin in
+            request { configure(plugin) }
+        })
+    }
+
+    private func select(_ item: Instrument, sound: SoundPreset? = nil) {
+        if item.program != part.program {
+            var next = SoundEditor.preview(for: item, library: store.library)
+            next.id = part.id
+            part = next
+            mark = .normal
+        }
+        load(sound ?? store.library.defaultSound(for: item.program))
     }
 
     private var shelf: some View {
@@ -264,14 +315,21 @@ struct SoundLibraryView: View {
                 Button("Save As…") { saveInfo = SaveInfo(update: false) }
                     .help("Save a copy as a new sound")
                 Button("Save Version…") { saveInfo = SaveInfo(update: true) }
-                    .disabled(revision == nil)
+                    .disabled(isGlobal ? !isSaved : revision == nil)
                     .help("Publish a new version. Current parts stay pinned.")
-                Button("Make Default", systemImage: "star") { setDefault(base) }
-                    .disabled(modified || base == preferred || isCustom || draft.unavailable)
-                    .help(defaultHelp)
+                if isGlobal && draft == preferred {
+                    Label("Default", systemImage: "star.fill").foregroundStyle(Color.studioLoop)
+                        .help(defaultHelp)
+                } else {
+                    Button("Make Default", systemImage: "star") { setDefault(base) }
+                        .disabled(modified || base == preferred || isCustom || draft.unavailable)
+                        .help(defaultHelp)
+                }
                 Menu {
-                    Button("Review Updates…") { comparing = draft }
-                        .disabled(modified || !isSaved || !workspace.score.tracks.contains(where: draft.replacesVersion))
+                    if !isGlobal {
+                        Button("Review Updates…") { comparing = draft }
+                            .disabled(modified || !isSaved || !workspace.score.tracks.contains(where: draft.replacesVersion))
+                    }
                     Button("Revert Changes") { request { load(base) } }.disabled(!modified)
                     Button("Remove from Library…", role: .destructive) { confirmDelete = true }
                         .disabled(!isSaved || modified)
@@ -311,12 +369,16 @@ struct SoundLibraryView: View {
     private var message: String {
         if !problem.isEmpty { return problem }
         if let loadError = store.problem { return loadError }
-        if base.revision > 0 && revision == nil {
+        if base.revision > 0 && (revision == nil || (isGlobal && !isSaved)) {
             let current = saved.first { $0.id == base.id }
             let change = current.map { "My Library has v\($0.revision)." } ?? "This sound is no longer in My Library."
+            if isGlobal { return change + " Choose Save As to keep this draft." }
             return change + (modified ? " Save As preserves your draft." : " This score keeps its saved sound.")
         }
-        if draft.unavailable { return "\(draft.sourceName) is missing. Use built-in temporarily from the Sound menu." }
+        if draft.unavailable {
+            if isGlobal { return "\(draft.sourceName) is missing. Select another sound for this instrument." }
+            return "\(draft.sourceName) is missing. Use built-in temporarily from the Sound menu."
+        }
         if draft.instrument != nil && draft.instrument?.state == nil {
             return "Load a patch to capture its settings."
         }
@@ -325,8 +387,11 @@ struct SoundLibraryView: View {
         if draft.mapping(for: mark).trigger.kind == .unverified {
             return "Unverified trigger. Audition uses simulated articulation until configured."
         }
-        if modified { return "Use for \(part.name) changes only this score. Save As creates a reusable sound." }
-        return "Audition plays Normal → \(mark.title) → Normal."
+        if modified {
+            if isGlobal { return "Save changes to the library for future parts. Existing scores keep their versions." }
+            return "Use for \(part.name) changes only this score. Save As creates a reusable sound."
+        }
+        return auditionHelp
     }
 
     private var footer: some View {
@@ -337,21 +402,23 @@ struct SoundLibraryView: View {
                 .foregroundStyle(problem.isEmpty ? Color.secondary : Color.studioLoop)
                 .help(message)
             Spacer(minLength: 0)
-            AuditionMeter(meter: workspace.conductor.meter)
+            AuditionMeter(meter: isGlobal ? preview.meter : workspace.conductor.meter)
             Button("Audition", systemImage: "speaker.wave.2", action: audition)
                 .disabled(workspace.isPlaying || workspace.isLoading || draft.unavailable || draft.instrument?.bypass == true)
-                .help("Play Normal → \(mark.title) → Normal with this map")
-            Button(useLabel) {
-                if !modified && isSaved && draft.replacesVersion(on: part) {
-                    comparing = draft
-                    return
+                .help(auditionHelp)
+            if !isGlobal {
+                Button(useLabel) {
+                    if !modified && isSaved && draft.replacesVersion(on: part) {
+                        comparing = draft
+                        return
+                    }
+                    guard validatedPart() != nil, workspace.useSound(draft, on: part.id) else { return }
+                    dismiss()
                 }
-                guard validatedPart() != nil, workspace.useSound(draft, on: part.id) else { return }
-                dismiss()
+                .lineLimit(1)
+                .buttonStyle(.borderedProminent)
+                .disabled(isApplied || draft.unavailable)
             }
-            .lineLimit(1)
-            .buttonStyle(.borderedProminent)
-            .disabled(isApplied || draft.unavailable)
         }
         .padding(.horizontal, 16).frame(height: 55)
         .background(Color.studioPanel)
@@ -373,6 +440,10 @@ struct SoundLibraryView: View {
     }
 
     private func load(_ sound: SoundPreset) {
+        if isGlobal {
+            preview.stop()
+            if draft.instrument != sound.instrument { preview.invalidateAudioUnit(trackID: part.id) }
+        }
         base = sound
         draft = sound
         inform("")
@@ -407,7 +478,7 @@ struct SoundLibraryView: View {
     private func remove() {
         do {
             try store.update { try $0.remove(base) }
-            load(part.currentSound)
+            load(isGlobal ? preferred : part.currentSound)
             inform("Removed from the library. Existing scores keep their versions.")
         } catch { problem = error.localizedDescription }
     }
@@ -416,7 +487,12 @@ struct SoundLibraryView: View {
         let result = try store.update { try $0.save(sound, makeDefault: preferred) }
         search = ""
         load(result)
-        inform("Saved \(result.versionName). Choose Use for \(part.name) to apply it.")
+        if isGlobal {
+            let scope = result == self.preferred ? " New \(instrument.name) parts will use this version." : ""
+            inform("Saved \(result.versionName)." + scope)
+        } else {
+            inform("Saved \(result.versionName). Choose Use for \(part.name) to apply it.")
+        }
     }
 
     private func validatedPart() -> Track? {
@@ -433,6 +509,12 @@ struct SoundLibraryView: View {
 
     private func audition() {
         guard let track = validatedPart(), store.approve(draft, for: part, review: workspace.reviewPlugins) else { return }
+        if isGlobal {
+            problem = ""
+            preview.auditionPassage(track, articulation: mark, in: Score(tracks: [track]),
+                                    pitch: track.auditionPitch(fallback: 72))
+            return
+        }
         let pitch = workspace.selectedTrackID == part.id ? workspace.selectedNotes.first?.pitch : nil
         workspace.conductor.auditionPassage(track, articulation: mark, in: workspace.score,
                                              pitch: pitch ?? track.auditionPitch(fallback: 72))
@@ -464,6 +546,7 @@ private struct SoundSaveSheet: View {
     @Environment(\.dismiss) private var dismiss
     let draft: SoundPreset
     let update: Bool
+    let updatingDefault: Bool
     let save: (SoundPreset, Bool) throws -> Void
     @State private var name = ""
     @State private var preferred = false
@@ -473,7 +556,11 @@ private struct SoundSaveSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(update ? "Save a New Version" : "Save As New Sound").font(.headline)
             TextField("Sound name", text: $name).textFieldStyle(.roundedBorder)
-            Toggle("Make default for new \(Instrument.lookup(draft.program).name) parts", isOn: $preferred)
+            if updatingDefault {
+                Label("New \(Instrument.lookup(draft.program).name) parts will use this version.", systemImage: "star.fill")
+            } else {
+                Toggle("Make default for new \(Instrument.lookup(draft.program).name) parts", isOn: $preferred)
+            }
             Text(update ? "Existing scores keep their current version." : "Only the patch and articulation map are shared across scores.")
                 .foregroundStyle(.secondary)
             if !problem.isEmpty { Text(problem).foregroundStyle(Color.studioLoop) }

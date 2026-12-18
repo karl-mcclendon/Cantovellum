@@ -47,6 +47,7 @@ extension Workspace {
     }
 
     func prepareToReplace() -> Bool {
+        guard !hasUnsavedSoundDraft || confirmDiscardSound() else { return false }
         guard commitEditing() else { return false }
         guard isDirty else { return true }
         let alert = NSAlert()

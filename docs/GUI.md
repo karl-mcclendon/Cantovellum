@@ -82,11 +82,18 @@ Part…**. The **−** beside Add removes the selected part after confirmation.
 **⌘Z** restores its position, music, selection and settings. You can remove
 the last part and add another.
 
+Choose **Cantovellum → Instrument Setup…** or click **Sounds** in the
+toolbar to [set up sounds](Plugins.md) across projects. The left pane
+lists instruments by family and shows their defaults. Search by instrument,
+family or saved sound. You can audition and save sounds with no parts in
+the score.
+
 In the inspector, **Instrument** changes the written instrument, default
 clef and sound. Existing pitches stay at concert pitch. **Sound** changes
 playback while keeping the name, clef, notes, marks, controllers, mix and
-inserts. Click the sound name beside a staff, **Sounds** in the transport
-or **Edit → Configure Sound…** to [edit and reuse sounds](Plugins.md).
+inserts. Choose **Configure Part Sound…** from **Edit** or the **Sound**
+menu, or click the sound name beside a staff. The waveform button beside
+**Articulation** opens the selected note’s mapping.
 
 ## Step entry
 

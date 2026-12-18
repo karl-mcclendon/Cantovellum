@@ -56,7 +56,19 @@ final class Workspace: ObservableObject {
         }
     }
     @Published var soundEditor: SoundEditor? {
-        didSet { if soundEditor != nil { setStepSource(.off) } }
+        didSet {
+            hasUnsavedSoundDraft = false
+            if soundEditor != nil { setStepSource(.off) }
+        }
+    }
+    var hasUnsavedSoundDraft = false
+    var confirmDiscardSound: () -> Bool = {
+        let alert = NSAlert()
+        alert.messageText = "Discard sound changes?"
+        alert.informativeText = "Unsaved patch and articulation changes will be lost."
+        alert.addButton(withTitle: "Keep Editing")
+        alert.addButton(withTitle: "Discard Changes").hasDestructiveAction = true
+        return alert.runModal() == .alertSecondButtonReturn
     }
     let sounds: SoundStore
     @Published var zoom = 1.0
@@ -215,6 +227,7 @@ final class Workspace: ObservableObject {
         closePluginEditors?()
         setStepSource(.off)
         if !reload {
+            if soundEditor != nil { soundEditor = nil }
             conductor.stop()
             selectedTrackID = next.tracks.first?.id ?? ""
             selectedNoteIDs = []

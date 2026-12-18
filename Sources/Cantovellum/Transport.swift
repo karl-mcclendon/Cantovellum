@@ -173,15 +173,17 @@ private struct TransportBar: View {
             Spacer(minLength: 0)
             if showMeter { MasterMeterView(meter: w.conductor.meter) }
             if compact {
-                ControlButton(icon: "music.note.list", hint: "Sounds", enabled: w.selectedTrack != nil) { w.editSound() }
+                ControlButton(icon: "music.note.list", hint: "Instrument Setup", enabled: w.canPresentSheet,
+                              action: w.configureInstruments)
             } else {
-                Button { w.editSound() } label: {
+                Button(action: w.configureInstruments) {
                     Label("Sounds", systemImage: "music.note.list").padding(.horizontal, 9).frame(height: 31)
                 }
                 .buttonStyle(StudioButton())
                 .fixedSize()
-                .disabled(w.selectedTrack == nil)
-                .help("Configure the selected part’s sound and articulation map")
+                .disabled(!w.canPresentSheet)
+                .accessibilityLabel("Sounds, Instrument Setup")
+                .help("Instrument Setup • Manage sounds, articulation maps and defaults across projects")
             }
             ViewThatFits(in: .horizontal) {
                 Button { w.export(.wav) } label: {

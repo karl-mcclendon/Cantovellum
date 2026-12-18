@@ -111,7 +111,7 @@ private struct SoundMenu: View {
                 }
             }
             Divider()
-            Button("Sound Library…") { workspace.editSound(trackID: track.id) }
+            Button("Configure Part Sound…") { workspace.editSound(trackID: track.id) }
             if let plugin = track.instrument {
                 Button("Edit \(plugin.shortName)…") { workspace.editPlugin(in: track) }
                     .disabled(sound.unavailable)
@@ -138,11 +138,6 @@ struct SoundInspector: View {
     let track: Track
 
     var body: some View {
-        let sound = track.currentSound
-        let note = workspace.selectedNotes.first
-        let mark = note?.articulation ?? .normal
-        let row = sound.mapping(for: mark)
-        let bypass = track.instrument?.bypass == true
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("Instrument").foregroundStyle(.secondary).frame(width: 70, alignment: .leading)
@@ -154,42 +149,17 @@ struct SoundInspector: View {
             }
             if let plugin = track.instrument {
                 PluginRow(track: track, plugin: plugin, index: nil) {
-                    Button("Sound Library…") { workspace.editSound(trackID: track.id) }
+                    Button("Configure Part Sound…") { workspace.editSound(trackID: track.id) }
+                }
+                if track.currentSound.unavailable {
+                    Label(plugin.bypass ? "Missing plug-in · Using built-in" : "Missing plug-in",
+                          systemImage: "exclamationmark.triangle")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.studioLoop)
+                } else if plugin.bypass {
+                    Text("Using built-in temporarily").font(.system(size: 11)).foregroundStyle(.secondary)
                 }
             }
-            Button {
-                workspace.editSound(trackID: track.id, mark: mark)
-            } label: {
-                HStack(spacing: 9) {
-                    Image(systemName: "waveform")
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Sound Library").fontWeight(.semibold)
-                        if sound.unavailable {
-                            Text(bypass ? "Missing plug-in · Using built-in" : "Missing plug-in").foregroundStyle(Color.studioLoop)
-                        } else if bypass {
-                            Text("Using built-in temporarily")
-                        } else if note == nil {
-                            Text("Configure articulation map")
-                        } else {
-                            Text("\(mark.rawValue.capitalized) → \(row.technique)")
-                                .lineLimit(2)
-                            if row.trigger.kind == .unverified || row.match != .exact {
-                                Text(row.trigger.kind == .unverified ? "Unverified trigger" : row.match.title)
-                                    .foregroundStyle(Color.studioLoop)
-                            }
-                        }
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                }
-                .font(.system(size: 11))
-                .padding(8)
-                .background(Color.studioAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 5))
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(Color.studioAccent)
-            .help("Configure sounds and map written markings to playback")
         }
     }
 }
@@ -290,7 +260,8 @@ private struct PluginRow<Choices: View>: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .help(index == nil ? "Change instrument" : "Manage effect")
+            .accessibilityLabel(index == nil ? "Part sound actions" : "Effect actions")
+            .help(index == nil ? "Configure part sound" : "Manage effect")
         }
         .foregroundStyle(tint)
         .background(tint.opacity(0.16), in: RoundedRectangle(cornerRadius: 4))

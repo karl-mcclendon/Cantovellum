@@ -135,7 +135,7 @@ private struct PartHeader: View {
         .background(selected ? Color.studioRaised : Color.studioPanel)
         .contextMenu {
             Button("Select \(track.name)") { w.selectTrack(track.id) }
-            Button("Bounce Part…") { w.export(.wav, part: track) }.disabled(w.renderJob != nil)
+            Button("Bounce Part…") { w.export(.audio, part: track) }.disabled(w.renderJob != nil)
             Divider()
             Button("Remove Part…", role: .destructive) { w.requestTrackRemoval(track.id) }
         }

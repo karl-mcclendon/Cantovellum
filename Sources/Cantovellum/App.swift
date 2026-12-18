@@ -169,9 +169,9 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
         let canExport = { w.renderJob == nil }
         file.command("Export MIDI…", enabled: canExport) { w.export(.midi) }
         file.command("Export MusicXML…", enabled: canExport) { w.export(.xml) }
-        file.command("Bounce WAV…", "b", enabled: canExport) { w.export(.wav) }
-        file.command("Bounce Cycle as WAV…", enabled: canExport) { w.export(.wav, loop: true) }
-        file.command("Bounce Selected Part…", enabled: { canExport() && w.selectedTrack != nil }) { w.export(.wav, part: w.selectedTrack) }
+        file.command("Bounce Audio…", "b", enabled: canExport) { w.export(.audio) }
+        file.command("Bounce Cycle…", enabled: canExport) { w.export(.audio, loop: true) }
+        file.command("Bounce Selected Part…", enabled: { canExport() && w.selectedTrack != nil }) { w.export(.audio, part: w.selectedTrack) }
 
         let edit = root.section("Edit")
         let textView = { NSApp?.keyWindow?.firstResponder as? NSTextView }

@@ -45,7 +45,7 @@ struct ChannelStrip: View {
             }
             Button("All Sends…") { showSends = true }.disabled(workspace.score.auxes.isEmpty)
             Button("Configure Part Sound…") { workspace.editSound(trackID: part.id) }
-            Button("Bounce Part…") { workspace.export(.wav, part: track) }.disabled(workspace.renderJob != nil)
+            Button("Bounce Part…") { workspace.export(.audio, part: track) }.disabled(workspace.renderJob != nil)
             Divider()
             Button("Rename Part…") { workspace.renameTrack(track) }
             Button("Duplicate Part") { workspace.duplicateTrack(part.id) }

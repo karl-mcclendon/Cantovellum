@@ -37,7 +37,7 @@ enum DiskWarning: String {
 }
 
 enum ExportFormat: String {
-    case midi = "mid", xml = "musicxml", wav = "wav"
+    case midi = "mid", xml = "musicxml", audio
 }
 
 extension Workspace {
@@ -105,13 +105,13 @@ extension Workspace {
         open(url)
     }
 
-    private func destination(_ ext: String, title: String, name: String, accessory: NSView? = nil) -> URL? {
+    private func destination(_ ext: String, title: String, name: String, bounce: BounceOptions? = nil) -> URL? {
         let panel = NSSavePanel()
         panel.title = title
         if let type = UTType(filenameExtension: ext) { panel.allowedContentTypes = [type] }
         panel.nameFieldStringValue = name.replacingOccurrences(of: "/", with: "-") + "." + ext
         panel.canCreateDirectories = true
-        panel.accessoryView = accessory
+        bounce?.configure(panel)
         panel.directoryURL = fileURL?.deletingLastPathComponent()
         guard panel.runModal() == .OK else { return nil }
         return panel.url
@@ -199,7 +199,7 @@ extension Workspace {
     }
 
     func exportAux(_ aux: AuxChannel) {
-        export(.wav, aux: aux)
+        export(.audio, aux: aux)
     }
 
     func export(_ format: ExportFormat, part: Track? = nil, loop: Bool = false, aux: AuxChannel? = nil) {
@@ -207,17 +207,19 @@ extension Workspace {
         guard commitEditing() else { return }
         let snapshot = score
         let name = [snapshot.title, part?.name, aux?.name].compactMap { $0 }.joined(separator: " — ")
-        let options = format == .wav ? BounceOptions(snapshot, aux: aux, loop: loop) : nil
-        guard let url = destination(format.rawValue, title: format == .wav ? "Bounce Audio" : "Export Score",
-                                    name: name, accessory: options?.view)
+        let options = format == .audio ? BounceOptions(snapshot, format: lastBounceFormat, aux: aux, loop: loop) : nil
+        guard let url = destination(options?.format.fileExtension ?? format.rawValue,
+                                    title: options == nil ? "Export Score" : "Bounce Audio", name: name, bounce: options)
         else { return }
+        let bounce = options?.selection
+        if let bounce { lastBounceFormat = bounce.format }
         renderJob = url.lastPathComponent
         Task {
             defer { renderJob = nil }
             do {
-                if format == .wav {
+                if let bounce {
                     let stats = try await Mixdown.render(snapshot, to: url, trackID: part?.id,
-                                                         loop: options?.cycle.state == .on, output: options?.output ?? .mix)
+                                                         loop: bounce.loop, output: bounce.output, format: bounce.format)
                     let peak = stats.peakDBFS.map { String(format: "%.1f dBFS", $0) } ?? "−∞ dBFS"
                     let clips = stats.clippedSamples == 1 ? "1 clipped sample" : "\(stats.clippedSamples.formatted()) clipped samples"
                     showNotice("Peak \(peak)   ·   \(clips)   ·   Exported \(url.lastPathComponent)")
@@ -233,29 +235,5 @@ extension Workspace {
                 }
             }
         }
-    }
-}
-
-@MainActor
-private struct BounceOptions {
-    let view: NSStackView
-    let cycle = NSButton(checkboxWithTitle: "Cycle only", target: nil, action: nil)
-    private let buses = NSPopUpButton()
-    private let outputs: [MixOutput]
-    var output: MixOutput { outputs[buses.indexOfSelectedItem] }
-
-    init(_ score: Score, aux: AuxChannel?, loop: Bool) {
-        outputs = [.mix, .dry, .wet] + score.auxes.map { .aux($0.id) }
-        buses.addItems(withTitles: ["Full Mix", "Dry (Parts Only)", "Wet (Returns Only)"])
-        for (index, channel) in score.auxes.enumerated() {
-            buses.addItem(withTitle: "Aux \(index + 1) — \(channel.name)")
-        }
-        if let aux, let index = outputs.firstIndex(of: .aux(aux.id)) { buses.selectItem(at: index) }
-        buses.setAccessibilityLabel("Bounce output")
-        cycle.state = loop ? .on : .off
-        view = NSStackView(views: [NSTextField(labelWithString: "Output"), buses, cycle])
-        view.spacing = 12
-        view.edgeInsets = .init(top: 8, left: 12, bottom: 8, right: 12)
-        view.setFrameSize(view.fittingSize)
     }
 }

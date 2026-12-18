@@ -100,7 +100,7 @@ extension Workspace {
             self.selectTrack(track.id)
             self.selectedNoteIDs = Set(track.notes.map(\.id))
         }
-        menu.command("Bounce Part…", enabled: { self.renderJob == nil }) { self.export(.wav, part: track) }
+        menu.command("Bounce Part…", enabled: { self.renderJob == nil }) { self.export(.audio, part: track) }
         menu.addItem(.separator())
         menu.command("Remove Part…") { self.requestTrackRemoval(track.id) }
         return menu

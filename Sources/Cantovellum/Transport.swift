@@ -218,14 +218,14 @@ private struct TransportBar: View {
                 .help("Instrument Setup • Manage sounds, articulation maps and defaults across projects")
             }
             ViewThatFits(in: .horizontal) {
-                Button { w.export(.wav) } label: {
+                Button { w.export(.audio) } label: {
                     Label("Bounce", systemImage: "waveform").padding(.horizontal, 10).frame(height: 31)
                 }
                 .buttonStyle(StudioButton())
                 .disabled(w.renderJob != nil)
-                ControlButton(icon: "waveform", hint: "Bounce WAV  ⌘B", enabled: w.renderJob == nil) { w.export(.wav) }
+                ControlButton(icon: "waveform", hint: "Bounce Audio  ⌘B", enabled: w.renderJob == nil) { w.export(.audio) }
             }
-            .help("Bounce WAV  ⌘B")
+            .help("Bounce Audio  ⌘B")
             ControlButton(icon: "sidebar.right", hint: "Show inspector  ⌘I",
                           active: w.showInspector ? .studioAccent : nil) { w.showInspector.toggle() }
         }

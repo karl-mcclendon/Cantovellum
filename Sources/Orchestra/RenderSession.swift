@@ -109,7 +109,10 @@ public struct RenderStats: Codable, Equatable, Sendable {
 public enum Mixdown {
     @discardableResult
     public static func render(_ score: Score, to url: URL, trackID: String? = nil,
-                              loop: Bool = false, output: MixOutput = .mix) async throws -> RenderStats {
+                              loop: Bool = false, output: MixOutput = .mix,
+                              format: BounceFormat? = nil) async throws -> RenderStats {
+        let format = try BounceFormat.resolve(format, for: url)
+        let encoder = format == .mp3 ? try MP3Encoder.required() : nil
         try score.validate()
         if case .aux(let id) = output, !score.auxes.contains(where: { $0.id == id }) {
             throw AudioFailure("The selected auxiliary channel does not exist.")
@@ -131,14 +134,19 @@ public enum Mixdown {
         let duration = loop ? score.loopEnd - score.loopStart : score.lengthTicks
         let time = MusicalTime(score, cycling: loop)
         guard time.frames(duration) <= MusicalTime.sampleRate * 3600 else {
-            throw AudioFailure("WAV export supports up to one hour per render.")
+            throw AudioFailure("Audio export supports up to one hour per render.")
         }
 
         let session = try await RenderSession(mix, start: loop ? score.loopStart : 0, cycling: loop,
                                               rack: UnitRack(), offline: true, output: output, stemReturns: stemReturns)
-        let temporary = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).wav")
-        defer { try? FileManager.default.removeItem(at: temporary) }
-        let stats = try write(session, to: temporary)
+        let folder = url.deletingLastPathComponent().appendingPathComponent(".bounce-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let temporary = folder.appendingPathComponent("bounce." + format.fileExtension)
+        let recording = encoder == nil ? temporary : folder.appendingPathComponent("mix.wav")
+        let stats = try autoreleasepool { try write(session, to: recording, format: format) }
+        if let encoder { try await encoder.encode(recording, to: temporary) }
         try Task.checkCancellation()
         if FileManager.default.fileExists(atPath: url.path) {
             _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)
@@ -148,16 +156,8 @@ public enum Mixdown {
         return stats
     }
 
-    private static func write(_ session: RenderSession, to url: URL) throws -> RenderStats {
-        let settings: [String: Any] = [
-            AVFormatIDKey: kAudioFormatLinearPCM,
-            AVSampleRateKey: MusicalTime.sampleRate,
-            AVNumberOfChannelsKey: 2,
-            AVLinearPCMBitDepthKey: 24,
-            AVLinearPCMIsFloatKey: false,
-            AVLinearPCMIsBigEndianKey: false
-        ]
-        let file = try AVAudioFile(forWriting: url, settings: settings)
+    private static func write(_ session: RenderSession, to url: URL, format: BounceFormat) throws -> RenderStats {
+        let file = try AVAudioFile(forWriting: url, settings: format.recordingSettings)
         let buffer = try RenderSession.buffer()
         var frames = session.first.frames + session.release
         if let cycle = session.cycle {
@@ -171,7 +171,7 @@ public enum Mixdown {
         var peak: Double = 0
         var clipped = 0
         while session.rendered < end {
-            guard try session.next(buffer, measure: true) else { throw AudioFailure("Incomplete WAV render.") }
+            guard try session.next(buffer, measure: true) else { throw AudioFailure("Incomplete audio render.") }
             try file.write(from: buffer)
             peak = max(peak, Double(session.blockPeak))
             clipped += session.blockClippedSamples

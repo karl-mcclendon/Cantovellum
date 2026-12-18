@@ -109,7 +109,7 @@ private struct PartInspector: View {
                     Button("Move Part Up") { move(-1) }.disabled(index == 0)
                     Button("Move Part Down") { move(1) }.disabled(index + 1 >= workspace.score.tracks.count)
                     Divider()
-                    Button("Bounce Part…") { workspace.export(.wav, part: track) }.disabled(workspace.renderJob != nil)
+                    Button("Bounce Part…") { workspace.export(.audio, part: track) }.disabled(workspace.renderJob != nil)
                     Button("Remove Part…", role: .destructive) { workspace.requestTrackRemoval(track.id) }
                 } label: {
                     Image(systemName: "ellipsis.circle").font(.system(size: 15))

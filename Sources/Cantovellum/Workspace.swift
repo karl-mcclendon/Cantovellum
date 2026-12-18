@@ -132,6 +132,7 @@ final class Workspace: ObservableObject {
     @Published var diskWarning: DiskWarning?
     var reviewPlugins: (PluginReview) -> Bool = { $0.confirm() }
     @Published var renderJob: String?
+    var lastBounceFormat: BounceFormat = .wav
     @Published var notice: String?
     var fileStamp: FileStamp?
     var commitPluginEdits: (() -> Bool)?

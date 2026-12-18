@@ -1,4 +1,4 @@
-# Playback and WAV export
+# Playback and audio export
 
 Use **Space** to play or pause and **Return** to stop and rewind. Use
 **⌘B** for the full mix. The File menu also bounces the current cycle or
@@ -19,7 +19,7 @@ return at −8 dB with 25 ms of pre-delay. Each new part sends to it at
 predate aux channels use Symphonic Hall with their saved reverb levels.
 
 Each part feeds its inserts, fader and pan before splitting to the dry mix
-and the sends. Adjust one instrument's send in the mixer or inspector to
+and the sends. Adjust one instrument's send in the mixer to
 change its depth. Change the return fader to adjust the room for everyone.
 Mute a return to compare the mix without it. Solo a return to hear its
 output alone. Combine part solo and return solo to isolate one contribution.
@@ -63,6 +63,27 @@ Import resamples to 48 kHz and
 normalizes gain. The score stores the audio, so the original path is no
 longer required. Check redistribution rights before sharing the score.
 
+### Bounce formats
+
+Press **⌘B** and choose **Format** in the save dialog. All four choices use
+the same 48 kHz stereo mix.
+
+| Format | Encoding | Extension |
+| --- | --- | --- |
+| WAV | 24-bit PCM, the default | `.wav` |
+| M4A · AAC | Lossy, 256 kbps | `.m4a` |
+| M4A · Apple Lossless | 24-bit ALAC | `.m4a` |
+| MP3 | Lossy, 320 kbps | `.mp3` |
+
+Use WAV or Apple Lossless for stems and sample-accurate loops. Some players
+include encoder delay or padding when playing AAC and MP3 files.
+
+MP3 uses a local `lame` executable or falls back to `ffmpeg` with
+`libmp3lame`. Cantovellum checks `/opt/homebrew/bin`, `/usr/local/bin`,
+`/opt/local/bin` and `/usr/bin`. If neither executable is present, the
+dialog disables MP3. Allow space for a temporary 24-bit WAV beside the
+destination during MP3 export.
+
 ### Delivering stems
 
 Choose **Bounce** and select the full mix, dry parts, wet returns, or
@@ -72,16 +93,17 @@ a return preselects that output. A dry stem retains the part's own inserts
 and any room sound already present in its samples. An individual return
 bounce ignores that return's mute and solo state and retains its gain.
 
-For an adaptive mix, bounce the dry parts and wet returns separately with
-identical cycle settings. With deterministic sources and no clipping, the
+For an adaptive mix, bounce the dry parts and wet returns separately in
+WAV or Apple Lossless with identical cycle settings. With deterministic
+sources and no clipping, the
 two sum to the full mix within PCM rounding. Disable return solo first.
 Separate renders of randomized instruments can differ.
 
 ## Percussion
 
 Choose **Add Part → Percussion → Drum Kit** for the current kit. Select
-**Built-in Drum Kit** under **Sound** for General MIDI. Select a note and
-use **Drum** in the inspector to change hits. The keyboard in
+**Built-in Drum Kit** under **Part Settings → Sound** for General MIDI.
+Select a note, press **⌘I** and use **Drum** to change hits. The keyboard in
 **Part Sound** names the hit under the pointer. The kit uses the
 [General MIDI drum map](https://www.somascape.org/midi/basic/gmins.html)
 from MIDI 35 to 81. The separate Melodic Tom sound keeps its pitched bank.
@@ -100,7 +122,7 @@ The saved notes and triggers stay intact.
 
 ## Written marks and playback
 
-Playback, audition and WAV export use the part's saved
+Playback, audition and audio export use the part's saved
 [articulation map](Plugins.md#map-a-patch). Edits to the library leave
 that copy unchanged. Run `canto analyze FILE --playback` to inspect
 effective attacks, triggers and conflicts without loading instruments.
@@ -139,7 +161,7 @@ Use a mapped patch to hear the recorded technique.
   The player skips redundant switches and restores Normal for ordinary
   notes. Lead time is limited by the previous attack. The first switch
   can run before the start of a seek or bounce. That preparation adds no
-  frames to the WAV. Cycle playback prepares the next pass at the boundary.
+  frames to the bounce. Cycle playback prepares the next pass at the boundary.
 - The instrument receives generated switches. Insert effects, the written
   score and [MIDI and MusicXML exports](INTERCHANGE.md) omit them.
   Explicit notes and automation remain. One part uses one switch channel.
@@ -201,13 +223,17 @@ public enum AUHost {
 public enum MixOutput: Equatable, Sendable {
     case mix, dry, wet, aux(String)
 }
+public enum BounceFormat: String, CaseIterable, Sendable {
+    case wav, aac, alac, mp3
+}
 public enum ImpulseLoader {
     public static func load(_ url: URL) throws -> CustomImpulse
 }
 public enum Mixdown {
     public static func render(_ score: Score, to url: URL,
                               trackID: String? = nil, loop: Bool = false,
-                              output: MixOutput = .mix)
+                              output: MixOutput = .mix,
+                              format: BounceFormat? = nil)
         async throws -> RenderStats
 }
 ```
@@ -228,19 +254,20 @@ original score. Compare an attack’s `requestedTechnique` and
 `playbackTechnique` to detect a fallback. Playback follows the score loop.
 `stop()` retains position. Call `update` after editing during playback.
 The editor opens the unit's view controller and saves its snapshot on close.
-A nil effect index selects the instrument. WAV export covers the full score
-by default.
+A nil effect index selects the instrument. Audio export covers the full
+score by default. The destination extension selects the format, with AAC
+as the default for `.m4a`. Pass `format: .alac` for Apple Lossless.
 Pass `loop: true` for one fixed-length cycle or a track ID for a solo stem.
 
 The result reports `duration` in seconds, linear `samplePeak`,
 `peakDBFS` (nil for silence) and `clippedSamples`. The peak covers the stereo
-output after clipping and fading, before conversion to 24-bit PCM. The
+output after clipping and fading, before encoding. The
 clipping count includes each channel sample exceeding ±0.99 before limiting.
 Loop pre-roll is excluded.
 
 ## Playback and rendering
 
-- The same 48 kHz stereo graph feeds the output device and the 24-bit PCM WAV
+- The same 48 kHz stereo graph feeds the output device and the audio file
   writer. The playhead follows the output player's sample position. Playback
   queues roughly 64 ms of audio before device latency.
 - With `loopIntro` enabled, playback can start before the cycle. The first
@@ -292,4 +319,4 @@ Stopping playback clears both readings. VoiceOver and the tooltip report each
 channel separately.
 
 The bounce notice reports the peak and total clipped channel samples across
-the exported WAV. It excludes cycle pre-roll.
+the mix before encoding. It excludes cycle pre-roll.

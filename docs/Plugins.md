@@ -14,28 +14,114 @@ toolbar. You can set up sounds even when the score has no parts.
    Press **⌘F** to search by instrument, family, saved sound, patch or plug-in.
    **Saved** shows only instruments with saved sounds.
 2. Select an instrument. Its built-in and saved sounds appear below the
-   list. A star marks the default. Choose a sound to edit its map.
+   list. A star marks the default. Choose a sound to edit.
    For an installed plug-in, choose **New Audio Unit Sound**, load the patch,
    wait for the samples and click **Capture Patch**. The patch or edition
    field is a label. Use **Edit Patch…** to change the actual patch.
-3. Select a symbol or row. **As Written** identifies the marking. **Plays
-   As** names the technique. **Match** describes the intended result as
-   **Exact**, **Near match** or **Simulated**. Enter playback values or a
-   [patch trigger](#map-a-patch) to control the sound.
-4. Pause playback and click **Audition**. Listen for Normal, the selected
-   technique and Normal again. Check that the last note returns to the
-   original sound. This preview uses no settings from the open score.
-5. Choose **Save As…** and name the sound. **Make Default** sets it for
+3. In **Articulations**, select a technique for this patch. Cantovellum
+   reads supported BBCSO patches from their saved state. For other patches,
+   check the saved assignments or choose **Add Articulation…** to enter a
+   name and [patch trigger](#map-a-patch).
+4. Check the **Marking** column. Click a linked mark to edit its playback,
+   or use **Assign to Marking** to add or replace a link. The menu shows
+   current assignments beside each mark. Review the old and new techniques
+   before replacing a link.
+5. Pause playback and [try the sound](#try-a-sound) on the keyboard.
+   Click **Audition** to hear Normal, the selected technique and Normal
+   again. Check that the last note returns to the original sound.
+6. Choose **Save As…** and name the sound. **Make Default** sets it for
    new parts across projects. To reset the default, select the built-in
-   sound and click **Make Default**.
+   sound and click **Make Default**. Click **Close** when finished.
+   Existing parts keep their sounds.
+
+## Choose a written marking
+
+In **Instrument Setup** or **Part Sound**, **Assign to Marking** suggests a
+mark for recognized techniques. Common marks are always available.
+**On This Sound** groups additional marks from the patch and its rules.
+Browse the remaining choices by category, including **Ornaments**,
+**Winds & brass**, **Strings**, **Muted** and **Percussion & harp**.
+
+For supported BBCSO patches, **Automatic** identifies a verified switch
+for a new marking. Existing rules take priority. For example, a flute
+can play the word **Legato** with the Legato technique and keep **Slur /
+Legato** assigned to Legato (Extended). **Multiple tonguing** uses
+Multitongue. A mark without a matching sample uses a generic playback
+rule until you assign a technique.
+
+Open **Written Markings** to adjust timing and velocity. Use **As Written**
+to jump to any marking, scroll the list or use the arrows beside the staff
+to browse symbols. Click a symbol to edit its rule. On short screens,
+click **Staff** to show the symbols. **Match**
+describes the result as **Exact**, **Near match** or **Simulated**.
+
+**Edit…** updates the articulation and its linked marking rules. Before
+**Remove…**, reassign linked markings or click **Unlink** beside each one.
+
+| Action | Effect |
+| --- | --- |
+| **Restore List…** | Restores the patch list and linked switches. Independent marking rules keep their edits. |
+| **Unlink** or **Use Generic Rule** | Removes the selected marking’s assignment and uses built-in timing and velocity. |
+| **Restore Saved Rule** | Restores one marking from the saved version, including its match, switch, lead time, timing and velocity. |
+| **Restore Saved Rules…** | Restores every marking from the saved version. The articulation list keeps its edits. |
+
+If the patch state has changed, verify restored switches again.
+
+## Try a sound
+
+In **Instrument Setup** or **Part Sound**, hold a piano key or drag across
+keys to play the selected draft. Release to end the note. The arrows at
+the right shift the keyboard by an octave. With the keyboard focused,
+use **←** and **→** to choose a pitch and hold **Space** to play.
+
+**Articulations** plays the highlighted technique even if it has no
+written marking. **Written Markings** plays the selected rule, including
+simulated playback for an unverified trigger. For example, compare
+**Legato** with **Legato (Extended)** by selecting each and playing the
+same notes. Neither changes the score or the saved sound.
+
+**Audition** chooses a pitch in the selected technique’s range for the
+middle note and uses Normal’s range for the first and last notes. It skips
+keyswitches and known gaps in the samples. If either range has no playable
+pitch, you can still try individual available keys on the keyboard.
+
+| Keyboard label | Playable keys |
+| --- | --- |
+| **Playable** | Only highlighted notes play the selected articulation. |
+| **Suggested** | Highlights the instrument’s typical range. You can try dimmed notes too. |
+| **MIDI** | The range is unknown. Try any unreserved pitch from 0 to 127. |
+| **Keyswitch** | Reserved keys select articulations and cannot be played as notes. |
 
 ## Configure a part
 
 Select Bob and choose **Configure Part Sound…** from **Edit** or the
-inspector’s **Sound** menu. In Select, clicking a printed staccato dot
-opens its mapping directly. **Audition** uses the score tempo and Bob’s
-controller values. Choose **Use for Bob** to apply the draft to Bob alone,
-then **⌘S**. Save a copy to the library first if you want to reuse it.
+inspector’s **Sound** menu. In **Part Sound**, press **⌘F** and type a
+sound, patch or plug-in name. Return previews the first match. In Select,
+clicking a printed staccato dot opens its mapping and shows any note
+override that takes precedence. The keyboard and **Audition** use the score
+tempo and Bob’s controller values at the playhead. **Instrument Setup**
+previews sounds independently of the score.
+
+**Current sound** shows what Bob plays. Select a sound to hear it in
+**Preview**. To reuse edits in other projects, choose **Save As…** first.
+
+- **Apply to Part** changes Bob’s sound and closes the editor. Press
+  **⌘S** to save the score.
+- **Cancel** or **Esc** keeps Bob’s current sound. If you made edits,
+  choose **Keep Editing** or **Discard**. Library saves stay in effect.
+- **Review Updates…** lets you choose which parts get a newer version.
+- **Close** appears when there’s no pending change.
+
+To use a technique on individual notes without assigning a marking, select
+them in the score and use the inspector’s **Articulation** menu. Choose
+**As written** to clear that override. The staff stays unchanged.
+
+Before removing an articulation used by notes, review the count and
+locations for each affected group. Choose a replacement or **As written ·
+clear overrides**. **Apply to Part** updates the sound and notes
+together. Changing sounds or updating versions also lets you **Keep
+unavailable**. Those notes follow their written markings until the same
+articulation ID is available again.
 
 ## Save and compare versions
 
@@ -77,8 +163,10 @@ switches. They supply technique names without testing the installed patch.
 
 1. Check the loaded patch's own assignments. Configure **Normal** first
    so playback can restore the ordinary sound after a marked note.
-2. Choose **Keyswitch** and enter a MIDI pitch and velocity, or choose
-   **Controller** and enter a CC number and value. All active rows need
+2. Choose **Keyswitch** and enter a MIDI pitch (0–127) and velocity
+   (1–127), or choose **Controller** and enter a CC number (0–119) and
+   value (0–127). A suggested free key is unused in this sound’s list.
+   Confirm it in the instrument’s patch. All active rows need
    the same switch type and, for controllers, the same CC number.
    **Lead ticks** allows up to 480 ticks of advance.
 3. Configure the marked rows. For a sampled short note, use **Length %**
@@ -112,9 +200,19 @@ For a preview without any plug-ins, use `canto render FILE preview.wav --builtin
 ## Reviewing shared scores
 
 Open scores only from trusted sources. Opening a score stops playback
-without asking you to approve its instruments or insert effects, even with
-an empty Sound Library. Playback, audition, plug-in editing and audio export
-can run installed Audio Units and apply settings embedded in the score.
+without a prompt. The editor silently prepares built-in sounds, instruments
+matching your Sound Library and presets you trusted in this session.
+Other embedded presets and inserts wait for an audio action. Playback,
+audition, plug-in editing and audio export can run installed Audio Units and
+apply settings embedded in the score.
+
+After you choose **Play**, the editor can prepare those same enabled
+presets again as you edit the open score. Opening a different score or
+reopening this one checks the library and session approvals again.
+
+You can edit immediately. If you press **Play** before preparation finishes,
+the editor dims and displays progress until playback starts. **Cancel** or
+**Esc** cancels the pending playback request and leaves the playhead in place.
 
 You can select a saved sound or add a part with that default without a
 plug-in prompt. If a draft no longer matches the library, **Trust Sound**
@@ -136,7 +234,8 @@ Playback continues with the current score while reload is pending. Click
 each part and slot, check the component codes, locally installed name
 when available, preset size and bypass status. The score supplies its own
 labels. Verify the codes against the expected instrument or effect.
-**Trust and Reload** accepts that revision. Cancel keeps the current score.
+**Trust and Reload** accepts that revision and can start preparing the
+approved plug-ins immediately. Cancel keeps the current score.
 
 Normal edits to the open score and external note changes with unchanged Audio
 Unit assignments require no extra confirmation. The CLI has a
@@ -148,6 +247,17 @@ Cantovellum requires macOS to host BBC Symphony Orchestra in a separate
 process for editing, playback and export. This isolates the score editor from
 a crash and a shutdown stall observed when running BBC inside the app. Other
 Audio Units use the macOS default.
+
+Cantovellum prepares up to one live BBC instrument per 4 GiB of RAM in
+the background, with a minimum limit of two. Larger ensembles use a cache
+of dry audio prepared one part at a time. The cache uses at most one eighth
+of physical memory or 1.5 GiB, whichever is smaller. Parts that do not fit
+play live. Live instruments above the background limit load when you
+press **Play**.
+
+Editing a part can rebuild its audio. Tempo and cycle changes
+can affect every part. Mixer levels, pan, mute, solo, inserts and aux sends
+still apply during playback.
 
 If separate hosting is unavailable, Cantovellum stops before applying the
 patch or rendering notes. Bypass the instrument to hear the track's General

@@ -16,6 +16,12 @@ Click **Tempo**, **Meter** or **Key** in the transport to change it for the
 whole score. Click the bar count or press **⌘,** to set the title and
 length. Shortening the score cannot discard musical events.
 
+Instruments load in the background when you open a score. You can edit
+while they load. If you press **Play** before they're ready, the editor
+dims and shows the current part and progress. Playback starts automatically
+when ready. Choose **Cancel** or press **Esc** to return to editing without
+starting playback.
+
 ## Write on the staff
 
 1. Click a rest and choose **Write here** or press **N**. With nothing
@@ -61,16 +67,37 @@ to future entries in Write or Step.
   handle below the staff to change length. **Delete** leaves silence.
 - Use the inspector (**⌘I**) for pitch, position, length and velocity.
   Bar and beat start at 1. Ticks start at 0, with 480 per quarter.
-- Combine **Staccato** and **Accent** under **Marks** or the inspector's
-  **Articulation** menu. **Normal** clears the marks. In Select, click a
-  staccato dot on the staff to open its [playback map](Plugins.md).
+- Use **Marks** in the palette or **Markings** in the inspector. **On This
+  Sound** groups markings associated with the current patch. Other choices
+  are grouped by technique or instrument family. In Write and Step, the
+  palette applies to new notes until you change it.
+- Select several notes to combine markings such as **Accent** and
+  **Spiccato**. A check means every selected note has that marking.
+  Choose it again to remove it, or use **Clear Marks** to remove all
+  written markings while keeping directions, ties and slurs.
+- **Legato** prints a text instruction. Use **Slur** for a phrase.
+  Trills show **tr**, **tr H.T.** for a minor second (half step), or
+  **tr W.T.** for a major second (whole step).
+- In Select, click a symbol or text direction on the staff to open its
+  [playback map](Plugins.md). **Part Sound** shows the selected note’s
+  override alongside the written rule. The override takes precedence.
+- To change just the sound, select one or more notes and choose a patch
+  technique under **Articulation**. **As written** restores playback from
+  the markings. On a tied continuation, **Select First Note** selects
+  the attack that controls playback for the entire tie.
+- A chord shares one switch on the part’s MIDI channel. If an edit
+  requests incompatible switches, the alert gives the bar and beat.
+  Choose **Select Chord**, then assign one articulation to those notes.
+  The rejected edit leaves the score unchanged.
 - For a **Tie**, select the first of two adjacent notes of the same pitch.
-  They sound as one attack. A single note crossing a barline displays a
-  tie automatically.
+  They sound as one attack. Clear the second note’s override before
+  tying. For ties in older scores, **Clear Inactive Override** removes
+  an override from a continuation. A single note crossing a barline
+  displays a tie automatically.
 - For a **Slur**, select notes at two or more onsets. The span includes
   intervening notes and keeps separate attacks. Slurs apply across the
   part, one active span at a time.
-- **Direction → Pizzicato** lasts until **Arco**. Use **Articulation →
+- **Direction → Pizzicato** lasts until **Arco**. Use **Markings →
   Pizzicato** for one note. **Direction → None** removes a direction at
   the start of the selection.
 
@@ -93,7 +120,22 @@ clef and sound. Existing pitches stay at concert pitch. **Sound** changes
 playback while keeping the name, clef, notes, marks, controllers, mix and
 inserts. Choose **Configure Part Sound…** from **Edit** or the **Sound**
 menu, or click the sound name beside a staff. The waveform button beside
-**Articulation** opens the selected note’s mapping.
+**Markings** opens the selected note’s mapping.
+
+In **Part Sound** and **Instrument Setup**, pause playback and click or
+drag across the piano keys to hear the selected sound and articulation.
+**Written Markings** plays the selected rule. The keyboard shows the
+[note range and reserved switches](Plugins.md#try-a-sound) for the draft.
+In **Part Sound**, choose **Apply to Part** to use the previewed sound
+on this part or **Cancel** to keep the current sound. If you see
+**Review Updates…**, choose
+[which parts to update](Plugins.md#save-and-compare-versions).
+
+If a sound change makes overrides unavailable, review the affected pitches,
+bars and beats. Choose a replacement, clear the overrides with **As written**,
+or keep them for reuse with the original sound. The inspector shows the
+saved name and the written rule used during fallback. **⌘Z** restores
+the previous sound and note choices together.
 
 ## Step entry
 
@@ -115,6 +157,12 @@ input remains unverified.
 Press **⌘T** to show the arrangement. Drag across the score or arrangement
 ruler to set a cycle. Drag within a part lane to select the part and scrub.
 Mute and solo affect playback.
+
+To play an opening once, set a cycle that starts after the first tick and
+choose **Transport → Play Intro Before Cycle**. You can also Control-click
+the cycle button. Enabling this while stopped rewinds to the beginning.
+Press **Space** to play. Only the highlighted range repeats. **Return**
+rewinds to the intro. The score saves this setting.
 
 In **Piano Roll** (**⌘2**), click a key to audition a pitch. Double-click
 an empty cell to add a note or drag in Write to set its duration. In Select,

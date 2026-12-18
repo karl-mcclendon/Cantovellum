@@ -1,6 +1,14 @@
 import AppKit
 import ScoreCore
 
+extension Array where Element == Note {
+    var commonMarks: [Articulation] {
+        guard let first else { return [] }
+        if first.marks.isEmpty { return allSatisfy { $0.marks.isEmpty } ? [.normal] : [] }
+        return first.marks.filter { mark in dropFirst().allSatisfy { $0.marks.contains(mark) } }
+    }
+}
+
 struct EntryConflict {
     enum Choice { case cancel, replace, chord }
     let held: [Note]
@@ -56,6 +64,18 @@ extension Workspace {
         guard correcting else { return duration }
         let lengths = Set(selectedNotes.map(\.duration))
         return lengths.count == 1 ? lengths.first : nil
+    }
+
+    func togglePaletteMark(_ mark: Articulation) {
+        if correcting {
+            toggleWrittenMark(mark)
+        } else if mark == .normal {
+            nextMarks = []
+        } else if nextMarks.contains(mark) {
+            nextMarks.removeAll { $0 == mark }
+        } else {
+            nextMarks.insert(mark, at: 0)
+        }
     }
 
     func setLength(_ ticks: Int) {

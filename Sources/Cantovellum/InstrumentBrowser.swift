@@ -1,6 +1,30 @@
 import ScoreCore
 import SwiftUI
 
+struct BuiltInQuery {
+    private let terms: [Substring]
+    private let exact: Instrument?
+
+    init?(_ search: String) {
+        var words = search.lowercased().split(whereSeparator: \.isWhitespace)
+        if let index = words.firstIndex(where: { $0 == "gm" || $0 == "built-in" }) {
+            words.remove(at: index)
+        } else if let index = words.firstIndex(of: "general"), words.dropFirst(index + 1).first == "midi" {
+            words.removeSubrange(index...index + 1)
+        } else {
+            return nil
+        }
+        terms = words
+        exact = Instrument.find(words.joined(separator: " "))
+    }
+
+    func matches(_ item: Instrument, sound: SoundPreset? = nil) -> Bool {
+        if let exact { return item == exact }
+        let text = item.name + " " + item.family + " " + (sound?.name ?? "")
+        return terms.allSatisfy { text.localizedStandardContains(String($0)) }
+    }
+}
+
 struct InstrumentBrowser: View {
     let library: SoundLibrary
     let program: Int
@@ -27,14 +51,17 @@ struct InstrumentBrowser: View {
 
     static func groups(in library: SoundLibrary, search: String, savedOnly: Bool) -> [[Instrument]] {
         let terms = search.split(whereSeparator: \.isWhitespace)
+        let builtIn = BuiltInQuery(search)
         let exact = Instrument.find(search)
         let sounds = Dictionary(grouping: library.sounds, by: \.program)
         return Catalog.families.compactMap { family in
             let rows = family.filter { item in
                 let saved = sounds[item.program] ?? []
                 guard !savedOnly || !saved.isEmpty else { return false }
+                let choices = SoundPreset.builtIns(for: item.program)
+                if let builtIn { return choices.contains { builtIn.matches(item, sound: $0) } }
                 if terms.isEmpty || exact == item { return true }
-                return ([.builtIn(program: item.program)] + saved).contains { sound in
+                return (choices + saved).contains { sound in
                     matches(terms, item: item, sound: sound)
                 }
             }
@@ -42,14 +69,18 @@ struct InstrumentBrowser: View {
         }
     }
 
-    static func searchSound(in library: SoundLibrary, search: String, groups: [[Instrument]]) -> SoundPreset? {
+    static func searchSound(in library: SoundLibrary, search: String, groups: [[Instrument]],
+                            currentProgram: Int? = nil) -> SoundPreset? {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         let terms = query.split(whereSeparator: \.isWhitespace)
         let instrument = Instrument.find(query)
         let items = groups.joined()
+        if let builtIn = BuiltInQuery(search), let item = items.first(where: { $0.program == currentProgram }) ?? items.first {
+            return SoundPreset.builtIns(for: item.program).first { builtIn.matches(item, sound: $0) }
+        }
         guard !terms.isEmpty, !items.contains(where: { $0 == instrument || matches(terms, item: $0) }) else { return nil }
         let programs = Set(items.map(\.program))
-        let results = library.sounds.filter { sound in
+        let results = ([SoundPreset.drumKit] + library.sounds).filter { sound in
             programs.contains(sound.program) && matches(terms, item: .lookup(sound.program), sound: sound)
         }
         let named = results.filter { $0.name.localizedCaseInsensitiveCompare(query) == .orderedSame }
@@ -58,7 +89,7 @@ struct InstrumentBrowser: View {
     }
 
     private var choices: [SoundPreset] {
-        let sounds = [SoundPreset.builtIn(program: program)] + library.sounds(for: program)
+        let sounds = SoundPreset.builtIns(for: program) + library.sounds(for: program)
         return sounds.contains(selected) ? sounds : [selected] + sounds
     }
 
@@ -97,7 +128,7 @@ struct InstrumentBrowser: View {
                     .onSubmit {
                         guard !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
                         let exact = Instrument.find(search)
-                        if let sound = Self.searchSound(in: library, search: search, groups: groups) {
+                        if let sound = Self.searchSound(in: library, search: search, groups: groups, currentProgram: program) {
                             focus = .catalog
                             if selected != sound { onSound(sound) }
                         } else if let item = groups.joined().first(where: { $0 == exact }) ?? groups.first?.first {

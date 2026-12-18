@@ -14,6 +14,26 @@ enum EditorPanel: String, CaseIterable {
     case mixer = "Mixer"
 }
 
+extension Track {
+    func newTieIssue(comparedTo previous: Track?, in score: Score) -> PlaybackIssue? {
+        guard notes != previous?.notes, notes.contains(where: \.tieToNext),
+              notes.contains(where: { $0.playbackTechnique != nil }) else { return nil }
+        let owners = articulationControllerIDs
+        let hidden = notes.filter { $0.playbackTechnique != nil && owners[$0.id] != nil }
+        guard !hidden.isEmpty else { return nil }
+        let priorOwners = previous?.articulationControllerIDs ?? [:]
+        var priorChoices = [String: String]()
+        for note in previous?.notes ?? [] { priorChoices[note.id] = note.playbackTechnique }
+        guard let note = hidden.first(where: {
+            priorOwners[$0.id] != owners[$0.id] || priorChoices[$0.id] != $0.playbackTechnique
+        }), let first = notes.first(where: { $0.id == owners[note.id] }) else { return nil }
+        let pitch = note.spelling ?? score.pitchName(note.pitch)
+        let message = "\(name) · \(pitch) has its own articulation. The tie would be controlled by \(score.noteLocation(first)). "
+            + "Clear the continuation’s override or untie the notes first."
+        return PlaybackIssue(trackID: id, kind: "tie_continuation", tick: note.start, noteIDs: [note.id], message: message)
+    }
+}
+
 @MainActor
 final class Workspace: ObservableObject {
     struct Snapshot {
@@ -39,6 +59,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var playhead = 0
     @Published private(set) var isPlaying = false
     @Published private(set) var isLoading = false
+    @Published private(set) var loadingProgress: InstrumentLoadingProgress?
     @Published var snap = 240
     @Published var duration = 240
     @Published var accidental: Int?
@@ -61,6 +82,10 @@ final class Workspace: ObservableObject {
             if soundEditor != nil { setStepSource(.off) }
         }
     }
+    @Published var soundAssignment: SoundAssignment? {
+        didSet { if soundAssignment != nil { setStepSource(.off) } }
+    }
+    @Published var playbackIssue: PlaybackIssue?
     var hasUnsavedSoundDraft = false
     var confirmDiscardSound: () -> Bool = {
         let alert = NSAlert()
@@ -81,7 +106,8 @@ final class Workspace: ObservableObject {
     @Published var showComposition = false {
         didSet { if showComposition { setStepSource(.off) } }
     }
-    var canPresentSheet: Bool { !showSettings && !showComposition && soundEditor == nil }
+    var editingSound: Bool { soundEditor != nil || soundAssignment != nil }
+    var canPresentSheet: Bool { loadingProgress == nil && !showSettings && !showComposition && !editingSound }
     @Published var stepSource = StepSource.off
     @Published var stepOctave = 4
     var stepSession = UUID()
@@ -101,25 +127,34 @@ final class Workspace: ObservableObject {
     var fileStamp: FileStamp?
     var commitPluginEdits: (() -> Bool)?
     var closePluginEditors: (() -> Void)?
-    let conductor = Conductor()
+    let conductor: Conductor
+    private var deferredPlugins: [Plugin] = []
     private var history: [Entry] = []
     private var future: [Entry] = []
     private var baseline: Score?
     private var noticeTask: Task<Void, Never>?
     private var subscriptions = Set<AnyCancellable>()
 
-    init(score: Score = .demo(), sounds: SoundStore? = nil) {
+    init(score: Score = .demo(), sounds: SoundStore? = nil, conductor: Conductor? = nil) {
+        let conductor = conductor ?? Conductor()
+        self.conductor = conductor
         self.sounds = sounds ?? SoundStore()
         self.score = score
         baseline = score
         selectedTrackID = score.tracks.first?.id ?? ""
         conductor.$isPlaying.removeDuplicates().assign(to: &$isPlaying)
         conductor.$isLoading.removeDuplicates().assign(to: &$isLoading)
+        conductor.$loadingProgress.removeDuplicates().assign(to: &$loadingProgress)
         conductor.$tick.removeDuplicates().assign(to: &$playhead)
         conductor.$errorMessage.compactMap { $0 }
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] in self?.report($0) }
+            .sink { [weak self] message in
+                guard let self, self.conductor.errorMessage == message else { return }
+                self.report(message)
+            }
             .store(in: &subscriptions)
+        deferUnrecognizedPlugins(in: score)
+        updatePlayback()
     }
 
     var selectedTrack: Track? { score.tracks.first { $0.id == selectedTrackID } }
@@ -136,6 +171,17 @@ final class Workspace: ObservableObject {
         guard result != score else { return }
         do {
             try result.validate()
+            for part in result.tracks where part.notes.contains(where: \.tieToNext) {
+                let prior = score.tracks.first { $0.id == part.id }
+                if let issue = part.newTieIssue(comparedTo: prior, in: result) {
+                    playbackIssue = issue
+                    return
+                }
+            }
+            if let issue = result.newPlaybackIssues(comparedTo: score).first {
+                playbackIssue = issue
+                return
+            }
             record(name, cursor: recordPosition ? playhead : nil)
             publish(result)
         } catch {
@@ -166,12 +212,46 @@ final class Workspace: ObservableObject {
     }
 
     private func publish(_ result: Score) {
+        if playbackIssue != nil { playbackIssue = nil }
         score = result
         reconcileSelection()
         isDirty = result != baseline
         if entryTick > result.lengthTicks { entryTick = result.lengthTicks }
         if playhead > result.lengthTicks { seek(to: result.lengthTicks) }
-        conductor.update(result)
+        updatePlayback()
+    }
+
+    private func deferUnrecognizedPlugins(in score: Score) {
+        lazy var library = sounds.libraryForReview()
+        deferredPlugins = score.tracks.flatMap { track -> [Plugin] in
+            guard var instrument = track.instrument else { return track.effects }
+            instrument.bypass = false
+            return library?.allowsInstrument(instrument) == true ? track.effects : [instrument] + track.effects
+        } + score.auxes.flatMap(\.effects)
+    }
+
+    func canPreload(_ plugin: Plugin) -> Bool {
+        guard !plugin.bypass else { return false }
+        return sounds.isTrusted(plugin) || !deferredPlugins.contains(where: plugin.matchesPreset)
+    }
+
+    private func allowPreload(of plugins: [Plugin]) {
+        deferredPlugins.removeAll { plugin in
+            plugins.contains { !$0.bypass && $0.matchesPreset(plugin) }
+        }
+    }
+
+    private func updatePlayback() {
+        if isPlaying || isLoading {
+            conductor.update(score)
+        } else {
+            conductor.preload(score, allowing: canPreload)
+        }
+    }
+
+    func invalidateAudioUnit(trackID: String, effectIndex: Int?) {
+        conductor.invalidateAudioUnit(trackID: trackID, effectIndex: effectIndex)
+        if !isPlaying && !isLoading { conductor.preload(score, allowing: canPreload) }
     }
 
     private func reconcileSelection() {
@@ -223,12 +303,18 @@ final class Workspace: ObservableObject {
                 diskWarning = .plugins
                 return false
             }
+            allowPreload(of: review.assignments.map(\.plugin))
         }
         closePluginEditors?()
         setStepSource(.off)
+        if !sameProject {
+            conductor.reset()
+            deferredPlugins = []
+        }
         if !reload {
+            deferUnrecognizedPlugins(in: next)
             if soundEditor != nil { soundEditor = nil }
-            conductor.stop()
+            if soundAssignment != nil { soundAssignment = nil }
             selectedTrackID = next.tracks.first?.id ?? ""
             selectedNoteIDs = []
             panel = .score
@@ -284,6 +370,24 @@ final class Workspace: ObservableObject {
         }
     }
 
+    func affectedNotes(for issue: PlaybackIssue) -> Set<String> {
+        guard let part = score.tracks.first(where: { $0.id == issue.trackID }) else { return [] }
+        return Set(issue.noteIDs).intersection(part.notes.map(\.id))
+    }
+
+    func selectPlaybackNotes(_ ids: Set<String>, on trackID: String) {
+        guard let part = score.tracks.first(where: { $0.id == trackID }) else { return }
+        let notes = part.notes.filter { ids.contains($0.id) }
+        guard let first = notes.min(by: { $0.start < $1.start }) else { return }
+        playbackIssue = nil
+        if panel == .mixer { panel = .score }
+        chooseTool(.pointer)
+        selectNote(first.id, trackID: trackID)
+        selectedNoteIDs = Set(notes.map(\.id))
+        entryTick = first.start
+        showInspector = true
+    }
+
     func snapped(_ tick: Int) -> Int {
         let step = max(1, snap)
         let bar = max(1, score.ticksPerBar)
@@ -300,6 +404,7 @@ final class Workspace: ObservableObject {
                         duration: min(score.lengthTicks - onset, max(1, duration ?? self.duration)),
                         velocity: min(127, max(1, velocity)))
         editTrack(target, "Add Note") { $0.notes.append(note) }
+        guard score.tracks.first(where: { $0.id == target })?.notes.contains(note) == true else { return }
         selectNote(note.id, trackID: target)
         audition(note: note, trackID: target)
     }
@@ -339,6 +444,7 @@ final class Workspace: ObservableObject {
             return
         }
         editTrack(selectedTrackID, "Insert Notes") { $0.notes.append(contentsOf: notes) }
+        guard let first = notes.first, selectedTrack?.notes.contains(where: { $0.id == first.id }) == true else { return }
         selectedNoteIDs = Set(notes.map(\.id))
     }
 
@@ -350,6 +456,15 @@ final class Workspace: ObservableObject {
 
     func toggleLoop() {
         edit("Toggle Cycle") { $0.loopEnabled.toggle() }
+    }
+
+    var canPlayIntro: Bool { score.loopEnabled && score.loopStart > 0 }
+
+    func toggleLoopIntro() {
+        guard canPlayIntro else { return }
+        let rewind = !score.loopIntro && !isPlaying && !isLoading
+        edit("Play Intro Before Cycle", recordPosition: rewind) { $0.loopIntro.toggle() }
+        if rewind { seek(to: 0) }
     }
 
     func loopSelection() {
@@ -385,9 +500,18 @@ final class Workspace: ObservableObject {
         if isPlaying || isLoading {
             conductor.stop()
         } else {
+            if !deferredPlugins.isEmpty {
+                allowPreload(of: score.tracks.compactMap(\.instrument) + score.tracks.flatMap(\.effects)
+                             + score.auxes.flatMap(\.effects))
+            }
             let tick = playhead >= score.lengthTicks ? 0 : playhead
             conductor.play(score, from: tick)
         }
+    }
+
+    func cancelLoading() {
+        guard isLoading else { return }
+        conductor.stop()
     }
 
     func stop() {

@@ -12,13 +12,23 @@ extension Workspace {
         var family: NSMenu?
         for instrument in Instrument.all {
             if family?.title != instrument.family { family = menu.section(instrument.family) }
+            if instrument.program == DrumKit.program {
+                family?.command("Drum Kit") { self.addTrack(program: DrumKit.program, drumKit: true) }
+            }
             family?.command(instrument.name) { self.addTrack(program: instrument.program) }
         }
         menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
     }
 
-    func addTrack(program: Int) {
+    func addTrack(program: Int, drumKit: Bool = false) {
         var part = makePart(Instrument.lookup(program))
+        if program == DrumKit.program, drumKit != (part.currentSound.isDrumKit || part.currentSound.isBBCDrumKit) {
+            let sound = drumKit ? SoundPreset.drumKit : .builtIn(program: program)
+            part.name = sound.writtenInstrument.name
+            part.clef = sound.writtenInstrument.clef
+            do { try part.applySound(sound) }
+            catch { report(error.localizedDescription); return }
+        }
         let name = part.name
         var suffix = 2
         while score.tracks.contains(where: { $0.name == part.name }) {
@@ -29,6 +39,8 @@ extension Workspace {
     }
 
     private func insertTrack(_ part: Track, after id: String) {
+        var part = part
+        part.restrictSends(to: score.auxes)
         let index = score.tracks.firstIndex { $0.id == id }.map { $0 + 1 } ?? score.tracks.count
         edit("Add Part") { $0.tracks.insert(part, at: index) }
         selectTrack(part.id)

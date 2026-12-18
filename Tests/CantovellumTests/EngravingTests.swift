@@ -34,9 +34,9 @@ final class EngravingTests: XCTestCase {
         }
     }
 
-    @MainActor private func draw(_ canvas: StaffCanvas) throws {
-        canvas.frame = NSRect(x: 0, y: 0, width: 800, height: 320)
-        let context = try XCTUnwrap(CGContext(data: nil, width: 800, height: 320, bitsPerComponent: 8,
+    @MainActor private func draw(_ canvas: StaffCanvas, width: Int = 800) throws {
+        canvas.frame = NSRect(x: 0, y: 0, width: width, height: 320)
+        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: 320, bitsPerComponent: 8,
                                               bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         NSGraphicsContext.saveGraphicsState()
@@ -46,11 +46,89 @@ final class EngravingTests: XCTestCase {
     }
 
     @MainActor
+    func testEveryPrintedMarkHasItsOwnMappingTargetAtCompactZoom() async throws {
+        _ = NSApplication.shared
+        let marks = Articulation.allCases.flatMap { $0 == .legato ? [$0, $0] : [$0] }
+        let notes = marks.enumerated().map { index, mark in
+            Note(pitch: 72, start: index * 120, duration: 120, articulation: mark,
+                 direction: mark == .normal ? .arco : nil)
+        }
+        let score = Score(bars: 4, tracks: [Track(notes: notes)])
+        let workspace = Workspace(score: score, sounds: SoundStore { SoundLibrary() })
+        workspace.zoom = 0.5
+        let canvas = StaffCanvas(workspace)
+        try draw(canvas, width: Int(canvas.grid.end.rounded(.up)) + 10)
+        let row = try XCTUnwrap(canvas.staff.rows.first)
+        let hits = try XCTUnwrap(canvas.markTargets[0])
+        XCTAssertEqual(Set(hits.map(\.mark)), Set(Articulation.allCases))
+        for (index, hit) in hits.enumerated() {
+            XCTAssertGreaterThanOrEqual(hit.rect.minY, row.top, hit.mark.title)
+            XCTAssertLessThanOrEqual(hit.rect.maxY, row.bottom, hit.mark.title)
+            XCTAssertGreaterThanOrEqual(hit.rect.minX, canvas.grid.origin, hit.mark.title)
+            XCTAssertLessThanOrEqual(hit.rect.maxX, canvas.grid.end, hit.mark.title)
+            for next in hits.dropFirst(index + 1) where hit.rect.intersects(next.rect) {
+                XCTFail("\(hit.mark.title) overlaps \(next.mark.title)")
+            }
+            let point = CGPoint(x: hit.rect.midX, y: hit.rect.midY)
+            XCTAssertTrue(canvas.openArticulation(at: point, row: 0))
+            XCTAssertEqual(workspace.soundEditor?.mark, hit.mark)
+            XCTAssertEqual(workspace.selectedNoteIDs, [hit.note.id])
+            workspace.soundEditor = nil
+        }
+        XCTAssertEqual(workspace.score, score)
+    }
+
+    @MainActor
+    func testSpiccatoReusesTextUntilRestButKeepsEachNoteClickable() async throws {
+        _ = NSApplication.shared
+        var notes = [0, 240, 480, 960, 1200].map { Note(pitch: 67, start: $0, duration: 240, articulation: .spiccato) }
+        notes[4].marks = [.staccato, .spiccato]
+        let score = Score(bars: 1, tracks: [Track(notes: notes)])
+        let canvas = StaffCanvas(Workspace(score: score, sounds: SoundStore { SoundLibrary() }))
+        try draw(canvas)
+        let columns = try XCTUnwrap(canvas.staff.rows.first?.measures[0]?.columns)
+        XCTAssertEqual(columns.map { $0.markings.directions.count }, [1, 0, 0, 1, 1])
+        XCTAssertTrue(columns.allSatisfy { $0.markings.symbols.count == 1 })
+        let hits = try XCTUnwrap(canvas.markTargets[0])
+        XCTAssertEqual(Set(hits.filter { $0.mark == .spiccato }.map(\.note.id)), Set(notes.map(\.id)))
+        XCTAssertEqual(hits.filter { $0.mark == .staccato }.map(\.note.id), [notes[4].id])
+    }
+
+    @MainActor
+    func testCombinedMarkingsPreserveOwnersAndLeaveRoomForSlur() async throws {
+        _ = NSApplication.shared
+        var low = Note(pitch: 72, duration: 240, slurStart: true, direction: .arco)
+        low.marks = [.sulPonticelloTremolo, .accent]
+        var high = Note(pitch: 76, duration: 240)
+        high.marks = [.shortHarmonic, .sforzando]
+        let last = Note(pitch: 77, start: 240, duration: 240, articulation: .legatoText, slurEnd: true)
+        let score = Score(bars: 1, tracks: [Track(notes: [low, high, last])])
+        let workspace = Workspace(score: score, sounds: SoundStore { SoundLibrary() })
+        let canvas = StaffCanvas(workspace)
+        try draw(canvas)
+        let hits = try XCTUnwrap(canvas.markTargets[0])
+        XCTAssertEqual(Set(hits.filter { $0.note.id == low.id }.map(\.mark)), [.normal, .sulPonticelloTremolo, .accent, .legato])
+        XCTAssertEqual(Set(hits.filter { $0.note.id == high.id }.map(\.mark)), [.shortHarmonic, .sforzando])
+        XCTAssertEqual(hits.filter { $0.note.id == last.id }.map(\.mark), [.legatoText])
+        XCTAssertNotNil(canvas.staff.rows.first?.measures[0]?.columns.first?.dynamic)
+        for (index, hit) in hits.enumerated() {
+            for next in hits.dropFirst(index + 1) where hit.rect.intersects(next.rect) {
+                XCTFail("\(hit.mark.title) overlaps \(next.mark.title)")
+            }
+        }
+    }
+
+    @MainActor
     func testMarkTargetsOpenWrittenRowsOnlyInSelect() async throws {
         _ = NSApplication.shared
         var note = Note(pitch: 74, start: 240, duration: 240)
         note.marks = [.accent, .staccato]
-        let part = Track(name: "Bob", program: 73, notes: [note])
+        var sound = SoundPreset(name: "Flute", program: 73, instrument: Plugin())
+        let override = PatchTechnique(name: "Long Flutter", trigger: .init())
+        try sound.upsertTechnique(override)
+        note.setPlaybackTechnique(override)
+        var part = Track(name: "Bob", program: 73, notes: [note])
+        try part.applySound(sound)
         let workspace = Workspace(score: Score(bars: 2, tracks: [part]))
         let canvas = StaffCanvas(workspace)
         try draw(canvas)
@@ -67,6 +145,12 @@ final class EngravingTests: XCTestCase {
             XCTAssertTrue(canvas.openArticulation(at: point, row: 0))
             XCTAssertEqual(workspace.soundEditor?.track.id, part.id)
             XCTAssertEqual(workspace.soundEditor?.mark, mark.mark)
+            XCTAssertEqual(workspace.soundEditor?.focusMapping, true)
+            let selected = try XCTUnwrap(workspace.soundEditor?.note)
+            XCTAssertEqual(selected.id, note.id)
+            let summary = part.playbackSummary(for: selected, using: sound)
+            XCTAssertTrue(summary.contains("Long Flutter"))
+            XCTAssertTrue(summary.contains("override"))
             XCTAssertEqual(workspace.selectedNoteIDs, [note.id])
             workspace.soundEditor = nil
         }
@@ -177,5 +261,27 @@ final class EngravingTests: XCTestCase {
         XCTAssertEqual(rests.first { $0.rect.contains(.init(x: center, y: y)) }?.tick, 1440)
         XCTAssertTrue(rests.contains { $0.tick == 0 })
         XCTAssertTrue(rests.contains { $0.tick == 960 })
+    }
+}
+
+extension EngravingTests {
+    @MainActor
+    func testReleasingEraserDuringPendingPlaybackDiscardsTheDrag() async throws {
+        _ = NSApplication.shared
+        let note = Note(pitch: 60)
+        let score = Score(tracks: [Track(notes: [note])])
+        let workspace = Workspace(score: score, sounds: SoundStore { SoundLibrary() })
+        defer { workspace.conductor.reset() }
+        let canvas = StaffCanvas(workspace)
+        canvas.drag = ScoreGesture(action: .erase, origin: .zero, trackID: workspace.selectedTrackID)
+        canvas.erased.insert(note.id)
+        let release = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseUp, location: .zero,
+            modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 0))
+        workspace.togglePlayback()
+        XCTAssertNotNil(workspace.loadingProgress)
+        canvas.mouseUp(with: release)
+        XCTAssertNil(canvas.drag)
+        XCTAssertTrue(canvas.erased.isEmpty)
+        XCTAssertEqual(workspace.score, score)
     }
 }

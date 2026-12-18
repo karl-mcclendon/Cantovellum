@@ -30,23 +30,8 @@ struct StaffMeasurePainter {
         for (tick, rhythm) in measure.rests {
             rest(rhythm, x: grid.x(tick), tick: tick)
         }
-        let columns = measure.columns
-        var start = 0
-        while start < columns.count {
-            var end = start + 1
-            let first = columns[start]
-            if first.value.flags > 0 {
-                while end < columns.count {
-                    let next = columns[end]
-                    let last = columns[end-1]
-                    guard next.value.flags > 0,
-                          next.tick / grid.groupTicks == first.tick / grid.groupTicks,
-                          last.tick + last.value.ticks == next.tick else { break }
-                    end += 1
-                }
-            }
-            drawGroup(columns[start..<end], targets: &targets)
-            start = end
+        measure.forEachGroup(middle: row.middle, groupTicks: grid.groupTicks) { group in
+            drawGroup(group, targets: &targets)
         }
     }
 
@@ -73,21 +58,18 @@ struct StaffMeasurePainter {
         }
     }
 
-    private func drawGroup(_ group: ArraySlice<StaffColumn>, targets: inout [StaffTarget]) {
+    private func drawGroup(_ stems: StemGroup, targets: inout [StaffTarget]) {
+        let group = stems.columns
         guard let first = group.first, let last = group.last else { return }
-        let low = group.map(\.low).min()!
-        let high = group.map(\.high).max()!
-        let up = low + high < 2 * row.middle
+        let up = stems.up
         let direction: CGFloat = up ? -1 : 1
         let stemX: (StaffColumn) -> CGFloat = { grid.x($0.tick) - direction * s * 0.58 }
         let firstX = stemX(first)
         let distance = max(1, stemX(last) - firstX)
         let dy = y(up ? last.high : last.low) - y(up ? first.high : first.low)
         let slope = max(-0.95*s, min(0.95*s, dy * 0.35)) / distance
-        let maxFlags = group.map(\.value.flags).max()!
-        let stemLength = 3.48 + 0.55 * CGFloat(max(0, maxFlags - 2))
         let bases = group.map { column in
-            y(up ? column.high : column.low) + direction * s * stemLength - (stemX(column) - firstX)*slope
+            y(up ? column.high : column.low) + direction * s * stems.length - (stemX(column) - firstX)*slope
         }
         let base = up ? min(row.center, bases.min()!) : max(row.center, bases.max()!)
         let beamY: (CGFloat) -> CGFloat = { base + ($0 - firstX) * slope }
@@ -157,9 +139,10 @@ struct StaffMeasurePainter {
                 }
             }
             if let dynamic = col.dynamic {
-                pen.text(dynamic, x, row.dynamicsY, pen.serif(s*1.98, italic: true), ink)
+                let dx = col.marks.contains(.sforzando) ? -1.4*s : 0
+                pen.text(dynamic, x+dx, row.dynamicsY, pen.serif(s*1.98, italic: true), ink)
             }
-            articulations(col, up: up, stemEnd: end, ink: colInk)
+            articulations(col, up: up, stemEnd: end - direction * s * stems.flagDepth, ink: colInk)
         }
         if first.value.triplet {
             let mid = (firstX + stemX(last)) * 0.5
@@ -187,38 +170,39 @@ struct StaffMeasurePainter {
         let position = up ? col.low : col.high
         let edge = y(position)
         var yy = edge + side * s * (abs(position - row.middle) % 2 == 0 ? 1.5 : 1)
-        if marks.contains(.staccato) {
-            pen.dot(x, yy, 0.21*s, ink)
-            target(.staccato, yy, width: 1, height: 0.96)
-            yy += side*s
+        for symbol in StaffMarkings.Symbol.allCases {
+            guard let mark = col.markings.symbols[symbol] else { continue }
+            if symbol != .dot && symbol != .tenuto {
+                yy = up ? max(yy, row.center + 3*s) : min(yy, row.center - 3*s)
+            }
+            if symbol == .snap { yy += side * 0.22*s }
+            pen.symbol(symbol, at: x, y: yy, side: side, ink: ink)
+            target(mark, yy, width: 1.55, height: symbol.advance - 0.18)
+            yy += side * symbol.advance * s
         }
-        if marks.contains(.tenuto) {
-            pen.line(x - 0.67*s, yy, x + 0.67*s, yy, ink, 0.17*s)
-            target(.tenuto, yy, width: 1.5, height: 0.88)
-            yy += side*s
+        for (index, label) in col.markings.directions.enumerated() {
+            let top = row.directionY - CGFloat(index) * StaffMarkings.lineHeight * s
+            pen.text(label.text, x, top, StaffMarkings.font(s), ink)
+            target(label.mark, top, width: StaffMarkings.width(label.text, space: s) / s, height: 1.75)
         }
-        var beyond = up ? max(yy, row.center + 3*s) : min(yy, row.center - 3*s)
-        if marks.contains(.accent) {
-            pen.line(x - 0.71*s, beyond - 0.35*s, x + 0.71*s, beyond, ink, 0.18*s)
-            pen.line(x - 0.71*s, beyond + 0.35*s, x + 0.71*s, beyond, ink, 0.15*s)
-            target(.accent, beyond, width: 1.6, height: 1.08)
-            beyond += side * 1.2*s
+        if marks.contains(.sforzando) {
+            let dx = col.dynamic == nil ? 0 : 1.65*s
+            pen.text("sfz", x+dx, row.dynamicsY, pen.serif(s*1.98, italic: true), ink)
+            target(.sforzando, row.dynamicsY, width: 2.5, height: 1.9, dx: dx)
         }
-        if marks.contains(.marcato) {
-            pen.line(x - 0.45*s, beyond + 0.5*s, x, beyond - 0.5*s, ink, 0.12*s)
-            pen.line(x, beyond - 0.5*s, x + 0.45*s, beyond + 0.5*s, ink, 0.24*s)
-            target(.marcato, beyond, width: 1.2, height: 1.1)
-            beyond += side * 1.2*s
+        if col.approach {
+            for style in [Articulation.fall, .rip] where marks.contains(style) {
+                let dy = (style == .fall ? -1.6 : 1.6) * s
+                let dx = -(col.left + 0.2) * s
+                let cy = y(style == .fall ? col.high : col.low)
+                pen.approach(to: x+dx, y: cy, dy: dy, ink: ink)
+                target(style, cy + dy/2, width: 1.9, height: 1.58, dx: dx - 0.95*s)
+            }
         }
-        if let direction = col.direction ?? (marks.contains(.pizzicato) ? .pizzicato : nil) {
-            let top = min(row.center - 3.5*s, y(col.high)-s*1.55, stemEnd-s, beyond-s)
-            pen.text(direction == .arco ? "arco" : "pizz.", x, top, pen.serif(s*1.45, italic: true), ink)
-            target(direction == .arco ? .normal : .pizzicato, top, width: 2.8, height: 1.3)
-        }
-        if marks.contains(.tremolo) {
-            let stem = x + side * s * 0.58
+        if let style = col.markings.tremolo {
+            let stem = col.value.power == 0 ? x : x + side * s * 0.58
             let cy = (y(up ? col.high : col.low) + stemEnd) * 0.5
-            target(.tremolo, cy, width: 1.35, height: 1.8, dx: stem - x)
+            target(style, cy, width: 1.35, height: 1.9, dx: stem - x)
             for mark in -1...1 {
                 let ty = cy + CGFloat(mark) * s * 0.59
                 pen.line(stem-0.65*s, ty + 0.3*s, stem+0.65*s, ty - 0.3*s, ink, 0.36*s)

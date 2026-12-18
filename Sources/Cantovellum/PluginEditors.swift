@@ -244,9 +244,7 @@ private final class PluginEditors: NSObject, NSWindowDelegate {
     private func remove(_ session: Session, close: Bool = true) {
         sessions[session.slot] = nil
         session.task?.cancel()
-        if session.unit != nil {
-            workspace?.conductor.invalidateAudioUnit(trackID: session.slot.trackID, effectIndex: session.slot.effect)
-        }
+        workspace?.invalidateAudioUnit(trackID: session.slot.trackID, effectIndex: session.slot.effect)
         session.window.delegate = nil
         if close { session.window.close() }
         if sessions.isEmpty {

@@ -25,7 +25,11 @@ struct CompositionView: View {
             HStack {
                 Label("Expression & Markers", systemImage: "slider.horizontal.3").font(.headline)
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Done") {
+                    if workspace.loadingProgress != nil { workspace.cancelLoading() }
+                    else { dismiss() }
+                }
+                .keyboardShortcut(.cancelAction)
             }
             .overlay {
                 Picker("Section", selection: $section) {
@@ -48,6 +52,8 @@ struct CompositionView: View {
         }
         .frame(width: 790, height: 504)
         .background(Color.studioBase).tint(Color.studioAccent)
+        .playbackLoading(workspace.loadingProgress, cancel: workspace.cancelLoading)
+        .interactiveDismissDisabled(workspace.loadingProgress != nil)
         .preferredColorScheme(.dark)
     }
 

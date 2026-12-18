@@ -9,6 +9,7 @@ struct PluginReview {
         let insert: Int?
         let plugin: Plugin
         let previous: Plugin?
+        var isAux = false
 
         var role: String { insert.map { "Insert \($0)" } ?? "Instrument" }
         var codes: String { "\(plugin.type)/\(plugin.subtype)/\(plugin.manufacturer)" }
@@ -25,7 +26,7 @@ struct PluginReview {
             let status = plugin.bypass ? "Bypassed" : "Enabled"
             let title = match.map { clean($0.name) } ?? "Not found locally"
             return """
-            Part \(track)   \(clean(name))   ·   \(role)
+            \(isAux ? "Aux" : "Part") \(track)   \(clean(name))   ·   \(role)
             \(codes)   ·   \(title)
             Score label “\(clean(plugin.name))”   ·   \(state)   ·   \(status)
             """
@@ -42,17 +43,24 @@ struct PluginReview {
         lazy var library = loadLibrary()
         let tracks = Dictionary(uniqueKeysWithValues: (previous?.tracks ?? []).map { ($0.id, $0) })
         var changes: [Assignment] = []
-        for (index, track) in incoming.tracks.enumerated() {
-            let old = tracks[track.id]
+        let auxes = Dictionary(uniqueKeysWithValues: (previous?.auxes ?? []).map { ($0.id, $0.effectTrack) })
+        func review(_ track: Track, index: Int, old: Track?, isAux: Bool) {
             if let unit = track.instrument, unit != old?.instrument, library?.allowsInstrument(unit) != true {
                 changes.append(Assignment(track: index + 1, name: track.name, insert: nil, plugin: unit, previous: old?.instrument))
             }
             for (slot, unit) in track.effects.enumerated() {
                 let last = old.flatMap { $0.effects.indices.contains(slot) ? $0.effects[slot] : nil }
                 if unit != last {
-                    changes.append(Assignment(track: index + 1, name: track.name, insert: slot + 1, plugin: unit, previous: last))
+                    changes.append(Assignment(track: index + 1, name: track.name, insert: slot + 1, plugin: unit,
+                                              previous: last, isAux: isAux))
                 }
             }
+        }
+        for (index, track) in incoming.tracks.enumerated() {
+            review(track, index: index, old: tracks[track.id], isAux: false)
+        }
+        for (index, aux) in incoming.auxes.enumerated() {
+            review(aux.effectTrack, index: index, old: auxes[aux.id], isAux: true)
         }
         guard !changes.isEmpty else { return nil }
         self.fileName = clean(url?.lastPathComponent ?? incoming.title)
@@ -73,7 +81,7 @@ struct PluginReview {
             alert.informativeText = """
             “\(fileName)”   ·   Revision \(revision)
 
-            Playing, auditioning, editing or exporting audio can run installed plug-ins and apply saved presets. Continue only if you trust the source of this score and its changes.
+            Reloading can start installed plug-ins in the background and apply saved presets. Continue only if you trust the source of this score and its changes.
             """
         }
         let installed = AUHost.available()

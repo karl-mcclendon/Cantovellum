@@ -45,7 +45,7 @@ struct InstrumentSlot: View {
     let track: Track
 
     var body: some View {
-        let written = Instrument.lookup(track.program)
+        let written = track.currentSound.writtenInstrument
         Menu {
             ForEach(Catalog.families.indices, id: \.self) { index in
                 let family = Catalog.families[index]
@@ -55,7 +55,7 @@ struct InstrumentSlot: View {
                             workspace.changeInstrument(item, on: track)
                         } label: {
                             if item.program == track.program {
-                                Label(item.name, systemImage: "checkmark")
+                                Label(written.name, systemImage: "checkmark")
                             } else {
                                 Text(item.name)
                             }
@@ -92,13 +92,12 @@ private struct SoundMenu: View {
         let preferred = store.library.defaultSound(for: track.program)
         let bypass = track.instrument?.bypass == true
         Menu {
-            Section("Sounds for \(Instrument.lookup(track.program).name)") {
-                let builtIn = SoundPreset.builtIn(program: track.program)
-                let choices = [builtIn] + store.library.sounds(for: track.program).filter { $0.id != builtIn.id }
+            Section("Sounds for \(sound.writtenInstrument.name)") {
+                let choices = SoundPreset.builtIns(for: track.program) + store.library.sounds(for: track.program)
                 ForEach(choices, id: \.id) { choice in
                     Button {
                         if choice.replacesVersion(on: track) { comparing = choice }
-                        else { workspace.useSound(choice, on: track.id) }
+                        else { workspace.requestSound(choice, on: track) }
                     } label: {
                         let title = choice.versionName + (choice.id == preferred.id ? "  ★" : "")
                         if choice == sound {

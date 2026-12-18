@@ -39,7 +39,7 @@ include three eight-bar loops and a four-minute orchestral piece.
 2. Click a rest and choose **Write here**. Press **3** for quarters, then
    type **C D E**. Each letter writes a note and advances the caret.
    **Grid** controls where clicks snap, independently of duration.
-3. Press **Esc**, select D and choose **Articulation → Staccato** in the
+3. Press **Esc**, select D and choose **Markings → Staccato** in the
    inspector. Drag the note vertically for pitch or horizontally for time.
    Use the blue handle for length.
 4. Press **Space** to hear the phrase. Adjust velocity in **Piano Roll**
@@ -54,9 +54,14 @@ See the [editor guide](docs/GUI.md) for MIDI input and other shortcuts.
 
 Choose **Cantovellum → Instrument Setup…** or click **Sounds** in the
 toolbar, even with no parts in the score. Search for `Flute` and press
-Return. Choose **Built-in Flute**, select **Staccato** and set **Length %**
-to 30. Click **Audition** to hear the shorter middle note without changing
-the score.
+Return. Choose **Built-in Flute → Written Markings**, select **Staccato**
+and set **Length %** to 30. Click **Audition** to hear the shorter middle
+note without changing the score.
+
+For a sampled instrument, **Articulations** lists the selected patch’s
+techniques. In the score, select notes and use **Articulation** in the
+inspector to hear a specific technique while keeping the printed marks.
+Choose **As written** to follow the sound’s marking rules again.
 
 Choose **Save As…** to name the sound, then **Make Default** for new
 flutes across projects. The app, CLI and MCP share sounds and defaults.
@@ -124,17 +129,18 @@ restores the previous music in memory. Saving creates another revision.
 
 ## Compatibility and limits
 
-- Keep the `.canto` master. Saving a custom sound, explicit spelling,
-  combined marks, slur, tie or playing direction upgrades the file to
-  [schema 2](docs/API.md). Older builds cannot open it.
-- [MIDI and MusicXML](docs/INTERCHANGE.md) omit sound maps, plug-in state,
-  project IDs and loops. Each score uses one tempo, meter and major or
-  minor key. Staff notation is concert pitch.
+- Keep the `.canto` master. Saving a custom sound, playback articulation,
+  explicit spelling, combined marks, slur, tie or playing direction upgrades
+  the file to [schema 2](docs/API.md). Older builds may lose new fields.
+- [MIDI and MusicXML](docs/INTERCHANGE.md) omit playback articulations, sound
+  maps, plug-in state, project IDs and loops. Each score uses one tempo,
+  meter and major or minor key. Staff notation is concert pitch.
 - Step entry accepts Core MIDI notes. Physical controllers remain unverified.
   Real-time MIDI recording and print-ready parts are outside this preview.
 - Install [Audio Units](docs/Plugins.md) and sample libraries separately.
-  Opening a score stops playback without a plug-in prompt. Use only trusted
-  scores and plug-ins. [External edits](docs/Plugins.md#reviewing-shared-scores)
+  Opening a score stops playback and prepares built-in sounds and trusted
+  patches in the background. Press **Play** while loading to see progress.
+  Use only trusted scores and plug-ins. [External edits](docs/Plugins.md#reviewing-shared-scores)
   that add or change an instrument outside the Sound Library or an insert
   effect pause automatic reload for review.
 - The CLI requires `--trust-plugins` to render Audio Units. MCP cannot

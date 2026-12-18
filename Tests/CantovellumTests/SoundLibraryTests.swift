@@ -6,6 +6,30 @@ import XCTest
 @testable import Cantovellum
 
 final class SoundLibraryTests: XCTestCase {
+    @MainActor
+    func testDrumKitSearchAndDefaultUseTheSameInstrumentSlot() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = SoundStore { try SoundLibrary.load(from: url) }
+        try store.update { try $0.setDefault(.drumKit) }
+        for query in ["GM drum kit", "Drum Kit", "Built-in Drum Kit"] {
+            let groups = InstrumentBrowser.groups(in: store.library, search: query, savedOnly: false)
+            XCTAssertEqual(InstrumentBrowser.searchSound(in: store.library, search: query, groups: groups), .drumKit)
+            XCTAssertEqual(SoundLibraryView.partSoundResults(SoundPreset.builtIns(for: 117), search: query), [.drumKit])
+        }
+        let part = store.makePart(.lookup(117))
+        XCTAssertEqual(part.name, "Drum Kit")
+        XCTAssertEqual(part.clef, .bass)
+        XCTAssertEqual(part.currentSound, .drumKit)
+        let workspace = Workspace(score: Score(), sounds: store)
+        workspace.addTrack(program: 117)
+        XCTAssertEqual(workspace.selectedTrack?.currentSound, .builtIn(program: 117))
+        XCTAssertEqual(workspace.selectedTrack?.name, "Melodic Tom")
+        workspace.addTrack(program: 117, drumKit: true)
+        XCTAssertEqual(workspace.selectedTrack?.currentSound, .drumKit)
+        XCTAssertEqual(workspace.selectedTrack?.name, "Drum Kit")
+    }
+
     func testAuditionFallbackFitsActiveBBCPatchesOnly() {
         let bbc = Plugin(subtype: "Sant", manufacturer: "SpFi")
         let expected = [9: 88, 13: 79, 14: 67, 43: 43, 47: 48, 57: 53, 58: 41, 72: 84, 117: 60]
@@ -354,6 +378,7 @@ final class SoundLibraryTests: XCTestCase {
         workspace.configureInstruments()
         let editor = try XCTUnwrap(workspace.soundEditor)
         XCTAssertTrue(editor.isGlobal)
+        XCTAssertFalse(editor.focusMapping)
         XCTAssertEqual(editor.mark, .normal)
         XCTAssertNotEqual(editor.track.id, part.id)
         var expected = Track(id: editor.track.id, name: "Flute", program: 73)
@@ -365,6 +390,7 @@ final class SoundLibraryTests: XCTestCase {
         workspace.editSound()
         let local = try XCTUnwrap(workspace.soundEditor)
         XCTAssertFalse(local.isGlobal)
+        XCTAssertFalse(local.focusMapping)
         XCTAssertEqual(local.track, part)
         XCTAssertEqual(local.mark, .staccato)
         workspace.configureInstruments()

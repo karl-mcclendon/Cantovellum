@@ -1,6 +1,17 @@
 import AppKit
+import Orchestra
 import ScoreCore
 import SwiftUI
+
+extension Score {
+    func noteLocation(_ note: Note) -> String {
+        let beat = Score.ppq * 4 / denominator
+        let offset = note.start % beat
+        let extra = offset == 0 ? "" : " + \(offset)t"
+        let pitch = note.spelling ?? pitchName(note.pitch)
+        return "\(pitch) · bar \(note.start / ticksPerBar + 1), beat \(note.start % ticksPerBar / beat + 1)\(extra)"
+    }
+}
 
 struct InspectorView: View {
     @EnvironmentObject private var workspace: Workspace
@@ -145,14 +156,48 @@ private struct NoteInspector: View {
                         .help("Insert a note at the writing position")
                 }
             } else {
+                let owners = track.articulationControllerIDs
+                let attacks = notes.filter { owners[$0.id] == nil }
                 pitch
+                let hits = drumHits
+                if !hits.isEmpty { drumHit(hits) }
                 position
                 duration
                 dynamics
-                articulation
+                markings(attacks: attacks)
+                articulation(attacks: attacks, owners: owners)
                 phrase
                 actions
             }
+        }
+    }
+
+    private var drumHits: [Int: String] {
+        let sound = track.currentSound
+        if sound.isDrumKit { return sound.auditionRange().hitNames }
+        guard sound.isBBCDrumKit, sound.instrument?.bypass == false,
+              let hits = sound.techniques.first(where: { $0.name == "Hits" }),
+              notes.allSatisfy({ note in
+                  let trigger = sound.playback(for: note).trigger
+                  return trigger.map(hits.trigger.selects) ?? (sound.selectedTechnique(id: nil)?.id == hits.id)
+              }) else { return [:] }
+        return sound.auditionRange(for: hits).hitNames
+    }
+
+    private func drumHit(_ names: [Int: String]) -> some View {
+        row("Drum") {
+            Menu(common(\.pitch).flatMap { names[$0] } ?? "Choose hit") {
+                ForEach(names.keys.sorted(), id: \.self) { key in
+                    Button("\(names[key] ?? "") · \(key)") {
+                        workspace.editSelectedNotes("Change Drum Hit") {
+                            $0.pitch = key
+                            $0.spelling = nil
+                        }
+                        if let note = workspace.selectedNotes.first { workspace.audition(note: note) }
+                    }
+                }
+            }
+            .accessibilityLabel("Drum hit")
         }
     }
 
@@ -244,25 +289,25 @@ private struct NoteInspector: View {
         }
     }
 
-    @ViewBuilder private var articulation: some View {
+    @ViewBuilder private func markings(attacks: [Note]) -> some View {
         let marks = common(\.marks)
-        let title = marks.map { $0.isEmpty ? "Normal" : $0.map { $0.rawValue.capitalized }.joined(separator: " + ") } ?? "Mixed"
-        let warning = mappingWarning(for: marks)
-        row("Articulation") {
-            Menu(title) {
-                ForEach(Articulation.allCases, id: \.self) { style in
-                    Toggle(style.rawValue.capitalized, isOn: Binding(
-                        get: { notes.allSatisfy { style == .normal ? $0.marks.isEmpty : $0.marks.contains(style) } },
-                        set: { _ in workspace.toggleWrittenMark(style) }
-                    ))
-                }
+        let title = marks.map { $0.isEmpty ? "None" : $0.map(\.title).joined(separator: " + ") } ?? "Mixed"
+        let warning = mappingWarning(for: marks, attacks: attacks)
+        row("Markings") {
+            Menu {
+                MarkingMenuItems(sound: track.currentSound, selected: notes.commonMarks,
+                                 normalTitle: "Clear Marks", choose: workspace.toggleWrittenMark)
+            } label: {
+                Text(title).lineLimit(1).truncationMode(.middle)
             }
-            .help("Toggle marks independently. Normal clears the selected markings.")
+            .accessibilityLabel("Written markings")
+            .accessibilityValue(title)
+            .help("\(title) · Toggle markings on the staff. Clear Marks removes all markings on the selected notes.")
             Button {
                 workspace.editSound(trackID: track.id, mark: warning?.written ?? notes.first?.articulation)
             } label: { Image(systemName: "waveform") }
-            .accessibilityLabel("Map the selected articulation")
-            .help("Map the selected articulation")
+            .accessibilityLabel("Map the selected marking")
+            .help("Map the selected marking to a playback articulation")
         }
         if let warning {
             let reason = warning.trigger.kind == .unverified ? "Unverified trigger" : warning.match.title
@@ -273,10 +318,110 @@ private struct NoteInspector: View {
         }
     }
 
-    private func mappingWarning(for marks: [Articulation]?) -> ArticulationMapping? {
-        guard let marks, track.instrument?.bypass != true, !track.currentSound.unavailable else { return nil }
+    private func mappingWarning(for marks: [Articulation]?, attacks: [Note]) -> ArticulationMapping? {
+        guard let marks, attacks.contains(where: { $0.playbackTechnique == nil }),
+              track.instrument?.bypass != true, !track.currentSound.unavailable else { return nil }
         let mappings = (marks.isEmpty ? [.normal] : marks).map(track.currentSound.mapping(for:))
         return mappings.first { $0.trigger.kind == .unverified } ?? mappings.first { $0.match != .exact }
+    }
+
+    @ViewBuilder private func articulation(attacks: [Note], owners: [String: String]) -> some View {
+        let sound = track.currentSound
+        let choices = sound.techniques
+        let current = attacks.first?.playbackTechnique
+        let mixed = attacks.contains { $0.playbackTechnique != current }
+        let name = choices.first { $0.id == current }?.name ?? attacks.first?.playbackTechniqueName
+        let title = attacks.isEmpty ? "Tied continuation" : mixed ? "Mixed" :
+            current == nil ? "As written" : name ?? "Unavailable"
+        let saved = Set(attacks.compactMap(\.playbackTechnique))
+        if sound.instrument != nil || !saved.isEmpty || choices.count > 1 {
+            let bypassed = sound.instrument?.bypass == true
+            let missing = !bypassed && sound.unavailable
+            let reset = sound.techniqueReset.trigger
+            let playable = Set(choices.compactMap { !missing && sound.canPlay($0.trigger, reset: reset) ? $0.id : nil })
+            row("Articulation") {
+                Menu {
+                    techniqueChoice("As written", id: nil, checked: !mixed && current == nil)
+                    if !choices.isEmpty {
+                        Divider()
+                        ForEach(choices) { item in
+                            let enabled = playable.contains(item.id)
+                            techniqueChoice(enabled ? item.name : "\(item.name) (unavailable)",
+                                            id: item.id, checked: !mixed && item.id == current)
+                                .disabled(!enabled)
+                        }
+                    }
+                } label: {
+                    Text(title).lineLimit(1).truncationMode(.middle)
+                }
+                .disabled(attacks.isEmpty || (saved.isEmpty && (choices.isEmpty || missing || bypassed)))
+                .accessibilityLabel("Playback articulation")
+                .accessibilityValue(title)
+                .help("\(title) · Choose an articulation from \(sound.name) without changing the printed markings.")
+            }
+            if !saved.isSubset(of: playable) {
+                let affected = attacks.filter { $0.playbackTechnique.map { !playable.contains($0) } == true }
+                Text(unavailableSummary(affected, sound: sound))
+                    .font(.system(size: 11)).foregroundStyle(Color.studioLoop)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if playable.isEmpty && !attacks.isEmpty && !missing && !bypassed {
+                Text(choices.isEmpty ? "Add articulations in Part Sound."
+                     : "Verify the switches and Normal reset in Part Sound.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+        }
+        if attacks.count < notes.count {
+            tieGuidance(Set(notes.compactMap { owners[$0.id] }))
+        }
+    }
+
+    private func unavailableSummary(_ affected: [Note], sound: SoundPreset) -> String {
+        if affected.count == 1, let note = affected.first {
+            return track.playbackSummary(for: track.performanceNote(for: note), using: sound)
+        }
+        let choices = Dictionary(uniqueKeysWithValues: sound.techniques.map { ($0.id, $0.name) })
+        let names = Set(affected.compactMap { note in
+            note.playbackTechnique.map { choices[$0] ?? note.playbackTechniqueName ?? $0 }
+        }).sorted().joined(separator: ", ")
+        let fallback = sound.instrument?.bypass != true && sound.unavailable ?
+            "Restore or bypass the missing instrument." : "Playback follows the written markings."
+        return "\(affected.count) notes · \(names) unavailable. \(fallback)"
+    }
+
+    @ViewBuilder private func tieGuidance(_ ids: Set<String>) -> some View {
+        if let first = track.notes.first(where: { ids.contains($0.id) }) {
+            let location = workspace.score.noteLocation(first)
+            let title = ids.count == 1 ? "Select First Note" : "Select First Notes"
+            let guidance = ids.count == 1 ? "Tie controlled by \(location)." :
+                "The first notes of \(ids.count) ties control their articulations."
+            VStack(alignment: .leading, spacing: 4) {
+                Text(guidance)
+                if notes.count == 1 {
+                    Text(track.playbackSummary(for: track.performanceNote(for: first), using: track.currentSound))
+                    if let note = notes.first, let hidden = note.playbackTechnique {
+                        let name = track.currentSound.techniques.first { $0.id == hidden }?.name
+                            ?? note.playbackTechniqueName ?? hidden
+                        Text("\(name) on this continuation plays only if untied.")
+                        Button("Clear Inactive Override") {
+                            workspace.editSelectedNotes("Clear Inactive Override") { $0.setPlaybackTechnique(nil) }
+                        }
+                    }
+                }
+                Button(title) { workspace.selectPlaybackNotes(ids, on: track.id) }
+            }
+            .font(.system(size: 11))
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func techniqueChoice(_ name: String, id: String?, checked: Bool) -> some View {
+        Button {
+            if let note = workspace.setPlaybackTechnique(id), track.instrument?.bypass == true || !track.currentSound.unavailable {
+                workspace.audition(note: note)
+            }
+        } label: {
+            if checked { Label(name, systemImage: "checkmark") } else { Text(name) }
+        }
     }
 
     @ViewBuilder private var phrase: some View {
@@ -417,6 +562,24 @@ struct InspectorValue: View {
 }
 
 extension Workspace {
+    func setPlaybackTechnique(_ id: String?) -> Note? {
+        guard let original = selectedTrack else { return nil }
+        let targets = original.articulationTargets(selectedNotes)
+        let changed = Set(targets.filter { $0.playbackTechnique != id }.map(\.id))
+        guard !changed.isEmpty else { return nil }
+        let technique = id.flatMap(original.currentSound.playableTechnique(id:))
+        if id != nil && (original.currentSound.unavailable || technique == nil) {
+            showNotice("That articulation is unavailable for this sound.")
+            return nil
+        }
+        editTrack(original.id, "Change Articulation") { part in
+            for index in part.notes.indices where changed.contains(part.notes[index].id) {
+                part.notes[index].setPlaybackTechnique(technique)
+            }
+        }
+        return selectedNotes.first { changed.contains($0.id) && $0.playbackTechnique == id }
+    }
+
     func setDirection(_ direction: PlayingDirection?) {
         guard let first = selectedNotes.min(by: { $0.start < $1.start }) else { return }
         editTrack(selectedTrackID, "Set Playing Direction") { part in
@@ -428,7 +591,7 @@ extension Workspace {
 
     func toggleWrittenMark(_ style: Articulation) {
         let remove = selectedNotes.allSatisfy { $0.marks.contains(style) }
-        editSelectedNotes("Change Articulation") { note in
+        editSelectedNotes("Change Markings") { note in
             if style == .normal {
                 note.marks = []
             } else if remove {

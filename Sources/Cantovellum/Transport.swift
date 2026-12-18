@@ -97,6 +97,7 @@ struct StudioView: View {
             }
             .background(Color.studioBase)
         }
+        .playbackLoading(workspace.showComposition ? nil : workspace.loadingProgress, cancel: workspace.cancelLoading)
         .sheet(isPresented: $workspace.showSettings) {
             ScoreSettings(title: workspace.score.title, bars: String(workspace.score.bars))
                 .environmentObject(workspace)
@@ -106,6 +107,29 @@ struct StudioView: View {
         }
         .sheet(item: $workspace.soundEditor) { editor in
             SoundLibraryView(workspace: workspace, editor: editor).environmentObject(workspace)
+        }
+        .sheet(item: $workspace.soundAssignment) { assignment in
+            let part = assignment.part
+            let target = assignment.sound
+            OverrideReview(title: "\(part.name) · \(target.versionName)",
+                           action: assignment.instrument == nil ? "Change Sound" : "Change Instrument",
+                           part: part, target: target, score: workspace.score) { replacements in
+                try workspace.applySound(target, on: part, for: assignment.instrument, replacements: replacements)
+            }
+        }
+        .alert("Articulation conflict", isPresented: Binding(
+            get: { workspace.playbackIssue != nil },
+            set: { if !$0 { workspace.playbackIssue = nil } }
+        ), presenting: workspace.playbackIssue) { issue in
+            let ids = workspace.affectedNotes(for: issue)
+            if !ids.isEmpty {
+                Button(ids.count > 1 ? "Select Chord" : "Select Note") {
+                    workspace.selectPlaybackNotes(ids, on: issue.trackID)
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { issue in
+            Text(issue.message(in: workspace.score))
         }
         .tint(Color.studioAccent)
         .preferredColorScheme(.dark)
@@ -166,8 +190,16 @@ private struct TransportBar: View {
                 ControlButton(icon: w.isPlaying || w.isLoading ? "pause.fill" : "play.fill",
                               hint: "Play or pause  Space", active: w.isPlaying ? .mint : nil, width: 44,
                               action: w.togglePlayback)
-                ControlButton(icon: "repeat", hint: "Cycle  ⌘L", active: w.score.loopEnabled ? .studioLoop : nil,
-                              action: w.toggleLoop)
+                ControlButton(icon: "repeat", hint: w.canPlayIntro && w.score.loopIntro
+                              ? "Play intro once, then cycle  ⌘L" : "Cycle  ⌘L",
+                              active: w.score.loopEnabled ? .studioLoop : nil, action: w.toggleLoop)
+                    .contextMenu {
+                        Toggle("Play Intro Before Cycle", isOn: Binding(
+                            get: { w.canPlayIntro && w.score.loopIntro },
+                            set: { _ in w.toggleLoopIntro() }
+                        ))
+                        .disabled(!w.canPlayIntro)
+                    }
             }
             LCD()
             Spacer(minLength: 0)
@@ -383,9 +415,6 @@ private struct StatusStrip: View {
             } else if let job = w.renderJob {
                 ProgressView().controlSize(.mini)
                 Text("Exporting \(job)")
-            } else if w.isLoading {
-                ProgressView().controlSize(.mini)
-                Text("Loading instruments…")
             } else if let notice = w.notice {
                 Text(notice).foregroundStyle(Color.studioAccent)
                 if w.undoName == "Remove Part" {

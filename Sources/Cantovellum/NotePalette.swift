@@ -187,22 +187,12 @@ struct EditorBar: View {
         }.panelGroup()
     }
 
-    private func markActive(_ mark: Articulation) -> Bool {
-        w.correcting ? w.selectedNotes.allSatisfy { $0.marks.contains(mark) } : w.nextMarks.contains(mark)
-    }
-
     private var marks: some View {
-        Menu {
-            ForEach([Articulation.staccato, .tenuto, .accent, .marcato, .tremolo], id: \.self) { mark in
-                Toggle(mark.rawValue.capitalized, isOn: Binding(get: { markActive(mark) }, set: { active in
-                    if w.correcting { w.toggleWrittenMark(mark) }
-                    else if active { w.nextMarks.append(mark) }
-                    else { w.nextMarks.removeAll { $0 == mark } }
-                }))
-            }
-            Button("Clear Marks") {
-                if w.correcting { w.toggleWrittenMark(.normal) } else { w.nextMarks = [] }
-            }
+        let checked = w.correcting ? w.selectedNotes.commonMarks : w.nextMarks.isEmpty ? [.normal] : w.nextMarks
+        let summary = checked.isEmpty ? "Mixed" : checked == [.normal] ? "None" : checked.map(\.title).joined(separator: " + ")
+        return Menu {
+            MarkingMenuItems(sound: w.selectedTrack?.currentSound, selected: checked,
+                             normalTitle: "Clear Marks", choose: w.togglePaletteMark)
             if w.correcting {
                 Divider()
                 Button("Slur", action: w.toggleSlur)
@@ -216,9 +206,10 @@ struct EditorBar: View {
             }
         }
         .frame(width: compact ? 39 : 69)
-        .tint((w.correcting ? w.selectedNotes.contains { !$0.marks.isEmpty } : !w.nextMarks.isEmpty) ? Color.studioAccent : .secondary)
-        .accessibilityLabel("Articulation marks")
-        .help("Articulation marks")
+        .tint(checked == [.normal] ? Color.secondary : .studioAccent)
+        .accessibilityLabel("Written markings")
+        .accessibilityValue(summary)
+        .help((w.correcting ? "Selected notes" : "Next notes") + " · " + summary)
     }
 }
 

@@ -13,7 +13,7 @@ struct StaffGuide: Equatable {
             case .select: return "Drag to move"
             case .move: return "Move"
             case .resize: return "Resize"
-            case .map(let mark): return "Map " + mark.rawValue.capitalized
+            case .map(let mark): return "Map " + mark.title
             }
         }
     }
@@ -61,6 +61,12 @@ extension StaffCanvas {
         cyclePreview = nil
         erased.removeAll()
         needsDisplay = true
+    }
+
+    func clearDrag() {
+        drag = nil
+        clearGuide()
+        window?.invalidateCursorRects(for: self)
     }
 
     override func updateTrackingAreas() {
@@ -210,6 +216,7 @@ extension StaffCanvas {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard workspace.loadingProgress == nil else { return }
         window?.makeFirstResponder(self)
         clearGuide()
         drag = nil
@@ -301,7 +308,7 @@ extension StaffCanvas {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let gesture = drag else { return }
+        guard workspace.loadingProgress == nil, let gesture = drag else { return }
         let pt = local(event)
         let pos = documentPoint(pt)
         var delta = CGPoint(x: pos.x - gesture.origin.x, y: pos.y - gesture.origin.y)
@@ -353,11 +360,8 @@ extension StaffCanvas {
 
     override func mouseUp(with event: NSEvent) {
         guard let gesture = drag else { return }
-        defer {
-            drag = nil
-            clearGuide()
-            window?.invalidateCursorRects(for: self)
-        }
+        defer { clearDrag() }
+        guard workspace.loadingProgress == nil else { return }
         guard gesture.trackID == nil || gesture.trackID == workspace.selectedTrackID else { return }
         switch gesture.action {
         case .ruler(let start):

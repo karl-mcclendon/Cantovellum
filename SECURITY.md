@@ -14,10 +14,12 @@ fixes out of public issues and pull requests.
 ## Scores and plug-ins
 
 Use only trusted scores and plug-ins in the editor or when passing
-`--trust-plugins` to `canto render`. Opening a score stops playback and
-accepts all Audio Unit assignments without confirmation. Playback, audition,
-plug-in editing and audio export can run installed plug-ins and apply
-settings embedded in the score.
+`--trust-plugins` to `canto render`. Opening a score stops playback without
+a confirmation prompt. Background preparation can run installed Audio Units
+whose presets match the current Sound Library or were trusted in this session.
+Unrecognized presets and inserts wait for an audio action. Playback, audition,
+plug-in editing and audio export can run these plug-ins and apply settings
+embedded in the score.
 
 The editor can reload external changes during playback. It accepts
 [matching instruments and presets](docs/Plugins.md#reviewing-shared-scores)
@@ -29,6 +31,9 @@ Audio Units externally pauses automatic reload for review.
 Only connect clients you trust. Use `canto mcp --root DIRECTORY` with a
 dedicated folder of working copies. The root restricts scores, imports
 and exports. Clients can read and edit scores there, including presets.
+Importing an impulse copies the audio into the project. Full reads and
+previews can include those samples. Only share scores with recordings you
+have permission to redistribute.
 
 By default, a trusted MCP client can save a sound in the shared library
 and assign it in a score. The editor accepts that instrument and preset
@@ -44,7 +49,7 @@ changing its arguments.
 ## Sharing diagnostics
 
 Reproduce with a bundled example or a new score when possible.
-`canto read FILE --compact` omits saved Audio Unit state but still
-includes the music and score metadata. Review excerpts, logs and screenshots
+`canto read FILE --compact` omits impulse samples and saved Audio Unit state.
+It includes music and score metadata. Review excerpts, logs and screenshots
 for private material, credentials and local paths before sharing. Exclude
 proprietary presets and samples.

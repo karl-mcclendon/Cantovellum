@@ -5,6 +5,29 @@ import XCTest
 
 final class NoteEntryTests: XCTestCase {
     @MainActor
+    func testPaletteMarksApplyToKeyboardAndChordEntryUntilCleared() async throws {
+        let w = Workspace(score: Score(bars: 2, tracks: [Track()]), sounds: SoundStore { SoundLibrary() })
+        defer { w.conductor.stop() }
+        w.setLength(240)
+        w.togglePaletteMark(.accent)
+        w.togglePaletteMark(.sulPonticelloTremolo)
+        let marks: [Articulation] = [.sulPonticelloTremolo, .accent]
+        XCTAssertFalse(w.isDirty)
+        w.stepLetter("c", shift: false)
+        XCTAssertEqual(w.selectedNotes.first?.marks, marks)
+        w.write([64: 90, 67: 90], at: w.entryTick, length: 240, step: true)
+        XCTAssertEqual(w.selectedNotes.map(\.marks), [marks, marks])
+        w.togglePaletteMark(.normal)
+        XCTAssertTrue(w.nextMarks.isEmpty)
+        XCTAssertEqual(w.selectedNotes.commonMarks, marks)
+        w.undo()
+        XCTAssertEqual(w.selectedTrack?.notes.map(\.marks), [marks])
+        w.redo()
+        XCTAssertEqual(w.selectedTrack?.notes.map(\.marks), [marks, marks, marks])
+        try w.score.validate()
+    }
+
+    @MainActor
     func testGridAndLengthRespectBarBoundaries() async {
         let w = Workspace(score: Score(numerator: 6, denominator: 8, bars: 4, tracks: [Track()]))
         XCTAssertEqual(w.tool, .pointer)

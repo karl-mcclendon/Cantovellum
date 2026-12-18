@@ -91,6 +91,7 @@ private final class RollCanvas: NSView {
 
     func update(_ workspace: Workspace) {
         self.workspace = workspace
+        if workspace.loadingProgress != nil, dragMode != nil { clearDrag() }
         guard let track = workspace.selectedTrack, let scroll = enclosingScrollView else { return }
         let size = scroll.contentSize
         let recenter = trackID != track.id || lastSize.width <= keyWidth
@@ -267,7 +268,7 @@ private final class RollCanvas: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard let w = workspace, let track = w.selectedTrack else { return }
+        guard let w = workspace, w.loadingProgress == nil, let track = w.selectedTrack else { return }
         window?.makeFirstResponder(self)
         start = convert(event.locationInWindow, from: nil)
         point = start
@@ -309,7 +310,7 @@ private final class RollCanvas: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let w = workspace, let track = w.selectedTrack else { return }
+        guard let w = workspace, w.loadingProgress == nil, let track = w.selectedTrack else { return }
         point = convert(event.locationInWindow, from: nil)
         switch dragMode {
         case .seek:
@@ -339,7 +340,8 @@ private final class RollCanvas: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard let w = workspace else { return }
+        defer { clearDrag() }
+        guard let w = workspace, w.loadingProgress == nil else { return }
         point = convert(event.locationInWindow, from: nil)
         switch dragMode {
         case .draw:
@@ -353,6 +355,9 @@ private final class RollCanvas: NSView {
             w.editSelectedNotes("Change Velocity") { $0.velocity = velocity }
         default: break
         }
+    }
+
+    private func clearDrag() {
         dragMode = nil
         anchorNote = nil
         anchorPitch = nil

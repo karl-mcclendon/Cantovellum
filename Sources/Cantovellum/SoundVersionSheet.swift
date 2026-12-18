@@ -1,10 +1,28 @@
 import ScoreCore
 import SwiftUI
 
+extension ArticulationMapping {
+    func changes(to next: Self) -> String {
+        var edits = [String]()
+        if technique != next.technique { edits.append("\(technique) → \(next.technique)") }
+        if match != next.match { edits.append("\(match.title) → \(next.match.title)") }
+        if trigger != next.trigger {
+            edits.append("\(SoundChange.summary(trigger)) → \(SoundChange.summary(next.trigger))")
+        }
+        if gate != next.gate {
+            edits.append("length \((gate * 100).formatted())% → \((next.gate * 100).formatted())%")
+        }
+        if velocity != next.velocity { edits.append("velocity \(velocity) → \(next.velocity)") }
+        if repeatTremolo != next.repeatTremolo { edits.append(next.repeatTremolo ? "repeat attacks" : "one attack") }
+        return edits.isEmpty ? "\(next.technique) · \(next.match.title)" : edits.joined(separator: " · ")
+    }
+}
+
 struct SoundChange: Identifiable {
     let part: Track
     let lines: [String]
     let overrides: [String]
+    let impacts: [OverrideImpact]
     var id: String { part.id }
 
     init(part: Track, target: SoundPreset) {
@@ -21,20 +39,30 @@ struct SoundChange: Identifiable {
         if old.instrument?.bypass == true && target.instrument?.bypass != true {
             changes.append("Resumes plug-in playback.")
         }
+        let previous = old.techniques
+        let next = target.techniques
+        for before in previous {
+            guard let after = next.first(where: { $0.id == before.id }) else {
+                changes.append("Remove articulation   \(before.name)")
+                continue
+            }
+            if before.name != after.name {
+                changes.append("Articulation   \(before.name) → \(after.name)")
+            }
+            if before.trigger != after.trigger {
+                changes.append("\(after.name)   \(Self.summary(before.trigger)) → \(Self.summary(after.trigger))")
+            }
+        }
+        for item in next where !previous.contains(where: { $0.id == item.id }) {
+            changes.append("Add articulation   \(item.name) · \(Self.summary(item.trigger))")
+        }
+        impacts = OverrideImpact.groups(part: part, target: target)
+        if !impacts.isEmpty { changes.append("Choose replacement articulations or use the written markings.") }
         for mark in Articulation.allCases {
             let before = old.mapping(for: mark)
             let after = target.mapping(for: mark)
             if before == after { continue }
-            var edits = [String]()
-            if before.technique != after.technique { edits.append("\(before.technique) → \(after.technique)") }
-            if before.match != after.match { edits.append("\(before.match.title) → \(after.match.title)") }
-            if before.trigger != after.trigger { edits.append("\(Self.summary(before.trigger)) → \(Self.summary(after.trigger))") }
-            if before.gate != after.gate {
-                edits.append("length \((before.gate * 100).formatted())% → \((after.gate * 100).formatted())%")
-            }
-            if before.velocity != after.velocity { edits.append("velocity \(before.velocity) → \(after.velocity)") }
-            if before.repeatTremolo != after.repeatTremolo { edits.append(after.repeatTremolo ? "repeat attacks" : "one attack") }
-            changes.append(mark.title + "   " + edits.joined(separator: " · "))
+            changes.append(mark.title + "   " + before.changes(to: after))
         }
         lines = changes.isEmpty ? ["No playback changes."] : changes
     }
@@ -43,7 +71,7 @@ struct SoundChange: Identifiable {
         tracks.filter(target.replacesVersion).map { SoundChange(part: $0, target: target) }
     }
 
-    private static func summary(_ trigger: SoundTrigger) -> String {
+    fileprivate static func summary(_ trigger: SoundTrigger) -> String {
         switch trigger.kind {
         case .none: return "No switch"
         case .unverified: return "Unverified"
@@ -60,21 +88,30 @@ struct SoundVersionSheet: View {
     private let changes: [SoundChange]
     private let didApply: () -> Void
     @State private var selected: Set<String>
+    @State private var decisions: [String: [String: OverrideChoice]]
     @State private var problem = ""
 
-    init(workspace: Workspace, sound: SoundPreset, preferredPart: String, didApply: @escaping () -> Void = {}) {
+    init(workspace: Workspace, sound: SoundPreset, preferredPart: String, pending: [String: String?] = [:],
+         didApply: @escaping () -> Void = {}) {
         self.workspace = workspace
         self.sound = sound
         self.didApply = didApply
         self.changes = SoundChange.comparison(workspace.score.tracks, target: sound)
         _selected = State(initialValue: changes.contains(where: { $0.id == preferredPart }) ? [preferredPart] : [])
+        let available = Set(sound.playableArticulations.map(\.id))
+        _decisions = State(initialValue: [preferredPart: pending.mapValues { id in
+            guard let id else { return .clear }
+            return available.contains(id) ? .replace(id) : .choose
+        }])
     }
 
     var body: some View {
+        let checked = changes.filter { selected.contains($0.id) }
+        let choices = sound.playableArticulations
         VStack(alignment: .leading, spacing: 14) {
             Label("Review \(sound.versionName)", systemImage: "waveform")
                 .font(.title3.weight(.semibold)).lineLimit(2)
-            Text("Selected parts replace their current patch and map. Unchecked parts keep their versions.")
+            Text("Selected parts replace their patch, articulations and map. Unchecked parts keep their versions.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -96,6 +133,12 @@ struct SoundVersionSheet: View {
                                     .font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
                                     .padding(.leading, 20)
                             }
+                            ForEach(change.impacts) { group in
+                                OverrideDecision(group: group, score: workspace.score, choices: choices,
+                                                 choice: decision(part: part.id, group: group.id))
+                                    .padding(.leading, 20)
+                                    .disabled(!selected.contains(part.id))
+                            }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
@@ -112,19 +155,32 @@ struct SoundVersionSheet: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Update Selected Parts") {
                     do {
-                        let parts = changes.filter { selected.contains($0.id) }.map(\.part)
-                        if try workspace.updateSoundVersion(sound, parts: parts) {
+                        var replacements = [String: [String: String?]]()
+                        for change in checked {
+                            for group in change.impacts {
+                                let choice = decisions[change.id]?[group.id] ?? .choose
+                                group.resolve(choice, into: &replacements[change.id, default: [:]])
+                            }
+                        }
+                        if try workspace.updateSoundVersion(sound, parts: checked.map(\.part), byPart: replacements) {
                             didApply()
                             dismiss()
                         }
                     } catch { problem = error.localizedDescription }
                 }
-                .buttonStyle(.borderedProminent).disabled(selected.isEmpty)
+                .buttonStyle(.borderedProminent)
+                .disabled(selected.isEmpty || checked.contains { change in
+                    change.impacts.contains { (decisions[change.id]?[$0.id] ?? .choose) == .choose }
+                })
             }
         }
         .padding(20)
         .frame(width: 580, height: 428)
         .background(Color.studioPanel)
         .preferredColorScheme(.dark)
+    }
+
+    private func decision(part: String, group: String) -> Binding<OverrideChoice> {
+        Binding(get: { decisions[part]?[group] ?? .choose }, set: { decisions[part, default: [:]][group] = $0 })
     }
 }

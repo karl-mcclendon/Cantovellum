@@ -122,6 +122,7 @@ private final class StaffScrollView: NSScrollView {
 
     func synchronize() {
         let workspace = canvas.workspace
+        if workspace.loadingProgress != nil, canvas.drag != nil { canvas.clearDrag() }
         let next = workspace.score
         let old = canvas.staff
         let previousScore = canvas.score
@@ -349,7 +350,7 @@ class StaffCanvas: NSView {
             .replacingOccurrences(of: "♯", with: " sharp ")
             .replacingOccurrences(of: "♭", with: " flat ")
         var details = [track.name, positionLabel(note.start), pitch, Workspace.durationName(note.duration)]
-        details += note.marks.map(\.rawValue)
+        details += note.marks.map { $0.title.lowercased() }
         if let direction = note.direction { details.append(direction.rawValue) }
         if note.slurStart { details.append("slur starts") }
         if note.slurEnd { details.append("slur ends") }

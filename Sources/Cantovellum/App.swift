@@ -41,7 +41,7 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
         workspace.stepInputFocused = { [weak window] in
             guard let window else { return false }
             return NSApp.isActive && window.isKeyWindow && window.attachedSheet == nil
-                && !window.isEditingText && NSApp.modalWindow == nil
+                && !window.isEditingText && NSApp.modalWindow == nil && window.workspace?.loadingProgress == nil
         }
         window.delegate = self
         window.isReleasedWhenClosed = false
@@ -94,8 +94,8 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        workspace.conductor.stop()
         workspace.closePluginEditors?()
+        workspace.conductor.reset()
     }
 
     private func confirmClose() -> Bool {
@@ -176,8 +176,8 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
         let edit = root.section("Edit")
         let textView = { NSApp?.keyWindow?.firstResponder as? NSTextView }
         let canEdit = { textView() != nil || !w.selectedNoteIDs.isEmpty }
-        let undoName = { w.soundEditor == nil ? w.undoName : nil }
-        let redoName = { w.soundEditor == nil ? w.redoName : nil }
+        let undoName = { w.editingSound ? nil : w.undoName }
+        let redoName = { w.editingSound ? nil : w.redoName }
         edit.command("Undo", "z", textEditing: true, enabled: { textView()?.undoManager?.canUndo == true || undoName() != nil }) {
             if let undo = textView()?.undoManager, undo.canUndo { undo.undo() } else { w.undo() }
         }.label = { undoName().map { "Undo " + $0 } ?? "Undo" }
@@ -217,12 +217,14 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
         }
 
         let play = root.section("Transport")
-        play.command("Play / Pause     Space") { w.togglePlayback() }
+        play.command("Play / Pause     Space", enabled: { canPresentSheet() || w.showComposition }) { w.togglePlayback() }
         play.command("Stop and Rewind     Return") { w.stop() }
         play.command("Previous Bar     [") { w.seek(to: w.playhead - w.score.ticksPerBar) }
         play.command("Next Bar     ]") { w.seek(to: w.playhead + w.score.ticksPerBar) }
         play.addItem(.separator())
         play.command("Cycle", "l", checked: { w.score.loopEnabled }) { w.toggleLoop() }
+        play.command("Play Intro Before Cycle", enabled: { w.canPlayIntro },
+                     checked: { w.canPlayIntro && w.score.loopIntro }) { w.toggleLoopIntro() }
         play.command("Cycle Selected Notes", "l", [.command, .shift], enabled: { !w.selectedNoteIDs.isEmpty }) { w.loopSelection() }
         play.command("Follow Playhead", "f", [.command, .shift], checked: { w.followPlayhead }) { w.followPlayhead.toggle() }
 
@@ -260,6 +262,12 @@ final class EditorWindow: NSWindow {
     }
 
     override func sendEvent(_ event: NSEvent) {
+        if let workspace, workspace.loadingProgress != nil, event.type == .keyDown || event.type == .keyUp {
+            if event.type == .keyDown, event.keyCode == 53, !event.isARepeat {
+                workspace.cancelLoading()
+            }
+            return
+        }
         if event.type == .keyUp || event.type == .flagsChanged,
            isEditingText || !event.modifierFlags.intersection([.control, .command, .option]).isEmpty {
             workspace?.stepChord = StepChord()
@@ -341,7 +349,8 @@ final class ActionItem: NSMenuItem, NSMenuItemValidation {
     var label: (() -> String)?
 
     private var canInvoke: Bool {
-        guard workspace?.soundEditor == nil || (textEditing && NSApp?.keyWindow?.firstResponder is NSTextView) else { return false }
+        guard workspace?.loadingProgress == nil else { return false }
+        guard workspace?.editingSound != true || (textEditing && NSApp?.keyWindow?.firstResponder is NSTextView) else { return false }
         return available()
     }
 

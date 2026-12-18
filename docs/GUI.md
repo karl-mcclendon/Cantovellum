@@ -147,14 +147,17 @@ export and WAV export of a selected part or the cycle.
 ## External edits
 
 Save manually. There is no crash recovery. Keep a copy for older builds
-before using [schema 2 features](API.md). Opening a score with Audio Units
-requires [Trust and Open](Plugins.md#reviewing-shared-scores).
+before using [schema 2 features](API.md). Opening a score stops playback
+without a plug-in prompt. Use only trusted scores and plug-ins.
 
-A clean score reloads ordinary disk edits without rewinding. External Audio
-Unit changes wait for **Review…** in the status bar. **Trust and Reload**
-accepts the displayed revision. Cancel keeps the active score. Each automatic
-or approved reload of the same clean project adds one undo step. Undo
-restores the previous music in memory and keeps the latest revision number.
+A clean score reloads ordinary disk edits without rewinding, including
+instruments that [match the Sound Library](Plugins.md#reviewing-shared-scores).
+If an external edit adds or changes an unmatched instrument or an insert
+effect, click **Review…** in the status bar. **Trust and Reload** accepts
+the displayed revision. Cancel keeps the active score.
+
+Each automatic or approved reload of the same clean project adds one undo
+step. Undo restores the previous music and keeps the latest revision number.
 Redo returns to the disk version. Saving the restored music creates another
 revision. Manual reload and a different project ID clear undo history.
 

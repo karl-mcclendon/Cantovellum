@@ -34,16 +34,17 @@ struct PluginReview {
 
     let fileName: String
     let revision: Int
-    let reload: Bool
     let assignments: [Assignment]
-    var librarySound: String?
+    let librarySound: String?
 
-    init?(_ incoming: Score, comparingTo previous: Score?, url: URL?, reload: Bool) {
+    init?(_ incoming: Score, comparingTo previous: Score?, url: URL?, librarySound: String? = nil,
+          loadLibrary: () -> SoundLibrary? = { nil }) {
+        lazy var library = loadLibrary()
         let tracks = Dictionary(uniqueKeysWithValues: (previous?.tracks ?? []).map { ($0.id, $0) })
         var changes: [Assignment] = []
         for (index, track) in incoming.tracks.enumerated() {
             let old = tracks[track.id]
-            if let unit = track.instrument, unit != old?.instrument {
+            if let unit = track.instrument, unit != old?.instrument, library?.allowsInstrument(unit) != true {
                 changes.append(Assignment(track: index + 1, name: track.name, insert: nil, plugin: unit, previous: old?.instrument))
             }
             for (slot, unit) in track.effects.enumerated() {
@@ -56,23 +57,24 @@ struct PluginReview {
         guard !changes.isEmpty else { return nil }
         self.fileName = clean(url?.lastPathComponent ?? incoming.title)
         self.revision = incoming.revision
-        self.reload = reload
         self.assignments = changes
+        self.librarySound = librarySound
     }
 
     @MainActor
     func confirm() -> Bool {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = librarySound != nil ? "Review Audio Unit from Sound Library" :
-            reload ? "Review Audio Unit changes before reloading" : "Review Audio Units before opening"
-        alert.informativeText = """
-        “\(fileName)”   ·   Revision \(revision)
-
-        Playing, auditioning, editing or exporting audio can run installed plug-ins and apply saved presets. Continue only if you trust the source of this score and its changes.
-        """
         if let librarySound {
+            alert.messageText = "Review Audio Unit from Sound Library"
             alert.informativeText = "“\(clean(librarySound))” can run an installed plug-in and apply its saved settings. Trust this preset only if you recognize its source. Approval lasts for this session."
+        } else {
+            alert.messageText = "Review Audio Unit changes before reloading"
+            alert.informativeText = """
+            “\(fileName)”   ·   Revision \(revision)
+
+            Playing, auditioning, editing or exporting audio can run installed plug-ins and apply saved presets. Continue only if you trust the source of this score and its changes.
+            """
         }
         let installed = AUHost.available()
         let details = NSTextView()
@@ -96,7 +98,7 @@ struct PluginReview {
         details.sizeToFit()
         alert.accessoryView = pane
         alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: librarySound != nil ? "Trust Sound" : reload ? "Trust and Reload" : "Trust and Open")
+        alert.addButton(withTitle: librarySound != nil ? "Trust Sound" : "Trust and Reload")
         return alert.runModal() == .alertSecondButtonReturn
     }
 }

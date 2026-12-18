@@ -58,7 +58,7 @@ final class Workspace: ObservableObject {
     @Published var soundEditor: SoundEditor? {
         didSet { if soundEditor != nil { setStepSource(.off) } }
     }
-    let sounds = SoundStore()
+    let sounds: SoundStore
     @Published var zoom = 1.0
     @Published var panel: EditorPanel = .score {
         didSet { if panel == .mixer { setStepSource(.off) } }
@@ -95,7 +95,8 @@ final class Workspace: ObservableObject {
     private var noticeTask: Task<Void, Never>?
     private var subscriptions = Set<AnyCancellable>()
 
-    init(score: Score = .demo()) {
+    init(score: Score = .demo(), sounds: SoundStore? = nil) {
+        self.sounds = sounds ?? SoundStore()
         self.score = score
         baseline = score
         selectedTrackID = score.tracks.first?.id ?? ""
@@ -201,15 +202,12 @@ final class Workspace: ObservableObject {
     func replace(with next: Score, url: URL? = nil, stamp: FileStamp? = nil, imported: Bool = false,
                  action: DocumentRead = .open) -> Bool {
         let reload = action != .open
-        let local = url == nil && !imported
         let sameProject = reload && score.id == next.id
-        let previous = local || sameProject ? score : nil
-        if let review = PluginReview(next, comparingTo: previous, url: url, reload: reload) {
+        if reload, let review = PluginReview(next, comparingTo: sameProject ? score : nil, url: url,
+                                             loadLibrary: sounds.libraryForReview) {
             guard action != .poll, reviewPlugins(review) else {
-                if reload {
-                    fileStamp = stamp
-                    diskWarning = .plugins
-                }
+                fileStamp = stamp
+                diskWarning = .plugins
                 return false
             }
         }

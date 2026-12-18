@@ -143,6 +143,35 @@ final class SoundLibraryTests: XCTestCase {
     }
 
     @MainActor
+    func testSelectingLibrarySoundSkipsReviewOnlyForCurrentPatch() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var writer = SoundLibrary(url: url)
+        let plugin = Plugin(subtype: "Fake", manufacturer: "Test", state: Data([1]), bypass: true)
+        let saved = try writer.save(SoundPreset(name: "Solo flute", program: 73, instrument: plugin))
+        let flute = Track(program: 73)
+        let store = SoundStore { try SoundLibrary.load(from: url) }
+        let workspace = Workspace(score: Score(tracks: [flute]), sounds: store)
+        var reviewed = [Plugin]()
+        workspace.reviewPlugins = { review in
+            reviewed += review.assignments.map(\.plugin)
+            return false
+        }
+        XCTAssertTrue(workspace.useSound(saved, on: flute.id))
+        XCTAssertEqual(workspace.selectedTrack?.currentSound, saved)
+        XCTAssertTrue(reviewed.isEmpty)
+        var changed = saved
+        changed.instrument?.state = nil
+        XCTAssertFalse(workspace.useSound(changed, on: flute.id))
+        XCTAssertEqual(workspace.selectedTrack?.currentSound, saved)
+        workspace.undo()
+        try writer.remove(saved)
+        XCTAssertFalse(workspace.useSound(saved, on: flute.id))
+        XCTAssertEqual(workspace.selectedTrack, flute)
+        XCTAssertEqual(reviewed, [try XCTUnwrap(changed.instrument), plugin])
+    }
+
+    @MainActor
     func testLibraryApprovalUsesExactPluginStateAndSession() async {
         let store = SoundStore { SoundLibrary() }
         let track = Track(name: "Bob", program: 73)

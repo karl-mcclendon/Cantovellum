@@ -13,10 +13,16 @@ fixes out of public issues and pull requests.
 
 ## Scores and plug-ins
 
-Playback and rendering can load installed Audio Units and restore settings
-embedded in a score. The editor can reload external changes during playback.
 Use only trusted scores and plug-ins in the editor or when passing
-`--trust-plugins` to `canto render`.
+`--trust-plugins` to `canto render`. Opening a score stops playback and
+accepts all Audio Unit assignments without confirmation. Playback, audition,
+plug-in editing and audio export can run installed plug-ins and apply
+settings embedded in the score.
+
+The editor can reload external changes during playback. It accepts
+[matching instruments and presets](docs/Plugins.md#reviewing-shared-scores)
+from the current Sound Library without prompting. Adding or changing other
+Audio Units externally pauses automatic reload for review.
 
 Use `canto mcp --root DIRECTORY` with a dedicated folder containing working
 copies. A connected client can read and edit scores there, including

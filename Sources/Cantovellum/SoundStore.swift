@@ -57,15 +57,28 @@ final class SoundStore: ObservableObject {
         if !trusted.contains(plugin) { trusted.append(plugin) }
     }
 
+    func libraryForReview() -> SoundLibrary? {
+        try? read()
+    }
+
     func approve(_ preset: SoundPreset, for part: Track, review: (PluginReview) -> Bool) -> Bool {
-        guard let plugin = preset.instrument, plugin != part.instrument, !trusted.contains(plugin) else { return true }
+        guard let plugin = preset.instrument, plugin != part.instrument, !trusted.contains(plugin),
+              libraryForReview()?.allowsInstrument(plugin) != true else { return true }
         let candidate = Track(name: part.name, program: part.program, instrument: plugin)
         let preview = Score(title: preset.name, tracks: [candidate])
-        guard var prompt = PluginReview(preview, comparingTo: nil, url: nil, reload: false) else { return false }
-        prompt.librarySound = preset.name
-        guard review(prompt) else { return false }
+        guard let prompt = PluginReview(preview, comparingTo: nil, url: nil, librarySound: preset.name),
+              review(prompt) else { return false }
         trust(plugin)
         return true
+    }
+}
+
+extension SoundLibrary {
+    func allowsInstrument(_ plugin: Plugin) -> Bool {
+        sounds.contains { sound in
+            guard let saved = sound.instrument else { return false }
+            return saved.matches(plugin) && saved.state == plugin.state && (!saved.bypass || plugin.bypass)
+        }
     }
 }
 
@@ -117,13 +130,7 @@ extension Track {
 
 extension Workspace {
     func makePart(_ instrument: Instrument) -> Track {
-        let part = sounds.makePart(instrument)
-        let original = Track(name: instrument.name, program: instrument.program, clef: instrument.clef)
-        guard sounds.approve(part.currentSound, for: original, review: reviewPlugins) else {
-            showNotice("Kept built-in playback for \(instrument.name).")
-            return original
-        }
-        return part
+        sounds.makePart(instrument)
     }
 
     func editSound(trackID: String? = nil, mark: Articulation? = nil, editPatch: Bool = false) {
@@ -175,7 +182,7 @@ extension Workspace {
             }
             result.tracks[index] = try result.tracks[index].applyingSound(sound)
         }
-        for part in parts {
+        if let part = parts.first(where: { $0.instrument != sound.instrument }) {
             guard sounds.approve(sound, for: part, review: reviewPlugins) else { return false }
         }
         edit("Update Sound Version") { $0 = result }

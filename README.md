@@ -125,9 +125,10 @@ restores the previous music in memory. Saving creates another revision.
 - Step entry accepts Core MIDI notes. Physical controllers remain unverified.
   Real-time MIDI recording and print-ready parts are outside this preview.
 - Install [Audio Units](docs/Plugins.md) and sample libraries separately.
-  Opening a score that references plug-ins requires a trust decision.
-  External edits that introduce a plug-in or change a preset pause reload
-  for review. Use **Review…** to inspect the changes.
+  Opening a score stops playback without a plug-in prompt. Use only trusted
+  scores and plug-ins. [External edits](docs/Plugins.md#reviewing-shared-scores)
+  that add or change an instrument outside the Sound Library or an insert
+  effect pause automatic reload for review.
 - The CLI requires `--trust-plugins` to render Audio Units. MCP cannot
   enable it. Use `--builtin` or MCP's `"builtin":true` for a General MIDI
   preview without plug-ins. Read [Security](SECURITY.md) before sharing

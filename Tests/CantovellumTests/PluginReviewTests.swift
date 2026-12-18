@@ -12,42 +12,150 @@ final class PluginReviewTests: XCTestCase {
     }
 
     @MainActor
-    func testOpenAlwaysRequiresApprovalBeforePublishingReferences() async throws {
+    func testOpenAndReopenSkipReviewForUnknownInstrumentsAndInsertsWithoutLibrary() async throws {
         let path = file
+        let url = path.appendingPathExtension("json")
         defer { try? FileManager.default.removeItem(at: path) }
-        let source = Score(tracks: [Track(name: "Violin", instrument: instrument, effects: [effect])])
+        var enabled = instrument
+        enabled.bypass = false
+        var violin = Track(name: "Violin", program: 40, effects: [effect])
+        try violin.applySound(SoundPreset(name: "Solo violin", program: 40, revision: 1, instrument: enabled))
+        let source = Score(tracks: [violin, Track(instrument: instrument)])
         let saved = try ScoreStore.save(source, to: path, expectedRevision: nil)
-        let w = Workspace(score: .empty())
-        w.edit("Title") { $0.title = "Local draft" }
-        var decision = false
-        var count = 0
-        w.reviewPlugins = { review in
-            count += 1
-            XCTAssertFalse(review.reload)
-            XCTAssertEqual(review.revision, 1)
-            XCTAssertEqual(review.assignments.map(\.codes), ["aumu/Test/Fake", "aufx/Test/Fake"])
-            XCTAssertEqual(review.assignments.map(\.role), ["Instrument", "Insert 1"])
-            XCTAssertEqual(review.assignments.first?.plugin.state, Data([1, 2]))
-            return decision
-        }
-        XCTAssertFalse(try w.readProject(path, for: .open))
-        XCTAssertNil(w.fileURL)
-        XCTAssertEqual(w.score.title, "Local draft")
-        XCTAssertTrue(w.isDirty)
-        XCTAssertNil(w.selectedTrack?.instrument)
-        XCTAssertEqual(w.undoName, "Title")
-        decision = true
+        let w = Workspace(score: .empty(), sounds: SoundStore { try SoundLibrary.load(from: url) })
+        w.reviewPlugins = { _ in XCTFail("Opening a score must not prompt for Audio Units."); return false }
+        w.seek(to: 480)
+        w.togglePlayback()
+        XCTAssertTrue(w.isLoading)
         XCTAssertTrue(try w.readProject(path, for: .open))
         XCTAssertEqual(w.score, saved)
+        XCTAssertEqual(w.fileURL, path)
+        XCTAssertFalse(w.isLoading)
+        XCTAssertFalse(w.isPlaying)
+        XCTAssertEqual(w.playhead, 0)
         XCTAssertTrue(try w.readProject(path, for: .open))
-        XCTAssertEqual(count, 3)
+        XCTAssertEqual(w.score, saved)
+        XCTAssertFalse(w.isDirty)
+        XCTAssertNil(w.diskWarning)
+    }
+
+    @MainActor
+    func testAutomaticReloadChecksCurrentLibraryPatchButExplicitOpenAcceptsEarlierVersion() async throws {
+        let path = file
+        let url = path.appendingPathExtension("json")
+        defer {
+            try? FileManager.default.removeItem(at: path)
+            try? FileManager.default.removeItem(at: url)
+        }
+        let w = Workspace(score: .empty(), sounds: SoundStore { try SoundLibrary.load(from: url) })
+        w.reviewPlugins = { _ in XCTFail("Unexpected review during open or polling."); return false }
+        var writer = SoundLibrary(url: url)
+        var plugin = instrument
+        plugin.bypass = false
+        let first = try writer.save(SoundPreset(name: "Solo violin", program: 40, instrument: plugin))
+        var violin = Track(program: 40)
+        try violin.applySound(first)
+        violin.instrument?.name = "Score-specific label"
+        let source = Score(tracks: [violin, Track(program: 41, instrument: instrument)])
+        let saved = try ScoreStore.save(source, to: path, expectedRevision: nil)
+        XCTAssertTrue(try w.readProject(path, for: .open))
+        XCTAssertEqual(w.score, saved)
+
+        var updated = first
+        updated.instrument?.state = Data([1, 3])
+        let second = try writer.save(updated)
+        var next = saved
+        try next.tracks[0].applySound(second)
+        next = try ScoreStore.save(next, to: path, expectedRevision: saved.revision)
+        w.checkForChanges()
+        XCTAssertEqual(w.score, next)
+        XCTAssertNil(w.diskWarning)
+        XCTAssertFalse(w.isDirty)
+
+        let reverted = try ScoreStore.save(saved, to: path, expectedRevision: next.revision)
+        w.checkForChanges()
+        XCTAssertEqual(w.diskWarning, .plugins)
+        XCTAssertEqual(w.score, next)
+        XCTAssertTrue(try w.readProject(path, for: .open))
+        XCTAssertEqual(w.score, reverted)
+        XCTAssertNil(w.diskWarning)
+    }
+
+    @MainActor
+    func testDecliningReloadOfUnrecognizedInstrumentsAndInsertsPreservesLocalDraft() async throws {
+        let path = file
+        let url = path.appendingPathExtension("json")
+        defer {
+            try? FileManager.default.removeItem(at: path)
+            try? FileManager.default.removeItem(at: url)
+        }
+        var library = SoundLibrary(url: url)
+        let saved = try library.save(SoundPreset(name: "Solo violin", program: 40, instrument: instrument))
+        var altered = Track(program: 40)
+        try altered.applySound(saved)
+        altered.instrument?.state = Data([1, 3])
+        var enabled = instrument
+        enabled.bypass = false
+        var other = instrument
+        other.manufacturer = "Else"
+        let w = Workspace(score: .empty(), sounds: SoundStore { try SoundLibrary.load(from: url) })
+        try w.persist(to: path)
+        var external = w.score
+        external.tracks = [Track(instrument: instrument, effects: [effect, instrument]), altered,
+                           Track(instrument: enabled), Track(instrument: other)]
+        try ScoreStore.save(external, to: path, expectedRevision: 1)
+        w.edit("Title") { $0.title = "Local draft" }
+        let draft = w.score
+        var reviews = [PluginReview]()
+        w.reviewPlugins = { reviews.append($0); return false }
+        XCTAssertFalse(try w.readProject(path, for: .poll))
+        XCTAssertEqual(w.diskWarning, .changed)
+        XCTAssertTrue(reviews.isEmpty)
+        XCTAssertFalse(try w.readProject(path, for: .reload))
+        XCTAssertEqual(reviews.count, 1)
+        let review = try XCTUnwrap(reviews.first)
+        XCTAssertEqual(review.revision, 2)
+        let changes = review.assignments
+        XCTAssertEqual(changes.map(\.track), [1, 1, 2, 3, 4])
+        XCTAssertEqual(changes.map(\.role), ["Insert 1", "Insert 2", "Instrument", "Instrument", "Instrument"])
+        XCTAssertEqual(changes.map(\.plugin), [effect, instrument, try XCTUnwrap(altered.instrument), enabled, other])
+        XCTAssertEqual(w.diskWarning, .plugins)
+        XCTAssertEqual(w.score, draft)
+        XCTAssertTrue(w.isDirty)
+        XCTAssertEqual(w.undoName, "Title")
+    }
+
+    @MainActor
+    func testReloadDoesNotTrustCachedPatchesFromMissingOrUnreadableLibrary() async throws {
+        let path = file
+        let url = path.appendingPathExtension("json")
+        defer {
+            try? FileManager.default.removeItem(at: path)
+            try? FileManager.default.removeItem(at: url)
+        }
+        var library = SoundLibrary(url: url)
+        try library.save(SoundPreset(name: "Solo violin", program: 40, instrument: instrument))
+        let w = Workspace(score: .empty(), sounds: SoundStore { try SoundLibrary.load(from: url) })
+        try w.persist(to: path)
+        var external = w.score
+        external.tracks = [Track(instrument: instrument)]
+        let saved = try ScoreStore.save(external, to: path, expectedRevision: 1)
+        var prompts = 0
+        w.reviewPlugins = { _ in prompts += 1; return false }
+        try FileManager.default.removeItem(at: url)
+        XCTAssertFalse(try w.readProject(path, for: .reload))
+        try Data("invalid".utf8).write(to: url, options: .atomic)
+        XCTAssertFalse(try w.readProject(path, for: .reload))
+        XCTAssertTrue(try w.readProject(path, for: .open))
+        XCTAssertEqual(w.score, saved)
+        XCTAssertEqual(prompts, 2)
     }
 
     @MainActor
     func testAutomaticReloadHoldsChangedPresetAndReviewsExactlyOneSnapshot() async throws {
         let path = file
         defer { try? FileManager.default.removeItem(at: path) }
-        let w = Workspace(score: Score(tracks: [Track(instrument: instrument)]))
+        let w = Workspace(score: Score(tracks: [Track(instrument: instrument)]), sounds: SoundStore { SoundLibrary() })
         try w.persist(to: path)
         let approved = w.score
         var update = approved
@@ -67,7 +175,7 @@ final class PluginReviewTests: XCTestCase {
         var later = update
         later.tracks[0].instrument?.state = Data([1, 4])
         w.reviewPlugins = { review in
-            XCTAssertTrue(review.reload)
+            XCTAssertEqual(review.assignments.map(\.codes), ["aumu/Test/Fake"])
             XCTAssertEqual(review.assignments.first?.plugin.state, Data([1, 3]))
             do {
                 try ScoreStore.save(later, to: path, expectedRevision: 2)
@@ -96,7 +204,7 @@ final class PluginReviewTests: XCTestCase {
     func testUnchangedAssignmentsCanReloadButChangesAndLocalConflictsWait() async throws {
         let path = file
         defer { try? FileManager.default.removeItem(at: path) }
-        let w = Workspace(score: Score(tracks: [Track(instrument: instrument), Track()]))
+        let w = Workspace(score: Score(tracks: [Track(instrument: instrument), Track()]), sounds: SoundStore { SoundLibrary() })
         w.reviewPlugins = { _ in XCTFail("No modal dialog expected."); return false }
         try w.persist(to: path)
         var update = w.score
@@ -128,7 +236,7 @@ final class PluginReviewTests: XCTestCase {
     func testDifferentProjectNeedsReviewEvenWithIdenticalUnits() async throws {
         let path = file
         defer { try? FileManager.default.removeItem(at: path) }
-        let w = Workspace(score: Score(tracks: [Track(instrument: instrument)]))
+        let w = Workspace(score: Score(tracks: [Track(instrument: instrument)]), sounds: SoundStore { SoundLibrary() })
         try w.persist(to: path)
         var other = w.score
         other.id = UUID().uuidString
@@ -143,7 +251,7 @@ final class PluginReviewTests: XCTestCase {
         func review(_ change: (inout Track) -> Void) -> PluginReview? {
             var incoming = source
             change(&incoming.tracks[0])
-            return PluginReview(incoming, comparingTo: source, url: nil, reload: true)
+            return PluginReview(incoming, comparingTo: source, url: nil)
         }
         XCTAssertNil(review { $0.volume = 0.5 })
         XCTAssertNil(review { $0.instrument = nil; $0.effects = [] })

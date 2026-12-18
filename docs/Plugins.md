@@ -89,29 +89,32 @@ For a preview without any plug-ins, use `canto render FILE preview.wav --builtin
 
 ## Reviewing shared scores
 
-When you open a score with Audio Units, the editor asks for **Trust and Open**
-before accepting any plug-in references. This includes bypassed instruments
-and effects. Each open requires a new decision. The editor keeps no global
-list of trusted projects or plug-ins.
+Open scores only from trusted sources. Opening a score stops playback
+without asking you to approve its instruments or insert effects, even with
+an empty Sound Library. Playback, audition, plug-in editing and audio export
+can run installed Audio Units and apply settings embedded in the score.
 
-Library presets have a separate **Trust Sound** prompt. Approval applies
-to that Audio Unit and its settings for the current session. A different
-preset may require another decision. Opening a saved score still requires
-its own review.
+You can select a saved sound or add a part with that default without a
+plug-in prompt. If a draft no longer matches the library, **Trust Sound**
+approves that preset for the current session only.
 
-Review each part and slot. The dialog shows the component type, subtype and
-manufacturer codes, the locally installed name when available, the name
-supplied by the score, the preset size and bypass status. The score supplies
-its own labels. Verify the component codes against the expected instrument or
-effect. Playback, audition, plug-in editing and audio export can run installed
-software and apply saved presets.
+When reloading external changes, the editor skips review for each
+instrument that matches the current Sound Library. An external edit that
+adds or changes an unmatched instrument or an insert effect pauses automatic
+reload, even if the plug-in is bypassed. The editor checks all assignments
+when the project ID changes.
 
-If an external revision adds an Audio Unit, changes its assignment, component,
-preset or bypass state, or replaces the project with one containing Audio
-Units, automatic reload pauses. Playback uses the currently open score. Click
-**Review…** in the status bar to inspect the latest saved revision.
-**Trust and Reload** accepts the reviewed snapshot. Cancel keeps the current
-score. A later version with further plug-in changes needs another review.
+The Audio Unit type, subtype and manufacturer codes must match a saved
+instrument. Preset data must be byte-for-byte identical or absent from both.
+Names and sound IDs do not affect the match. If every matching entry is
+bypassed, an external edit that enables the instrument requires review.
+
+Playback continues with the current score while reload is pending. Click
+**Review…** in the status bar to inspect the latest saved revision. For
+each part and slot, check the component codes, locally installed name
+when available, preset size and bypass status. The score supplies its own
+labels. Verify the codes against the expected instrument or effect.
+**Trust and Reload** accepts that revision. Cancel keeps the current score.
 
 Normal edits to the open score and external note changes with unchanged Audio
 Unit assignments require no extra confirmation. The CLI has a

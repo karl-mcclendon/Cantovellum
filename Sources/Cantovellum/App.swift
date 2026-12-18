@@ -62,8 +62,8 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
             guard let self else { return }
             self.refreshSoundLibrary()
             guard NSApp.modalWindow == nil, self.window?.attachedSheet == nil,
-                  self.workspace.canPresentSheet,
-                  self.window?.isEditingText != true else { return }
+                  self.workspace.canPresentSheet, self.workspace.properties == nil,
+                  self.window?.defersReload != true else { return }
             self.workspace.checkForChanges()
         }
     }
@@ -90,6 +90,7 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
 
     func applicationWillTerminate(_ notification: Notification) {
         workspace.closePluginEditors?()
+        workspace.pianoEditor?.conductor.reset()
         workspace.conductor.reset()
     }
 
@@ -102,7 +103,8 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        workspace.stepChord = StepChord()
+        workspace.noteEditor?.stepChord = StepChord()
+        workspace.endTextEdit()
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -170,7 +172,7 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
 
         let edit = root.section("Edit")
         let textView = { NSApp?.keyWindow?.firstResponder as? NSTextView }
-        let canEditNotes = { w.panel != .mixer && !w.selectedNoteIDs.isEmpty }
+        let canEditNotes = { textView() == nil && w.noteEditor?.selectedNoteIDs.isEmpty == false }
         let canEdit = { textView() != nil || canEditNotes() }
         let undoName = { w.editingSound ? nil : w.undoName }
         let redoName = { w.editingSound ? nil : w.redoName }
@@ -182,59 +184,92 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
             if let undo = textView()?.undoManager, undo.canRedo { undo.redo() } else { w.redo() }
         }.label = { redoName().map { "Redo " + $0 } ?? "Redo" }
         edit.addItem(.separator())
-        let copy = {
-            if let text = textView() { text.copy(nil) } else { w.copySelection() }
+        let copy: () -> Void = {
+            if let text = textView() { text.copy(nil) } else { w.noteEditor?.copySelection() }
         }
         edit.command("Cut", "x", textEditing: true, enabled: canEdit) {
-            if let text = textView() { text.cut(nil) } else { copy(); w.deleteSelection() }
+            if let text = textView() { text.cut(nil) } else { copy(); w.noteEditor?.deleteSelection() }
         }
         edit.command("Copy", "c", textEditing: true, enabled: canEdit, copy)
-        edit.command("Paste", "v", textEditing: true, enabled: { textView() != nil || (w.panel != .mixer && w.canPaste) }) {
-            if let text = textView() { text.paste(nil) } else { w.pasteNotes() }
+        edit.command("Paste", "v", textEditing: true, enabled: { textView() != nil || w.noteEditor?.canPaste == true }) {
+            if let text = textView() { text.paste(nil) } else { w.noteEditor?.pasteNotes() }
         }
-        edit.command("Duplicate Notes", "d", enabled: canEditNotes) { w.duplicateSelection() }
+        edit.command("Duplicate Notes", "d", enabled: canEditNotes) { w.noteEditor?.duplicateSelection() }
         edit.command("Delete", textEditing: true, enabled: canEdit) {
-            if let text = textView() { text.deleteBackward(nil) } else { w.deleteSelection() }
+            if let text = textView() { text.deleteBackward(nil) } else { w.noteEditor?.deleteSelection() }
         }
-        edit.command("Select All", "a", textEditing: true, enabled: { textView() != nil || w.panel != .mixer }) {
-            if let text = textView() { text.selectAll(nil) } else { w.selectedNoteIDs = Set(w.selectedTrack?.notes.map(\.id) ?? []) }
+        edit.command("Select All", "a", textEditing: true, enabled: { textView() != nil || w.noteEditor != nil }) {
+            if let text = textView() { text.selectAll(nil) }
+            else if let editor = w.noteEditor { editor.selectedNoteIDs = Set(editor.selectedTrack?.notes.map(\.id) ?? []) }
         }
-        edit.command("Deselect All", "a", [.command, .shift], enabled: canEditNotes) { w.selectedNoteIDs = [] }
+        edit.command("Deselect All", "a", [.command, .shift], enabled: canEditNotes) { w.noteEditor?.selectedNoteIDs = [] }
         edit.addItem(.separator())
-        edit.command("Add Part", "n", [.command, .option]) { w.addTrack() }
-        edit.command("Remove Selected Part…", enabled: { w.selectedTrack != nil }) { w.requestTrackRemoval(w.selectedTrackID) }
-        edit.command("Configure Part Sound…", enabled: { w.selectedTrack != nil && canPresentSheet() }) { w.editSound() }
+        edit.command("Note Properties…", "i", enabled: { w.panel.hasScoreTimeline && canEditNotes() && canPresentSheet() }) {
+            w.showNoteProperties()
+        }
+        edit.command("Add Note at Caret", enabled: { w.panel.hasScoreTimeline && w.selectedTrack != nil && canPresentSheet() }) {
+            w.addNoteAtCaret()
+        }
+        edit.addItem(.separator())
+        edit.command("Add Part", "n", [.command, .option], enabled: { w.panel.editsParts }) { w.addTrack() }
+        edit.command("Remove Selected Part…", enabled: { w.panel.editsParts && w.selectedTrack != nil }) { w.requestTrackRemoval(w.selectedTrackID) }
+        edit.command("Part Settings…", enabled: { w.panel.editsParts && w.selectedTrack != nil && canPresentSheet() }) {
+            w.showPartSettings(w.selectedTrackID)
+        }
+        edit.command("Configure Part Sound…", enabled: { w.panel.editsParts && w.selectedTrack != nil && canPresentSheet() }) { w.editSound() }
 
-        edit.command("Step Input", "k", enabled: { w.selectedTrack != nil && canPresentSheet() },
-                     checked: { w.stepSource != .off }) { w.toggleStep() }
-        edit.command("Expression & Markers…", "e", enabled: canPresentSheet) { w.showComposition = true }
-        edit.command("Open Instrument Editor…", "u", enabled: { w.selectedTrack?.instrument != nil && canPresentSheet() }) {
+        edit.command("Step Input", "k", enabled: { w.noteEditor?.selectedTrack != nil && canPresentSheet() },
+                     checked: { (w.noteEditor?.stepSource ?? .off) != .off }) { w.noteEditor?.toggleStep() }
+        edit.command("Expression & Markers…", "e", enabled: { w.panel.editsParts && canPresentSheet() }) { w.showComposition = true }
+        edit.command("Open Instrument Editor…", "u", enabled: { w.panel.editsParts && w.selectedTrack?.instrument != nil && canPresentSheet() }) {
             if let track = w.selectedTrack { w.editPlugin(in: track) }
         }
 
+        let compose = root.section("Compose")
+        let hasSketch = { w.panel == .sketchbook && w.selectedSketch != nil }
+        compose.command("New Sketch", "n", [.command, .control]) { w.newSketch() }
+        compose.command("Save Selection as Sketch", "k", [.command, .shift],
+                        enabled: { w.panel.hasScoreTimeline && canEditNotes() }) { w.captureSketch() }
+        compose.command("Duplicate Sketch", enabled: hasSketch) { w.duplicateSketch() }
+        compose.command("Remove Sketch…", enabled: hasSketch) { w.requestSketchRemoval() }
+        compose.addItem(.separator())
+        compose.command("Show Spotting Sheet", "p", [.command, .shift]) { w.panel = .spotting }
+        let canSpot = { w.panel.hasScoreTimeline || w.panel == .spotting }
+        compose.command("Add Spot at Playhead", "m", [.command, .shift], enabled: canSpot) {
+            w.addSpotAtPlayhead()
+        }
+        compose.command("Copy Reference", "c", [.command, .shift]) { w.copyReference() }
+            .label = { w.referenceTitle }
+        compose.command("Copy Selection Reference", enabled: { canSpot() && !w.selectedNoteIDs.isEmpty }) {
+            w.copyReference(selection: true)
+        }.label = { w.isDirty || w.fileURL == nil ? "Save & Copy Selection Reference" : "Copy Selection Reference" }
+
         let play = root.section("Transport")
-        play.command("Play / Pause     Space", enabled: { canPresentSheet() || w.showComposition }) { w.togglePlayback() }
-        play.command("Stop and Rewind     Return") { w.stop() }
-        play.command("Previous Bar     [") { w.seek(to: w.playhead - w.score.ticksPerBar) }
-        play.command("Next Bar     ]") { w.seek(to: w.playhead + w.score.ticksPerBar) }
+        let hasTransport = { w.hasTransport }
+        play.command("Play / Pause     Space", enabled: { hasTransport() && (canPresentSheet() || w.showComposition) }) { w.transport.togglePlayback() }
+        play.command("Stop and Rewind", enabled: hasTransport) { w.transport.stop() }
+            .label = { w.panel == .spotting ? "Stop and Rewind" : "Stop and Rewind     Return" }
+        play.command("Previous Bar     [", enabled: hasTransport) { w.transport.seek(to: w.transport.playhead - w.transport.score.ticksPerBar) }
+        play.command("Next Bar     ]", enabled: hasTransport) { w.transport.seek(to: w.transport.playhead + w.transport.score.ticksPerBar) }
         play.addItem(.separator())
-        play.command("Cycle", "l", checked: { w.score.loopEnabled }) { w.toggleLoop() }
-        play.command("Play Intro Before Cycle", enabled: { w.canPlayIntro },
-                     checked: { w.canPlayIntro && w.score.loopIntro }) { w.toggleLoopIntro() }
-        play.command("Cycle Selected Notes", "l", [.command, .shift], enabled: canEditNotes) { w.loopSelection() }
-        play.command("Follow Playhead", "f", [.command, .shift], checked: { w.followPlayhead }) { w.followPlayhead.toggle() }
+        play.command("Cycle", "l", enabled: { hasTransport() && !w.isPreviewing },
+                     checked: { w.transport.score.loopEnabled }) { w.transport.toggleLoop() }
+        play.command("Play Intro Before Cycle", enabled: { hasTransport() && !w.isPreviewing && w.transport.canPlayIntro },
+                     checked: { w.transport.canPlayIntro && w.transport.score.loopIntro }) { w.transport.toggleLoopIntro() }
+        play.command("Cycle Selected Notes", "l", [.command, .shift], enabled: { canEditNotes() && !w.isPreviewing }) { w.noteEditor?.loopSelection() }
+        play.command("Follow Playhead", "f", [.command, .shift], enabled: { w.noteEditor != nil },
+                     checked: { w.noteEditor?.followPlayhead == true }) { w.noteEditor?.followPlayhead.toggle() }
 
         let view = root.section("View")
         for (index, panel) in EditorPanel.allCases.enumerated() {
             view.command(panel.rawValue, String(index + 1), checked: { w.panel == panel }) { w.panel = panel }
         }
         view.addItem(.separator())
-        view.command("Arrangement", "t", checked: { w.showTimeline }) { w.showTimeline.toggle() }
-        view.command("Inspector", "i", checked: { w.showInspector }) { w.showInspector.toggle() }
+        view.command("Arrangement", "t", enabled: { w.panel.editsParts }, checked: { w.showTimeline && w.panel.editsParts }) { w.showTimeline.toggle() }
         view.addItem(.separator())
-        view.command("Zoom In", "=") { w.zoom = min(2, w.zoom + 0.1) }
-        view.command("Zoom Out", "-") { w.zoom = max(0.5, w.zoom - 0.1) }
-        view.command("Actual Size", "0") { w.zoom = 1 }
+        view.command("Zoom In", "=", enabled: { w.noteEditor != nil }) { if let editor = w.noteEditor { editor.zoom = min(2, editor.zoom + 0.1) } }
+        view.command("Zoom Out", "-", enabled: { w.noteEditor != nil }) { if let editor = w.noteEditor { editor.zoom = max(0.5, editor.zoom - 0.1) } }
+        view.command("Actual Size", "0", enabled: { w.noteEditor != nil }) { w.noteEditor?.zoom = 1 }
         view.addItem(.separator())
         view.standard("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.control, .command])
         let windows = root.section("Window")
@@ -242,22 +277,31 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
         windows.standard("Zoom", #selector(NSWindow.performZoom(_:)))
         windows.addItem(.separator())
         windows.standard("Bring All to Front", #selector(NSApplication.arrangeInFront(_:)))
-        for menu in [file, edit, play, view] { menu.scopeCommands(to: w) }
+        for menu in [file, edit, compose, play, view] { menu.scopeCommands(to: w) }
         return (root, services, windows)
     }
 }
 
 final class EditorWindow: NSWindow {
     weak var workspace: Workspace?
+    weak var writingTools: NSView?
     var isEditingText: Bool { firstResponder is NSText || firstResponder is NSTextField }
+    var defersReload: Bool { activeProse?.hasMarkedText() ?? isEditingText }
 
     override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        let wasText = isEditingText
         let changed = super.makeFirstResponder(responder)
-        if changed, isEditingText { workspace?.stepChord = StepChord() }
+        if changed, wasText { workspace?.endTextEdit() }
+        if changed, isEditingText { workspace?.noteEditor?.stepChord = StepChord() }
+        if changed { didFocusScoreProse() }
         return changed
     }
 
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown, isEditingText, let writingTools, writingTools.window == self,
+           writingTools.visibleRect.contains(writingTools.convert(event.locationInWindow, from: nil)) {
+            commitScoreText(preservingProse: false)
+        }
         if let workspace, workspace.loadingProgress != nil, event.type == .keyDown || event.type == .keyUp {
             if event.type == .keyDown, event.keyCode == 53, !event.isARepeat {
                 workspace.cancelLoading()
@@ -266,17 +310,19 @@ final class EditorWindow: NSWindow {
         }
         if event.type == .keyUp || event.type == .flagsChanged,
            isEditingText || !event.modifierFlags.intersection([.control, .command, .option]).isEmpty {
-            workspace?.stepChord = StepChord()
+            workspace?.noteEditor?.stepChord = StepChord()
         }
-        guard event.type == .keyDown || event.type == .keyUp, let w = workspace, !isEditingText,
+        guard event.type == .keyDown || event.type == .keyUp, let document = workspace, !isEditingText,
               event.modifierFlags.intersection([.control, .command, .option]).isEmpty,
-              NSApp.modalWindow == nil, attachedSheet == nil, w.canPresentSheet else { return super.sendEvent(event) }
+              NSApp.modalWindow == nil, attachedSheet == nil, document.canPresentSheet,
+              document.hasTransport else { return super.sendEvent(event) }
+        let w = document.noteEditor ?? document
         if let key = event.charactersIgnoringModifiers?.lowercased(),
            w.handleStepKey(key, down: event.type == .keyDown, repeating: event.isARepeat) { return }
         guard event.type == .keyDown else { return super.sendEvent(event) }
         let shift = event.modifierFlags.contains(.shift)
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
-        if w.panel != .mixer, let number = Int(key), (1...6).contains(number) {
+        if w.panel.hasScoreTimeline, let number = Int(key), (1...6).contains(number) {
             w.setLength(Workspace.noteLengths[number - 1])
             return
         }
@@ -288,18 +334,21 @@ final class EditorWindow: NSWindow {
             return
         }
         switch event.keyCode {
-        case 49: if !event.isARepeat { w.togglePlayback() }
-        case 36, 76: w.stop()
-        case _ where key == "c": w.toggleLoop()
-        case _ where key == "[": w.seek(to: w.playhead - w.score.ticksPerBar)
-        case _ where key == "]": w.seek(to: w.playhead + w.score.ticksPerBar)
-        case _ where w.panel == .mixer: super.sendEvent(event)
+        case 49: if !event.isARepeat { document.transport.togglePlayback() }
+        case 36, 76:
+            if w.panel == .spotting {
+                if !event.isARepeat { w.focusSpotDirection() }
+            } else {
+                document.transport.stop()
+            }
+        case _ where key == "c": if !document.isPreviewing { w.toggleLoop() }
+        case _ where key == "[": document.transport.seek(to: document.transport.playhead - document.transport.score.ticksPerBar)
+        case _ where key == "]": document.transport.seek(to: document.transport.playhead + document.transport.score.ticksPerBar)
+        case _ where w.panel == .spotting && (event.keyCode == 125 || event.keyCode == 126):
+            w.navigateSpot(by: event.keyCode == 125 ? 1 : -1)
+        case _ where !w.panel.hasScoreTimeline: super.sendEvent(event)
         case 51, 117: w.deleteSelection()
-        case 53:
-            if w.stepSource != .off { w.setStepSource(.off) }
-            if w.tool == .pointer { w.selectedNoteIDs = [] }
-            w.restSelected = false
-            w.tool = .pointer
+        case 53: w.exitTool()
         case 123, 124, 125, 126:
             if w.selectedNoteIDs.isEmpty { return super.sendEvent(event) }
             let x = event.keyCode == 123 ? -1 : event.keyCode == 124 ? 1 : 0

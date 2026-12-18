@@ -4,16 +4,27 @@ import SwiftUI
 
 struct PianoRollView: View {
     @EnvironmentObject private var w: Workspace
+    @State private var spots = SpottingGeometry()
 
     var body: some View {
         VStack(spacing: 0) {
-            if w.selectedTrack != nil {
+            if let part = w.selectedTrack {
                 HStack(spacing: 12) {
-                    Picker("Part", selection: $w.selectedTrackID) {
-                        ForEach(w.score.tracks) { track in Text(track.name).tag(track.id) }
+                    HStack(spacing: 6) {
+                        Picker("Part", selection: $w.selectedTrackID) {
+                            ForEach(w.score.tracks) { track in Text(track.name).tag(track.id) }
+                        }
+                        .controlSize(.small)
+                        Button {
+                            w.partMenu(part).popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+                        } label: {
+                            Image(systemName: "ellipsis.circle").frame(width: 22, height: 22)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Part actions")
+                        .help("Part actions")
                     }
-                    .frame(width: 222)
-                    .controlSize(.small)
+                    .frame(width: 250, alignment: .leading)
                     Spacer(minLength: 0)
                     Text("Double-click to add   ·   Drag edges to resize   ·   Drag stems for velocity")
                         .font(.system(size: 11))
@@ -23,7 +34,8 @@ struct PianoRollView: View {
                 .padding(.horizontal, 12)
                 .frame(height: 32)
                 .background(Color.studioPanel)
-                RollSurface()
+                if w.showsSpotMarkers { SpottingLane(geometry: spots) }
+                RollSurface(spots: spots)
             } else {
                 ContentUnavailableView {
                     Label("No parts", systemImage: "pianokeys")
@@ -37,6 +49,7 @@ struct PianoRollView: View {
 
 private struct RollSurface: NSViewRepresentable {
     @EnvironmentObject private var workspace: Workspace
+    let spots: SpottingGeometry
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
@@ -47,6 +60,7 @@ private struct RollSurface: NSViewRepresentable {
         scroll.horizontalScrollElasticity = .none
         scroll.verticalScrollElasticity = .none
         let canvas = RollCanvas()
+        canvas.spots = spots
         scroll.documentView = canvas
         scroll.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(canvas, selector: #selector(RollCanvas.didScroll),
@@ -61,6 +75,7 @@ private struct RollSurface: NSViewRepresentable {
 
 @MainActor
 private final class RollCanvas: NSView {
+    var spots: SpottingGeometry?
     private enum Mode {
         case seek, audition, draw, move, resize, marquee, velocity
     }
@@ -119,6 +134,7 @@ private final class RollCanvas: NSView {
             }
         }
         lastTick = workspace.playhead
+        updateSpotting()
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("\(track.name) piano roll, \(track.notes.count) notes")
@@ -126,7 +142,13 @@ private final class RollCanvas: NSView {
     }
 
     @objc func didScroll() {
+        updateSpotting()
         needsDisplay = true
+    }
+
+    private func updateSpotting() {
+        guard let clip = enclosingScrollView?.contentView else { return }
+        spots?.update(keyWidth: keyWidth, scale: scale, offset: clip.bounds.minX)
     }
 
     private func xAt(_ tick: Int) -> CGFloat { keyWidth + CGFloat(tick) * scale }
@@ -209,6 +231,15 @@ private final class RollCanvas: NSView {
         }
         NSGraphicsContext.restoreGraphicsState()
         fill(NSRect(x: left, y: area.minY, width: grid.width, height: ruler), NSColor(.studioPanel))
+        if let review = w.visibleReview {
+            for bars in review.barRanges(in: w.score) {
+                let x = xAt(bars.lowerBound * bar)
+                let width = xAt(bars.upperBound * bar) - x
+                let tint = NSColor(.studioAccent)
+                fill(NSRect(x: x, y: area.minY, width: width, height: ruler), tint.withAlphaComponent(0.16))
+                fill(NSRect(x: x, y: top - 3, width: width, height: 3), tint)
+            }
+        }
         if w.score.loopEnabled {
             let x = xAt(w.score.loopStart)
             fill(NSRect(x: x, y: area.minY, width: xAt(w.score.loopEnd) - x, height: 3), NSColor(.studioLoop))
@@ -265,6 +296,14 @@ private final class RollCanvas: NSView {
         let onset = end.x + 4 < start.x ? min(a, b) : a
         let length = min(w.score.lengthTicks - onset, abs(end.x - start.x) < 4 ? w.duration : max(1, abs(b - a)))
         return Note(pitch: pitchAt(start), start: onset, duration: length, velocity: 96)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let w = workspace, w.loadingProgress == nil, let track = w.selectedTrack else { return nil }
+        let point = convert(event.locationInWindow, from: nil)
+        guard point.x >= left, point.y >= top, point.y < bottom,
+              let note = track.notes.last(where: { rect($0).contains(point) }) else { return nil }
+        return w.noteMenu(note, on: track)
     }
 
     override func mouseDown(with event: NSEvent) {

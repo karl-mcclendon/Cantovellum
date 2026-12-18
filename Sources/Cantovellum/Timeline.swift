@@ -4,7 +4,7 @@ import ScoreCore
 struct Timeline: View {
     @EnvironmentObject private var w: Workspace
     @State private var cycle: Range<Int>?
-    private let headerWidth: CGFloat = 188
+    private var headerWidth: CGFloat { w.panel == .score ? StaffGeometry.partHeaderWidth : 188 }
 
     var body: some View {
         GeometryReader { geo in
@@ -110,15 +110,16 @@ private struct PartHeader: View {
     let track: Track
     let color: Color
     let selected: Bool
+    private var score: Bool { w.panel == .score }
 
     var body: some View {
-        HStack(spacing: 4) {
-            color.frame(width: 4)
+        HStack(spacing: score ? 0 : 4) {
+            color.frame(width: score ? 3 : 4)
             Button { w.selectTrack(track.id) } label: {
                 Text(track.name)
                     .font(.system(size: 11, weight: selected ? .semibold : .regular))
                     .lineLimit(1)
-                    .padding(.leading, 4)
+                    .padding(.leading, score ? 8 : 4)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
             }
@@ -135,6 +136,7 @@ private struct PartHeader: View {
         .background(selected ? Color.studioRaised : Color.studioPanel)
         .contextMenu {
             Button("Select \(track.name)") { w.selectTrack(track.id) }
+            Button("Part Settings…") { w.showPartSettings(track.id) }
             Button("Bounce Part…") { w.export(.audio, part: track) }.disabled(w.renderJob != nil)
             Divider()
             Button("Remove Part…", role: .destructive) { w.requestTrackRemoval(track.id) }
@@ -149,6 +151,8 @@ private struct PartHeader: View {
                 .foregroundStyle(active ? Color.studioBase : .white.opacity(0.68))
                 .frame(width: 18, height: 16)
                 .background(active ? color : Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 3))
+                .frame(width: score ? 23 : 18, height: score ? 21 : 16)
+                .contentShape(Rectangle())
         }
         .help("\(title) \(track.name)")
         .accessibilityLabel("\(title) \(track.name)")

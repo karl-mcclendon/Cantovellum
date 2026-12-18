@@ -300,53 +300,6 @@ private struct MixerSearch: View {
     }
 }
 
-struct VolumeSlider: View {
-    @EnvironmentObject private var workspace: Workspace
-    let track: Track
-    @State private var drag: Double?
-
-    var body: some View {
-        let value = drag ?? track.volume * 100
-        HStack(spacing: 6) {
-            Text("Volume").font(.system(size: 11)).foregroundStyle(.secondary)
-                .frame(width: 54, alignment: .leading)
-            Slider(value: Binding(get: { value }, set: { value in
-                drag = value.rounded()
-                workspace.adjust(.volume(track.id), to: value.rounded() / 100, preview: true)
-            }), in: 0...100) { editing in
-                if !editing, let drag {
-                    workspace.adjust(.volume(track.id), to: drag / 100)
-                    self.drag = nil
-                }
-            }
-            .accessibilityLabel("Volume")
-            InspectorValue(label: "Volume", value: "\(Int(value.rounded()))%") { input in
-                let text = input.hasSuffix("%") ? String(input.dropLast()) : input
-                guard let number = Double(text.trimmingCharacters(in: .whitespaces)), (0...100).contains(number) else {
-                    workspace.showNotice("Volume must be 0–100.")
-                    return
-                }
-                workspace.adjust(.volume(track.id), to: number / 100)
-            }
-            .frame(width: 64)
-            .help("Volume in percent")
-        }
-    }
-}
-
-struct PanDial: View {
-    @EnvironmentObject private var workspace: Workspace
-    let track: Track
-
-    var body: some View {
-        let target = MixLevel.pan(track.id)
-        MixerDial(title: "Pan", label: "Pan", value: track.pan * 100, scale: .pan,
-                  preview: { workspace.adjust(target, to: $0 / 100, preview: true) }) {
-            workspace.adjust(target, to: $0 / 100)
-        }
-    }
-}
-
 struct ChannelSends: View {
     static let spacing: CGFloat = 4
     let track: Track
@@ -380,6 +333,11 @@ struct DecibelField: View {
     }
 
     static func parse(_ input: String, limit: Double) -> Double? {
+        if input.hasSuffix("%") {
+            guard let percent = Double(input.dropLast().trimmingCharacters(in: .whitespaces)),
+                  (0...limit * 100).contains(percent) else { return nil }
+            return percent / 100
+        }
         let text = input.lowercased().replacingOccurrences(of: "db", with: "")
             .replacingOccurrences(of: "−", with: "-").trimmingCharacters(in: .whitespaces)
         if text == "-∞" || text == "-inf" { return 0 }
@@ -390,7 +348,7 @@ struct DecibelField: View {
     var body: some View {
         InspectorValue(label: label, value: Self.display(level), tint: tint, unboxed: unboxed) { input in
             guard let value = Self.parse(input, limit: limit) else {
-                workspace.showNotice("Enter a level up to \(Self.display(limit)) or −∞ for silence.")
+                workspace.showNotice("Enter dB up to \(Self.display(limit)), a percentage up to \(Int(limit * 100))% or −∞ for silence.")
                 return
             }
             change(value)

@@ -37,6 +37,10 @@ part and note selection in the main editor unchanged.
 
 ## Markers
 
+Use [Spotting](GUI.md#sketchbook-and-spotting) for scoring directions
+such as “start swell here.” A spot can follow elapsed time or musical
+position. Rehearsal markers use musical ticks and appear in exports.
+
 Set the playhead, enter a rehearsal mark or section name and press
 Return. Click a flag or its position to seek. **Edit** changes the name
 and absolute tick together. Markers can sit at the score end and several

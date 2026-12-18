@@ -5,32 +5,46 @@ import XCTest
 
 private final class ToolTipCanvas: StaffCanvas {
     let owners = NSHashTable<AnyObject>(options: [.weakMemory, .objectPointerPersonality])
+    var partLabels: [NSView.ToolTipTag: NSRect] = [:]
 
     override func addToolTip(_ rect: NSRect, owner: Any, userData data: UnsafeMutableRawPointer?) -> NSView.ToolTipTag {
         owners.add(owner as AnyObject)
-        return super.addToolTip(rect, owner: owner, userData: data)
+        let tag = super.addToolTip(rect, owner: owner, userData: data)
+        if owner as AnyObject === self { partLabels[tag] = rect }
+        return tag
     }
 }
 
 final class EngravingTests: XCTestCase {
     @MainActor
-    func testStaffToolTipOwnersSurviveCursorResetAndAutorelease() async {
+    func testStaffToolTipOwnersSurviveCursorResetAndAutorelease() async throws {
         _ = NSApplication.shared
         let note = Note(pitch: 60, start: 0, duration: 480)
-        let workspace = Workspace(score: Score(bars: 2, tracks: [Track(notes: [note])]),
+        var part = Track(name: "Violin I · Principal", program: 40, notes: [note])
+        try part.applySound(SoundPreset(name: "Orchestral Strings · Legato", program: part.program))
+        let workspace = Workspace(score: Score(bars: 2, tracks: [part]),
                                   sounds: SoundStore { SoundLibrary() })
         let canvas = ToolTipCanvas(workspace)
         canvas.frame = NSRect(x: 0, y: 0, width: 800, height: 320)
-        let controls: Set<String> = ["Add part", "Remove selected part…", "Mute", "Solo", "Part actions", "Configure sound"]
+        let controls: Set<String> = ["Add part", "Remove selected part…", "Mute", "Solo", "Part actions"]
+        let row = try XCTUnwrap(canvas.staff.rows.first)
         for selected in [false, true, false] {
             workspace.selectedNoteIDs = selected ? [note.id] : []
             canvas.owners.removeAllObjects()
+            canvas.partLabels.removeAll()
             autoreleasepool {
                 canvas.discardCursorRects()
                 canvas.resetCursorRects()
             }
             let labels = Set(canvas.owners.allObjects.compactMap { $0 as? String })
             XCTAssertEqual(labels, selected ? controls.union(["Drag to change duration"]) : controls)
+            XCTAssertTrue(canvas.owners.contains(canvas))
+            for (rect, title) in [(canvas.nameButton(row: row), "\(part.name) · Double-click to rename"),
+                                  (canvas.soundButton(row: row), "Configure sound · \(part.currentSound.name)")] {
+                let tag = try XCTUnwrap(canvas.partLabels.first { $0.value == rect }?.key)
+                let point = NSPoint(x: rect.midX, y: rect.midY)
+                XCTAssertEqual(canvas.view(canvas, stringForToolTip: tag, point: point, userData: nil), title)
+            }
         }
     }
 
@@ -295,8 +309,12 @@ final class EngravingTests: XCTestCase {
         let canvas = StaffCanvas(workspace)
         try draw(canvas)
         let row = try XCTUnwrap(canvas.staff.rows.first)
-        let controls = [canvas.moreButton(row: row), canvas.soundButton(row: row),
+        let controls = [canvas.nameButton(row: row), canvas.moreButton(row: row), canvas.soundButton(row: row),
                         canvas.button(row: row, slot: 0), canvas.button(row: row, slot: 1)]
+        for button in controls.suffix(2) {
+            XCTAssertGreaterThanOrEqual(button.width, 22)
+            XCTAssertGreaterThanOrEqual(button.height, 22)
+        }
         for (index, rect) in controls.enumerated() {
             XCTAssertGreaterThanOrEqual(rect.minY, row.top)
             XCTAssertLessThanOrEqual(rect.maxY, row.bottom)

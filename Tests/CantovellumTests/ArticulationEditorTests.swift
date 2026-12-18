@@ -74,6 +74,32 @@ final class ArticulationEditorTests: XCTestCase {
         }
     }
 
+    func testWritingSectionsKeepEveryMarkAvailableOnceAcrossInstrumentChanges() throws {
+        var sound = try patch()
+        try sound.upsertTechnique(.init(name: "Long Flutter", trigger: .init(kind: .keyswitch, number: 4)))
+        let muted = try XCTUnwrap(sound.selectedTechnique(id: "muted"))
+        sound.assignTechnique(muted, to: .conSordino)
+        sound.assignTechnique(muted, to: .trill)
+        var horn = Track(program: sound.program)
+        try horn.applySound(sound)
+        let patchMarks = WritingMarkings(track: horn)
+        XCTAssertEqual(patchMarks.sections.first?.id, "On This Sound")
+        XCTAssertEqual(patchMarks.sections.first?.marks, [.flutterTongue, .conSordino])
+        XCTAssertTrue(patchMarks.quick.contains(.trill))
+        let violin = Track(program: 40)
+        XCTAssertTrue(WritingMarkings(track: violin).quick.contains(.pizzicato))
+        for track in [Track(), violin, horn] {
+            let choices = WritingMarkings(track: track)
+            let titles = choices.sections.map(\.id)
+            XCTAssertEqual(titles.count, Set(titles).count)
+            XCTAssertFalse(choices.sections.contains { $0.marks.isEmpty })
+            XCTAssertEqual(choices.quick.count, 6)
+            let marks = choices.quick + choices.sections.flatMap(\.marks)
+            XCTAssertEqual(marks.count, Set(marks).count)
+            XCTAssertEqual(Set(marks), Set(Articulation.allCases).subtracting([.normal]))
+        }
+    }
+
     func testAssignmentShowsPreviousTechniqueAndWhichSwitchWillChange() throws {
         var sound = try patch()
         let plain = PatchTechnique(name: "Legato", trigger: .init(kind: .keyswitch, number: 2))

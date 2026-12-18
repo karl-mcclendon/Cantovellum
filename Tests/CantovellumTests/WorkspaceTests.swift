@@ -167,8 +167,11 @@ final class WorkspaceTests: XCTestCase {
         let original = workspace.score
         let part = original.tracks[0]
         let next = SoundPreset.builtIn(program: part.program)
+        workspace.showPartSettings(part.id)
         workspace.requestSound(next, on: part)
+        XCTAssertNil(workspace.properties)
         let request = try XCTUnwrap(workspace.soundAssignment)
+        XCTAssertFalse(request.updatesVersion)
         XCTAssertEqual(request.part, part)
         XCTAssertEqual(request.sound, next)
         XCTAssertEqual(workspace.score, original)
@@ -236,6 +239,15 @@ final class WorkspaceTests: XCTestCase {
         let original = workspace.score
         try sound.upsertTechnique(.init(id: "short", name: "Short", trigger: .init(kind: .keyswitch, number: 3)))
         sound.revision = 2
+        workspace.showPartSettings(part.id)
+        XCTAssertEqual(workspace.properties, .part)
+        workspace.requestSound(sound, on: part)
+        XCTAssertNil(workspace.properties)
+        let review = try XCTUnwrap(workspace.soundAssignment)
+        XCTAssertTrue(review.updatesVersion)
+        XCTAssertEqual(review.part, part)
+        XCTAssertEqual(workspace.score, original)
+        workspace.soundAssignment = nil
         XCTAssertThrowsError(try workspace.updateSoundVersion(sound, parts: [clear, part],
             byPart: [clear.id: ["flutter": nil], part.id: ["flutter": "missing"]]))
         XCTAssertEqual(workspace.score, original)

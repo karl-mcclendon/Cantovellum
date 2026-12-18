@@ -13,142 +13,101 @@ extension Score {
     }
 }
 
-struct InspectorView: View {
+enum PropertyTarget: String, Identifiable {
+    case part = "Part Settings"
+    case notes = "Note Properties"
+
+    var id: Self { self }
+}
+
+extension Workspace {
+    func showPartSettings(_ id: String) {
+        guard panel.editsParts, !isPianoSketch, canPresentSheet, score.tracks.contains(where: { $0.id == id }) else { return }
+        selectTrack(id)
+        properties = .part
+    }
+
+    func showNoteProperties() {
+        guard panel.hasScoreTimeline, !isPianoSketch, canPresentSheet, !selectedNotes.isEmpty else { return }
+        properties = .notes
+    }
+}
+
+struct PropertiesPopover: View {
     @EnvironmentObject private var workspace: Workspace
+    @Environment(\.dismiss) private var dismiss
+    let target: PropertyTarget
 
     var body: some View {
-        if let index = workspace.score.tracks.firstIndex(where: { $0.id == workspace.selectedTrackID }) {
-            let track = workspace.score.tracks[index]
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    PartInspector(track: track, index: index)
-                    if workspace.panel != .mixer {
-                        NoteInspector(track: track, notes: workspace.selectedNotes)
-                            .id(workspace.selectedNoteIDs)
-                    }
-                    InspectorSection("Channel") {
-                        if workspace.panel == .mixer {
-                            HStack {
-                                Text("Volume").foregroundStyle(.secondary)
-                                Spacer()
-                                DecibelField(label: "Volume in decibels", level: track.volume, limit: 1) {
-                                    workspace.adjust(.volume(track.id), to: $0)
-                                }
-                                .frame(width: 80)
-                            }
-                        } else {
-                            VolumeSlider(track: track)
-                        }
-                        PanDial(track: track)
-                    }
-                    if !workspace.score.auxes.isEmpty {
-                        InspectorSection("Sends") {
-                            ChannelSends(track: track)
-                        }
-                    }
-                    InspectorSection("Audio FX") {
-                        InsertSlots(track: track)
+        if let track = workspace.selectedTrack {
+            let count = target == .part ? track.notes.count : workspace.selectedNoteIDs.count
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text(target.rawValue).font(.headline)
+                    Spacer()
+                    Text(count == 1 ? "1 note" : "\(count) notes").foregroundStyle(.secondary)
+                    Button("Done") {
+                        NSApp.keyWindow?.makeFirstResponder(nil)
+                        dismiss()
                     }
                 }
-                .id(track.id)
-                .font(.system(size: 12))
-                .controlSize(.small)
+                Divider()
+                switch target {
+                case .part:
+                    PartSettings(track: track)
+                case .notes:
+                    let notes = workspace.selectedNotes
+                    if !notes.isEmpty {
+                        let fields = NoteProperties(track: track, notes: notes)
+                        ViewThatFits(in: .vertical) {
+                            fields.fixedSize(horizontal: false, vertical: true)
+                            ScrollView { fields }
+                        }
+                        .frame(maxHeight: 410)
+                        .id(workspace.selectedNoteIDs)
+                    }
+                }
             }
-        } else {
-            Button("Add Part", systemImage: "plus", action: workspace.addTrack)
+            .controlSize(.small)
+            .font(.system(size: 12))
+            .padding(16)
+            .frame(width: 340)
         }
     }
 }
 
-private struct InspectorSection<Content: View>: View {
-    let title: String
-    @ViewBuilder let content: () -> Content
-
-    init(_ title: String, @ViewBuilder content: @escaping () -> Content) {
-        self.title = title
-        self.content = content
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title.uppercased())
-                .font(.system(size: 10, weight: .bold))
-                .tracking(1.15)
-                .foregroundStyle(.secondary)
-                .padding(.bottom, 2)
-            content()
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 13)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .bottom) { Color.studioLine.frame(height: 1) }
-    }
-}
-
-private struct PartInspector: View {
+private struct PartSettings: View {
     @EnvironmentObject private var workspace: Workspace
     let track: Track
-    let index: Int
 
     var body: some View {
-        let color = workspace.panel == .mixer ? MixerFamily(track).color : Color.trackColor(index)
-        VStack(spacing: 9) {
-            HStack(spacing: 7) {
-                Text(String(format: "%02d", index + 1))
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .foregroundStyle(Color.studioBase)
-                    .padding(.horizontal, 6)
-                    .frame(height: 20)
-                    .background(color, in: RoundedRectangle(cornerRadius: 4))
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Text("Name").foregroundStyle(.secondary).frame(width: 70, alignment: .leading)
                 InspectorValue(label: "Part name", value: track.name, name: true) { text in
                     guard !text.isEmpty else { return }
                     workspace.editTrack(track.id, "Rename Part") { $0.name = text }
                 }
-                Menu {
-                    Button("Add Part", action: workspace.addTrack)
-                    Button("Move Part Up") { move(-1) }.disabled(index == 0)
-                    Button("Move Part Down") { move(1) }.disabled(index + 1 >= workspace.score.tracks.count)
-                    Divider()
-                    Button("Bounce Part…") { workspace.export(.audio, part: track) }.disabled(workspace.renderJob != nil)
-                    Button("Remove Part…", role: .destructive) { workspace.requestTrackRemoval(track.id) }
-                } label: {
-                    Image(systemName: "ellipsis.circle").font(.system(size: 15))
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("Part actions")
             }
-            SoundInspector(track: track)
-            HStack(spacing: 8) {
+            PartSoundControls(track: track)
+            HStack {
+                Text("Clef").foregroundStyle(.secondary).frame(width: 70, alignment: .leading)
                 Picker("Clef", selection: Binding(get: { track.clef }, set: { clef in
                     workspace.editTrack(track.id, "Change Clef") { $0.clef = clef }
                 })) {
                     ForEach(Clef.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
                 }
-                Spacer(minLength: 0)
-                ChannelSwitches(track: track)
-                Button {
+                .labelsHidden()
+                Button("Audition", systemImage: "speaker.wave.2.fill") {
                     workspace.auditionPart(track)
-                } label: {
-                    Image(systemName: "speaker.wave.2.fill").frame(width: 18)
                 }
-                .buttonStyle(.plain)
                 .disabled(workspace.isPlaying || workspace.isLoading)
-                .help("Audition instrument")
             }
         }
-        .padding(14)
-        .background(Color.studioRaised.opacity(0.44))
-        .overlay(alignment: .bottom) { Color.studioLine.frame(height: 1) }
-    }
-
-    private func move(_ offset: Int) {
-        workspace.edit("Move Part") { $0.tracks.swapAt(index, index + offset) }
     }
 }
 
-private struct NoteInspector: View {
+private struct NoteProperties: View {
     @EnvironmentObject private var workspace: Workspace
     let track: Track
     let notes: [Note]
@@ -162,30 +121,19 @@ private struct NoteInspector: View {
     }
 
     var body: some View {
-        InspectorSection(notes.isEmpty ? "Notes" : notes.count > 1 ? "\(notes.count) Notes" : "Note") {
-            if notes.isEmpty {
-                HStack {
-                    Text(track.notes.count == 1 ? "1 note" : "\(track.notes.count) notes").foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Select All") { workspace.selectedNoteIDs = Set(track.notes.map(\.id)) }
-                        .disabled(track.notes.isEmpty)
-                    Button("Add Note") { workspace.addNoteAtCaret() }
-                        .help("Insert a note at the writing position")
-                }
-            } else {
-                let owners = track.articulationControllerIDs
-                let attacks = notes.filter { owners[$0.id] == nil }
-                pitch
-                let hits = drumHits
-                if !hits.isEmpty { drumHit(hits) }
-                position
-                duration
-                dynamics
-                markings(attacks: attacks)
-                articulation(attacks: attacks, owners: owners)
-                phrase
-                actions
-            }
+        let owners = track.articulationControllerIDs
+        let attacks = notes.filter { owners[$0.id] == nil }
+        let hits = drumHits
+        VStack(alignment: .leading, spacing: 8) {
+            pitch
+            if !hits.isEmpty { drumHit(hits) }
+            position
+            duration
+            dynamics
+            Divider()
+            markings(attacks: attacks)
+            articulation(attacks: attacks, owners: owners)
+            phrase
         }
     }
 
@@ -461,25 +409,6 @@ private struct NoteInspector: View {
             }
             .help("At the start of the selection, sustained until another direction.")
         }
-    }
-
-    private var actions: some View {
-        HStack(spacing: 7) {
-            Button("Duplicate", action: workspace.duplicateSelection)
-            Button("Cycle", action: workspace.loopSelection)
-            Spacer()
-            Button {
-                workspace.seek(to: firstTick)
-            } label: {
-                Image(systemName: "backward.end")
-            }
-            .help("Move playhead to selection")
-            Button(role: .destructive, action: workspace.deleteSelection) {
-                Image(systemName: "trash")
-            }
-            .help("Delete selected notes")
-        }
-        .padding(.top, 2)
     }
 
     private func move(to tick: Int) {

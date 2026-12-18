@@ -186,7 +186,8 @@ extension Workspace {
                spelling: String? = nil, step: Bool = false) {
         guard let track = selectedTrack, tick >= 0, length > 0 else { return }
         guard tick < score.lengthTicks else {
-            showNotice("End of score. Extend the score to continue.")
+            showNotice(isPianoSketch ? "End of sketch. Add a bar above the piano to continue."
+                                     : "End of score. Extend the score to continue.")
             return
         }
         let rest = pitches.isEmpty

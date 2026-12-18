@@ -41,8 +41,8 @@ enum ExportFormat: String {
 }
 
 extension Workspace {
-    private func commitEditing() -> Bool {
-        NSApp?.mainWindow?.makeFirstResponder(nil)
+    private func commitEditing(preservingProse: Bool = false) -> Bool {
+        NSApp?.mainWindow?.commitScoreText(preservingProse: preservingProse)
         return commitPluginEdits?() != false
     }
 
@@ -119,7 +119,7 @@ extension Workspace {
 
     @discardableResult
     func save(as saveAs: Bool = false) -> Bool {
-        guard commitEditing() else { return false }
+        guard commitEditing(preservingProse: true) else { return false }
         let target = saveAs || fileURL == nil
             ? destination("canto", title: "Save Score", name: score.title)
             : fileURL

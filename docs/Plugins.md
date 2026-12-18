@@ -95,7 +95,7 @@ pitch, you can still try individual available keys on the keyboard.
 ## Configure a part
 
 Select Bob and choose **Configure Part Sound…** from **Edit** or the
-inspector’s **Sound** menu. In **Part Sound**, press **⌘F** and type a
+**Sound** menu in **Part Settings**. In **Part Sound**, press **⌘F** and type a
 sound, patch or plug-in name. Return previews the first match. In Select,
 clicking a printed staccato dot opens its mapping and shows any note
 override that takes precedence. The keyboard and **Audition** use the score
@@ -113,7 +113,7 @@ previews sounds independently of the score.
 - **Close** appears when there’s no pending change.
 
 To use a technique on individual notes without assigning a marking, select
-them in the score and use the inspector’s **Articulation** menu. Choose
+them in the score, press **⌘I** and open **Articulation**. Choose
 **As written** to clear that override. The staff stays unchanged.
 
 Before removing an articulation used by notes, review the count and
@@ -266,7 +266,7 @@ Existing scores need no conversion.
 
 BBC Symphony Orchestra can accept MIDI before its first patch is ready.
 Cantovellum checks for the plug-in's explicit empty state before audition,
-playback and WAV export. When the initial patch becomes available, Cantovellum
+playback and audio export. When the initial patch becomes available, Cantovellum
 applies that state once before sending notes. New rendering instances also
 finish initialization before restoring a saved patch. The check leaves already
 loaded patches and unrecognized state formats unchanged.

@@ -48,11 +48,14 @@ extension Workspace {
     }
 
     func duplicateTrack(_ id: String) {
-        guard commitPluginEdits?() != false, var copy = score.tracks.first(where: { $0.id == id }) else { return }
-        copy.id = UUID().uuidString
-        copy.name += " copy"
-        for i in copy.notes.indices { copy.notes[i].id = UUID().uuidString }
-        insertTrack(copy, after: id)
+        guard commitPluginEdits?() != false, let part = score.tracks.first(where: { $0.id == id }) else { return }
+        insertTrack(part.duplicate(), after: id)
+    }
+
+    func moveTrack(_ id: String, by offset: Int) {
+        guard let index = score.tracks.firstIndex(where: { $0.id == id }),
+              score.tracks.indices.contains(index + offset) else { return }
+        edit("Move Part") { $0.tracks.swapAt(index, index + offset) }
     }
 
     func renameTrack(_ track: Track) {
@@ -93,9 +96,17 @@ extension Workspace {
 
     func partMenu(_ track: Track) -> NSMenu {
         let menu = NSMenu(title: track.name)
+        menu.command("Part Settings…") { self.showPartSettings(track.id) }
         menu.command("Rename Part…") { self.renameTrack(track) }
         menu.command("Change Sound…") { self.editSound(trackID: track.id) }
+        menu.addItem(.separator())
         menu.command("Duplicate Part") { self.duplicateTrack(track.id) }
+        menu.command("Move Part Up", enabled: { self.score.tracks.first?.id != track.id }) {
+            self.moveTrack(track.id, by: -1)
+        }
+        menu.command("Move Part Down", enabled: { self.score.tracks.last?.id != track.id }) {
+            self.moveTrack(track.id, by: 1)
+        }
         menu.command("Select All Notes") {
             self.selectTrack(track.id)
             self.selectedNoteIDs = Set(track.notes.map(\.id))
@@ -103,6 +114,22 @@ extension Workspace {
         menu.command("Bounce Part…", enabled: { self.renderJob == nil }) { self.export(.audio, part: track) }
         menu.addItem(.separator())
         menu.command("Remove Part…") { self.requestTrackRemoval(track.id) }
+        return menu
+    }
+
+    func noteMenu(_ note: Note, on track: Track) -> NSMenu {
+        if selectedTrackID != track.id || !selectedNoteIDs.contains(note.id) {
+            selectNote(note.id, trackID: track.id)
+        }
+        let menu = NSMenu()
+        menu.command("Note Properties…", "i") { self.showNoteProperties() }
+        menu.command("Move Playhead to Selection") {
+            if let tick = self.selectedNotes.map(\.start).min() { self.seek(to: tick) }
+        }
+        menu.command("Cycle Selected Notes", enabled: { !self.isPreviewing }) { self.loopSelection() }
+        menu.addItem(.separator())
+        menu.command("Duplicate Notes") { self.duplicateSelection() }
+        menu.command("Delete") { self.deleteSelection() }
         return menu
     }
 }

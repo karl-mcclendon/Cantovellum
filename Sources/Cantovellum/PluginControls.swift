@@ -85,7 +85,6 @@ private struct SoundMenu: View {
     @EnvironmentObject private var workspace: Workspace
     let track: Track
     @ObservedObject var store: SoundStore
-    @State private var comparing: SoundPreset?
 
     var body: some View {
         let sound = track.currentSound
@@ -96,8 +95,7 @@ private struct SoundMenu: View {
                 let choices = SoundPreset.builtIns(for: track.program) + store.library.sounds(for: track.program)
                 ForEach(choices, id: \.id) { choice in
                     Button {
-                        if choice.replacesVersion(on: track) { comparing = choice }
-                        else { workspace.requestSound(choice, on: track) }
+                        workspace.requestSound(choice, on: track)
                     } label: {
                         let title = choice.versionName + (choice.id == preferred.id ? "  ★" : "")
                         if choice == sound {
@@ -126,13 +124,10 @@ private struct SoundMenu: View {
         .accessibilityLabel("Playback sound")
         .accessibilityValue(sound.versionName)
         .help("Playback sound • \(sound.versionName)")
-        .sheet(item: $comparing) { sound in
-            SoundVersionSheet(workspace: workspace, sound: sound, preferredPart: track.id)
-        }
     }
 }
 
-struct SoundInspector: View {
+struct PartSoundControls: View {
     @EnvironmentObject private var workspace: Workspace
     let track: Track
 

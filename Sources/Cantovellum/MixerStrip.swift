@@ -39,29 +39,20 @@ struct ChannelStrip: View {
                 PartSends(trackID: part.id)
             }
         } actions: {
-            Button("Show Part Inspector") {
-                workspace.selectTrack(part.id)
-                workspace.showInspector = true
-            }
+            Button("Part Settings…") { workspace.showPartSettings(part.id) }
             Button("All Sends…") { showSends = true }.disabled(workspace.score.auxes.isEmpty)
             Button("Configure Part Sound…") { workspace.editSound(trackID: part.id) }
             Button("Bounce Part…") { workspace.export(.audio, part: track) }.disabled(workspace.renderJob != nil)
             Divider()
             Button("Rename Part…") { workspace.renameTrack(track) }
             Button("Duplicate Part") { workspace.duplicateTrack(part.id) }
-            Button("Move Left") { move(-1) }.disabled(part.index == 0)
-            Button("Move Right") { move(1) }.disabled(part.index + 1 == workspace.score.tracks.count)
+            Button("Move Left") { workspace.moveTrack(part.id, by: -1) }.disabled(part.index == 0)
+            Button("Move Right") { workspace.moveTrack(part.id, by: 1) }.disabled(part.index + 1 == workspace.score.tracks.count)
             Divider()
             Button("Remove Part…", role: .destructive) { workspace.requestTrackRemoval(part.id) }
         }
         .contentShape(Rectangle())
         .onTapGesture { workspace.selectTrack(part.id) }
-    }
-
-    private func move(_ delta: Int) {
-        guard let index = workspace.score.tracks.firstIndex(where: { $0.id == part.id }),
-              workspace.score.tracks.indices.contains(index + delta) else { return }
-        workspace.edit("Move Part") { $0.tracks.swapAt(index, index + delta) }
     }
 }
 

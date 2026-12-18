@@ -23,7 +23,8 @@ open dist/Cantovellum.app
 Run the locally signed app and CLI directly from `dist/`. Keep
 `Cantovellum_Orchestra.bundle` beside the CLI. The package has
 no external Swift dependencies. Built-in playback uses the macOS General
-MIDI bank. Agents and plug-ins are optional.
+MIDI bank. Agents and plug-ins are optional. Only MP3 export requires a
+local copy of LAME or FFmpeg with the LAME encoder.
 
 The deployment target is macOS 14. The package declares Swift tools 5.10.
 Local checks used Apple silicon, macOS 27.2.1, Xcode 27.3 and Swift 6.4.4.
@@ -37,19 +38,30 @@ include three eight-bar loops and a four-minute orchestral piece.
 
 1. Press **⌘N** for a piano score or **⇧⌘N** to reuse the current ensemble
    and mix. Both open in **Select**. Use **⌘,** for title and length.
-2. Click a rest and choose **Write here**. Press **3** for quarters, then
-   type **C D E**. Each letter writes a note and advances the caret.
-   **Grid** controls where clicks snap, independently of duration.
-3. Press **Esc**, select D and choose **Markings → Staccato** in the
-   inspector. Drag the note vertically for pitch or horizontally for time.
+2. Click a rest and choose **Write here**. The writing tools open on the
+   right. Press **3** for quarters, then type **C D E**. Each letter writes
+   a note and advances the caret. **Grid** sets where clicks snap.
+3. Press **Esc**, select D, press **⌘I** and choose **Markings → Staccato**.
+   Drag the note vertically for pitch or horizontally for time.
    Use the blue handle for length.
 4. Press **Space** to hear the phrase. Adjust velocity in **Piano Roll**
    (**⌘2**) or draw a swell in [Expression & Markers](docs/COMPOSITION.md)
-   (**⌘E**). Open **Mixer** with **⌘3** and bounce a stereo WAV with **⌘B**.
+   (**⌘E**). Open **Mixer** with **⌘3**. Press **⌘B** to bounce a
+   [stereo mix](docs/AUDIO.md#bounce-formats) as WAV, M4A (AAC or Apple
+   Lossless) or MP3.
 
 For chromatic step entry, press **⌘K**. Hold **A D G** together for a C
 major chord. Release all keys to advance by the chosen note duration.
-See the [editor guide](docs/GUI.md) for MIDI input and other shortcuts.
+See the [editor guide](docs/GUI.md) for mouse and keyboard shortcuts.
+
+## Develop a cue
+
+Use **Brief** (⌘6) to describe the scene. In **Sketchbook** (⌘4), write a
+piano phrase or start with text. Duplicate a sketch to explore a variation.
+Open **Spotting** (⌘5), play the score and press **⇧⌘M** at the cut.
+Type “Start the swell here.” Link a sketch and listen in context before
+inserting notes. The [editor guide](docs/GUI.md#sketchbook-and-spotting)
+covers timing, passage links and agent handoff.
 
 ## Mix an orchestra
 
@@ -68,8 +80,8 @@ and set **Length %** to 30. Click **Audition** to hear the shorter middle
 note without changing the score.
 
 For a sampled instrument, **Articulations** lists the selected patch’s
-techniques. In the score, select notes and use **Articulation** in the
-inspector to hear a specific technique while keeping the printed marks.
+techniques. In the score, select notes, press **⌘I** and use **Articulation**
+to hear a specific technique while keeping the printed marks.
 Choose **As written** to follow the sound’s marking rules again.
 
 Choose **Save As…** to name the sound, then **Make Default** for new

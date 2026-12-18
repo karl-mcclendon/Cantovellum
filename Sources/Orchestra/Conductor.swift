@@ -25,6 +25,7 @@ import ScoreCore
     private var progress: InstrumentLoadingProgress?
     private var frozen = FrozenParts()
     private var queuedStart: Int?
+    private var playbackEnd: Int?
     private(set) var prepared = false
     private let beforePreparing: (@Sendable (Track) async throws -> Void)?
     private let output: (@Sendable () async throws -> Void)?
@@ -132,11 +133,12 @@ import ScoreCore
         }
     }
 
-    public func play(_ score: Score, from tick: Int = 0) {
+    public func play(_ score: Score, from tick: Int = 0, until end: Int? = nil) {
         task?.cancel()
         clearMeters()
         self.score = score
         let start = score.playbackStart(from: tick)
+        playbackEnd = score.loopEnabled ? nil : end.map { min(score.lengthTicks, max(start + 1, $0)) }
         errorMessage = nil
         isLoading = true
         prepare(score, plan: InstrumentPlan(score, foreground: true, allowing: { _ in true }))
@@ -244,6 +246,7 @@ import ScoreCore
     }
 
     private func launch(_ score: Score, from start: Int, audition: Bool) {
+        let end = audition ? Audition.end(of: score) : playbackEnd
         let previous = task
         previous?.cancel()
         clearMeters()
@@ -264,7 +267,7 @@ import ScoreCore
                 if !preview, let limited { preview = await !rack.editing(limited) }
                 if preview { await previewRack.discardUnused(score) }
                 else { await previewRack.cancelPreparation() }
-                try await player.run(score, start: start, audition: audition, rack: preview ? previewRack : rack, frozen: parts,
+                try await player.run(score, start: start, end: end, audition: audition, rack: preview ? previewRack : rack, frozen: parts,
                                      output: output) { [weak self] position, levels, channels in
                     guard !Task.isCancelled, let self else { return }
                     self.meter.display(levels)
@@ -275,7 +278,7 @@ import ScoreCore
                     if !self.isPlaying { self.isPlaying = true }
                     if position != self.tick { self.tick = position }
                 }
-                if !Task.isCancelled, !audition { self?.tick = score.lengthTicks }
+                if !Task.isCancelled, !audition { self?.tick = end ?? score.lengthTicks }
             } catch {
                 if !Task.isCancelled {
                     self?.errorMessage = (error as? PlaybackIssue)?.message(in: score) ?? error.localizedDescription
@@ -322,14 +325,14 @@ private actor Player {
         return true
     }
 
-    func run(_ score: Score, start: Int, audition: Bool, rack: UnitRack, frozen: FrozenParts,
+    func run(_ score: Score, start: Int, end: Int?, audition: Bool, rack: UnitRack, frozen: FrozenParts,
              output: (@Sendable () async throws -> Void)?,
              progress: @MainActor @Sendable (Int, MeterLevels, [String: MeterLevels]) -> Void) async throws {
         try score.validate()
         if !audition { await rack.discardUnused(score) }
         let session = try await RenderSession(score, start: start, cycling: score.loopEnabled, rack: rack,
                                               offline: false, release: audition ? 24_000 : MusicalTime.release,
-                                              end: audition ? Audition.end(of: score) : nil, frozen: frozen, meterChannels: true)
+                                              end: end, frozen: frozen, meterChannels: true)
         try Task.checkCancellation()
         self.session = session
         defer { self.session = nil }

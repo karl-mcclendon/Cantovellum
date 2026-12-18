@@ -12,6 +12,12 @@ enum EditorPanel: String, CaseIterable {
     case score = "Score"
     case pianoRoll = "Piano Roll"
     case mixer = "Mixer"
+    case sketchbook = "Sketchbook"
+    case spotting = "Spotting"
+    case brief = "Brief"
+
+    var hasScoreTimeline: Bool { self == .score || self == .pianoRoll }
+    var editsParts: Bool { hasScoreTimeline || self == .mixer }
 }
 
 extension Track {
@@ -36,26 +42,57 @@ extension Track {
 
 @MainActor
 final class Workspace: ObservableObject {
+    struct PianoCursor {
+        let hand: String
+        let notes: Set<String>
+        let tick: Int
+        let stepPosition: Int?
+    }
+
     struct Snapshot {
         var score: Score
         var trackID: String
         var noteIDs: Set<String>
         var entryTick: Int
+        var sketchID: String?
+        var spotID: String?
+        var piano: PianoCursor?
     }
 
     struct Entry {
         let name: String
         let snapshot: Snapshot
         let cursor: Int?
-    }
+        let externalRevision: Int?
 
-    @Published private(set) var score: Score
-    @Published var selectedTrackID: String {
-        didSet {
-            if oldValue != selectedTrackID { selectedNoteIDs = []; stepChord = StepChord() }
+        func inverse(_ current: Snapshot, playhead: Int) -> Entry {
+            Entry(name: name, snapshot: current, cursor: cursor == nil ? nil : playhead,
+                  externalRevision: externalRevision)
         }
     }
-    @Published var selectedNoteIDs: Set<String> = []
+
+    @Published private(set) var score: Score {
+        didSet {
+            if oldValue.tempo != score.tempo || oldValue.spots != score.spots {
+                orderedSpots = score.spotsByTime
+            }
+        }
+    }
+    private(set) var orderedSpots: [Spot]
+    @Published var selectedTrackID: String {
+        didSet {
+            if oldValue != selectedTrackID {
+                properties = nil
+                selectedNoteIDs = []
+                stepChord = StepChord()
+            }
+        }
+    }
+    @Published var selectedNoteIDs: Set<String> = [] {
+        didSet {
+            if selectedNoteIDs.isEmpty && properties == .notes { properties = nil }
+        }
+    }
     @Published private(set) var playhead = 0
     @Published private(set) var isPlaying = false
     @Published private(set) var isLoading = false
@@ -65,6 +102,7 @@ final class Workspace: ObservableObject {
     @Published var accidental: Int?
     @Published var chord = false
     @Published var nextMarks: [Articulation] = []
+    @Published var expandedMarkingSections: Set<String> = []
     var resolveConflict: (EntryConflict, String, Int, Bool) -> EntryConflict.Choice = {
         $0.resolve($1, tick: $2, rest: $3)
     }
@@ -79,13 +117,15 @@ final class Workspace: ObservableObject {
     @Published var soundEditor: SoundEditor? {
         didSet {
             hasUnsavedSoundDraft = false
-            if soundEditor != nil { setStepSource(.off) }
+            if soundEditor != nil { properties = nil; setStepSource(.off) }
         }
     }
     @Published var soundAssignment: SoundAssignment? {
-        didSet { if soundAssignment != nil { setStepSource(.off) } }
+        didSet { if soundAssignment != nil { properties = nil; setStepSource(.off) } }
     }
-    @Published var playbackIssue: PlaybackIssue?
+    @Published var playbackIssue: PlaybackIssue? {
+        didSet { if playbackIssue != nil { properties = nil } }
+    }
     var hasUnsavedSoundDraft = false
     var confirmDiscardSound: () -> Bool = {
         let alert = NSAlert()
@@ -96,31 +136,49 @@ final class Workspace: ObservableObject {
         return alert.runModal() == .alertSecondButtonReturn
     }
     let sounds: SoundStore
+    let isPianoSketch: Bool
+    var onEdited: ((Score, PianoCursor) -> Void)?
+    @Published var sketchID: String?
+    @Published var spotID: String?
+    var pendingSpotFocus: String?
+    @Published var spotRevealID = UUID()
+    @Published var pianoEditor: Workspace?
+    @Published var revisionReview: RevisionReview?
+    @Published private var preview: (origin: Int, source: Score, revision: Bool)?
+    var isPreviewing: Bool { preview != nil }
+    var comparingRevision: Bool { preview?.revision == true }
+    var transportScore: Score { preview?.source ?? score }
+    var returnPosition: Int { preview?.origin ?? playhead }
+    var hasTransport: Bool { panel != .sketchbook || pianoEditor != nil || isPreviewing }
+    var showsSpotMarkers: Bool { panel.hasScoreTimeline && !isPianoSketch && !score.spots.isEmpty }
+    var noteEditor: Workspace? { panel == .sketchbook ? pianoEditor : panel.hasScoreTimeline ? self : nil }
+    var transport: Workspace { panel == .sketchbook && !isPreviewing ? pianoEditor ?? self : self }
     @Published var zoom = 1.0
     @Published var panel: EditorPanel = .score {
-        didSet { if panel == .mixer { setStepSource(.off) } }
+        didSet {
+            guard panel != oldValue else { return }
+            properties = nil
+            endTextEdit()
+            stopPreview()
+            if oldValue == .spotting { pendingSpotFocus = nil }
+            if !panel.hasScoreTimeline { setStepSource(.off) }
+            if panel == .sketchbook { conductor.stop() }
+            if panel == .sketchbook || oldValue == .sketchbook { syncPianoEditor() }
+        }
     }
     @Published var showSettings = false {
-        didSet { if showSettings { setStepSource(.off) } }
+        didSet { if showSettings { properties = nil; noteEditor?.setStepSource(.off) } }
     }
     @Published var showComposition = false {
-        didSet { if showComposition { setStepSource(.off) } }
+        didSet { if showComposition { properties = nil; setStepSource(.off) } }
     }
     var editingSound: Bool { soundEditor != nil || soundAssignment != nil }
     var canPresentSheet: Bool { loadingProgress == nil && !showSettings && !showComposition && !editingSound }
     @Published var stepSource = StepSource.off
     @Published var stepOctave = 4
     @Published var stepChord = StepChord()
-    @Published private var editorInspector = true
-    @Published private var mixerInspector = false
+    @Published var properties: PropertyTarget?
     @Published var mixerAuxID: String?
-    var showInspector: Bool {
-        get { panel == .mixer ? mixerInspector : editorInspector }
-        set {
-            if panel == .mixer { mixerInspector = newValue }
-            else { editorInspector = newValue }
-        }
-    }
     @Published var showTimeline = false
     @Published var followPlayhead = true
 
@@ -139,20 +197,31 @@ final class Workspace: ObservableObject {
     private var history: [Entry] = []
     private var future: [Entry] = []
     private var baseline: Score?
+    private var textEdit: (key: String, time: ContinuousClock.Instant)?
     private var noticeTask: Task<Void, Never>?
     private var subscriptions = Set<AnyCancellable>()
 
-    init(score: Score = .demo(), sounds: SoundStore? = nil, conductor: Conductor? = nil) {
+    init(score: Score = .demo(), sounds: SoundStore? = nil, conductor: Conductor? = nil, isPianoSketch: Bool = false) {
         let conductor = conductor ?? Conductor()
         self.conductor = conductor
+        self.isPianoSketch = isPianoSketch
         self.sounds = sounds ?? SoundStore()
         self.score = score
+        orderedSpots = score.spotsByTime
         baseline = score
         selectedTrackID = score.tracks.first?.id ?? ""
         conductor.$isPlaying.removeDuplicates().assign(to: &$isPlaying)
         conductor.$isLoading.removeDuplicates().assign(to: &$isLoading)
         conductor.$loadingProgress.removeDuplicates().assign(to: &$loadingProgress)
         conductor.$tick.removeDuplicates().assign(to: &$playhead)
+        conductor.$isPlaying.combineLatest(conductor.$isLoading)
+            .filter { !$0 && !$1 }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, self.isPreviewing, !self.isPlaying, !self.isLoading else { return }
+                self.stopPreview()
+            }
+            .store(in: &subscriptions)
         conductor.$errorMessage.compactMap { $0 }
             .receive(on: DispatchQueue.main)
             .sink { [weak self] message in
@@ -168,14 +237,41 @@ final class Workspace: ObservableObject {
     var selectedNotes: [Note] { selectedTrack?.notes.filter { selectedNoteIDs.contains($0.id) } ?? [] }
     var undoName: String? { history.last?.name }
     var redoName: String? { future.last?.name }
-    private var snapshot: Snapshot {
-        Snapshot(score: score, trackID: selectedTrackID, noteIDs: selectedNoteIDs, entryTick: entryTick)
+    var visibleReview: RevisionReview? {
+        guard let revisionReview, score.revision == revisionReview.current.revision else { return nil }
+        let entry = isDirty ? future.last : history.last
+        return entry?.externalRevision == score.revision ? revisionReview : nil
+    }
+    private var pianoCursor: PianoCursor {
+        PianoCursor(hand: selectedTrackID, notes: selectedNoteIDs, tick: entryTick,
+                    stepPosition: stepSource == .off ? nil : playhead)
     }
 
-    func edit(_ name: String, recordPosition: Bool = false, _ change: (inout Score) -> Void) {
+    private var snapshot: Snapshot {
+        Snapshot(score: score, trackID: selectedTrackID, noteIDs: selectedNoteIDs, entryTick: entryTick,
+                 sketchID: sketchID, spotID: spotID, piano: pianoEditor?.pianoCursor)
+    }
+
+    func endTextEdit() { textEdit = nil }
+
+    func editText(_ label: String, key: String, _ change: (inout Score) -> Void) {
+        var revised = score
+        change(&revised)
+        guard revised != score else { return }
+        let now = ContinuousClock.now
+        if comparingRevision { stopPreview() }
+        let continuing = textEdit.map { $0.key == key && $0.time.duration(to: now) <= .seconds(1) } ?? false
+        if !continuing { record(label) }
+        textEdit = (key, now)
+        score = revised
+        isDirty = revised != baseline
+    }
+
+    func edit(_ name: String, recordPosition: Bool = false, piano: PianoCursor? = nil, _ change: (inout Score) -> Void) {
         var result = score
         change(&result)
         guard result != score else { return }
+        result.reconcileComposition()
         do {
             try result.validate()
             for part in result.tracks where part.notes.contains(where: \.tieToNext) {
@@ -189,15 +285,24 @@ final class Workspace: ObservableObject {
                 playbackIssue = issue
                 return
             }
-            record(name, cursor: recordPosition ? playhead : nil)
-            publish(result)
+            if isPianoSketch {
+                let prior = pianoCursor
+                publish(result)
+                onEdited?(result, prior)
+            } else {
+                record(name, cursor: recordPosition ? playhead : nil, piano: piano)
+                publish(result)
+            }
         } catch {
             report(error.localizedDescription)
         }
     }
 
-    private func record(_ name: String, cursor: Int? = nil) {
-        history.append(Entry(name: name, snapshot: snapshot, cursor: cursor))
+    private func record(_ name: String, cursor: Int? = nil, externalRevision: Int? = nil, piano: PianoCursor? = nil) {
+        endTextEdit()
+        var prior = snapshot
+        if let piano { prior.piano = piano }
+        history.append(Entry(name: name, snapshot: prior, cursor: cursor, externalRevision: externalRevision))
         if history.count > 120 { history.removeFirst() }
         future.removeAll()
     }
@@ -218,13 +323,20 @@ final class Workspace: ObservableObject {
         }
     }
 
+    func updatePianoScore(_ newScore: Score) {
+        guard isPianoSketch, newScore != score else { return }
+        publish(newScore)
+    }
+
     private func publish(_ result: Score) {
+        stopPreview()
         if playbackIssue != nil { playbackIssue = nil }
         score = result
         reconcileSelection()
         isDirty = result != baseline
         if entryTick > result.lengthTicks { entryTick = result.lengthTicks }
         if playhead > result.lengthTicks { seek(to: result.lengthTicks) }
+        if panel == .sketchbook { syncPianoEditor() }
         updatePlayback()
     }
 
@@ -262,6 +374,11 @@ final class Workspace: ObservableObject {
     }
 
     private func reconcileSelection() {
+        if let spotID, !score.spots.contains(where: { $0.id == spotID }) {
+            self.spotID = nil
+            pendingSpotFocus = nil
+        }
+        if let sketchID, !score.motifs.contains(where: { $0.id == sketchID }) { self.sketchID = nil }
         if let mixerAuxID, !score.auxes.contains(where: { $0.id == mixerAuxID }) {
             self.mixerAuxID = nil
         }
@@ -275,7 +392,7 @@ final class Workspace: ObservableObject {
         guard commitPluginEdits?() != false else { return }
         closePluginEditors?()
         guard let entry = history.popLast() else { return }
-        future.append(Entry(name: entry.name, snapshot: snapshot, cursor: entry.cursor == nil ? nil : playhead))
+        future.append(entry.inverse(snapshot, playhead: playhead))
         restore(entry.snapshot)
         if let cursor = entry.cursor { seek(to: cursor) }
     }
@@ -284,21 +401,31 @@ final class Workspace: ObservableObject {
         guard commitPluginEdits?() != false else { return }
         closePluginEditors?()
         guard let entry = future.popLast() else { return }
-        history.append(Entry(name: entry.name, snapshot: snapshot, cursor: entry.cursor == nil ? nil : playhead))
+        history.append(entry.inverse(snapshot, playhead: playhead))
         restore(entry.snapshot)
         if let cursor = entry.cursor { seek(to: cursor) }
     }
 
     private func restore(_ old: Snapshot) {
+        endTextEdit()
         var revised = old.score
         revised.revision = score.revision
         revised.schemaVersion = score.schemaVersion
         selectedTrackID = old.trackID
         selectedNoteIDs = old.noteIDs
+        sketchID = old.sketchID
+        spotID = old.spotID
         entryTick = old.entryTick
         restSelected = false
         notice = nil
         publish(revised)
+        if let piano = pianoEditor, let cursor = old.piano, sketchID == old.sketchID {
+            piano.selectTrack(cursor.hand)
+            piano.selectedNoteIDs = cursor.notes
+            piano.entryTick = cursor.tick
+            piano.restSelected = false
+            if let tick = cursor.stepPosition { piano.seek(to: tick) }
+        }
     }
 
     @discardableResult
@@ -316,12 +443,20 @@ final class Workspace: ObservableObject {
             allowPreload(of: review.assignments.map(\.plugin))
         }
         closePluginEditors?()
+        endTextEdit()
+        stopPreview()
+        pianoEditor?.setStepSource(.off)
+        pianoEditor?.conductor.stop()
         setStepSource(.off)
         if !sameProject {
             conductor.reset()
             deferredPlugins = []
+            sketchID = nil
+            spotID = nil
+            pendingSpotFocus = nil
         }
         if !reload {
+            properties = nil
             deferUnrecognizedPlugins(in: next)
             mixerAuxID = nil
             if soundEditor != nil { soundEditor = nil }
@@ -335,8 +470,9 @@ final class Workspace: ObservableObject {
             restSelected = false
         }
         let undoable = (action == .poll || action == .review) && sameProject && !isDirty && score != next
+        revisionReview = undoable ? RevisionReview(previous: score, current: next) : nil
         if undoable {
-            record("External Revision \(next.revision)")
+            record("External Revision \(next.revision)", externalRevision: next.revision)
         } else {
             history.removeAll()
             future.removeAll()
@@ -353,6 +489,9 @@ final class Workspace: ObservableObject {
     }
 
     func didSave(_ saved: Score, to url: URL) {
+        endTextEdit()
+        if comparingRevision { stopPreview() }
+        revisionReview = nil
         baseline = saved
         fileURL = url
         fileStamp = nil
@@ -391,12 +530,12 @@ final class Workspace: ObservableObject {
         let notes = part.notes.filter { ids.contains($0.id) }
         guard let first = notes.min(by: { $0.start < $1.start }) else { return }
         playbackIssue = nil
-        if panel == .mixer { panel = .score }
+        if !panel.hasScoreTimeline { panel = .score }
         chooseTool(.pointer)
         selectNote(first.id, trackID: trackID)
         selectedNoteIDs = Set(notes.map(\.id))
         entryTick = first.start
-        showInspector = true
+        showNoteProperties()
     }
 
     func snapped(_ tick: Int) -> Int {
@@ -501,12 +640,14 @@ final class Workspace: ObservableObject {
     }
 
     func seek(to tick: Int) {
+        stopPreview()
         stepChord = StepChord()
         if stepSource != .off { entryTick = min(score.lengthTicks, max(tick, 0)) }
         conductor.seek(to: min(score.lengthTicks, max(tick, 0)))
     }
 
     func togglePlayback() {
+        if isPreviewing { stopPreview(); return }
         if stepSource != .off { setStepSource(.off) }
         if isPlaying || isLoading {
             conductor.stop()
@@ -526,8 +667,31 @@ final class Workspace: ObservableObject {
     }
 
     func stop() {
+        if isPreviewing { stopPreview(); return }
         conductor.stop()
         seek(to: 0)
+    }
+
+    func listen(to source: Score, from start: Int, to end: Int, revision: Bool = false) {
+        let lower = max(0, start)
+        let upper = min(source.lengthTicks, end)
+        guard lower < upper else { showNotice("This passage is outside the score."); return }
+        var excerpt = source
+        excerpt.loopEnabled = false
+        stopPreview()
+        pianoEditor?.conductor.stop()
+        noteEditor?.setStepSource(.off)
+        conductor.stop()
+        preview = (playhead, excerpt, revision)
+        conductor.play(excerpt, from: lower, until: upper)
+    }
+
+    func stopPreview() {
+        guard let origin = preview?.origin else { return }
+        preview = nil
+        conductor.stop()
+        conductor.seek(to: origin)
+        updatePlayback()
     }
 
     func report(_ message: String) {

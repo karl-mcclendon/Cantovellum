@@ -26,6 +26,8 @@ struct SoundAssignment: Identifiable {
     let part: Track
     let sound: SoundPreset
     let instrument: Instrument?
+
+    var updatesVersion: Bool { instrument == nil && sound.replacesVersion(on: part) }
 }
 
 private struct SoundConflict: LocalizedError {
@@ -253,10 +255,11 @@ extension Workspace {
     func requestSound(_ sound: SoundPreset, on track: Track, for instrument: Instrument? = nil) {
         guard canPresentSheet, finishPluginEdits(for: track.id),
               let current = score.tracks.first(where: { $0.id == track.id }) else { return }
-        if OverrideImpact.groups(part: current, target: sound).isEmpty {
-            useSound(sound, on: current.id, for: instrument)
+        let assignment = SoundAssignment(part: current, sound: sound, instrument: instrument)
+        if assignment.updatesVersion || !OverrideImpact.groups(part: current, target: sound).isEmpty {
+            soundAssignment = assignment
         } else {
-            soundAssignment = SoundAssignment(part: current, sound: sound, instrument: instrument)
+            useSound(sound, on: current.id, for: instrument)
         }
     }
 

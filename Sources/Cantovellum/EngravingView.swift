@@ -2,11 +2,37 @@ import AppKit
 import SwiftUI
 import ScoreCore
 
-struct ScoreView: NSViewRepresentable {
+struct ScoreView: View {
+    @EnvironmentObject private var workspace: Workspace
+    @Binding var expandedMarkingSections: Set<String>
+    @State private var spots = SpottingGeometry()
+
+    var body: some View {
+        GeometryReader { viewport in
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    if workspace.showsSpotMarkers {
+                        SpottingLane(geometry: spots)
+                    }
+                    StaffView(spots: spots)
+                }
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+                if workspace.showsWriteToolbox {
+                    WritingToolbox(height: viewport.size.height, expandedMarkingSections: $expandedMarkingSections)
+                        .frame(width: workspace.isPianoSketch ? 222 : viewport.size.width < 1150 ? 230 : 248)
+                }
+            }
+        }
+    }
+}
+
+private struct StaffView: NSViewRepresentable {
     @EnvironmentObject var workspace: Workspace
+    let spots: SpottingGeometry
 
     func makeNSView(context: Context) -> NSScrollView {
-        StaffScrollView(workspace)
+        StaffScrollView(workspace, spots: spots)
     }
 
     func updateNSView(_ nsView: NSScrollView, context: Context) {
@@ -40,19 +66,23 @@ private final class StaffScrollView: NSScrollView {
     }
 
     let canvas: StaffCanvas
+    private let spots: SpottingGeometry
     private var document = StaffDocument()
     private var positioning = false
+    private var viewportWidth: CGFloat = 0
     private var zoom: Double
     private var selected: String
     private var noteIDs: Set<String>
     private var cursor: Int = -1
+    private var reviewRevision: Int?
     private var snap: Int
     private var tool: EditorTool
     private var entry: EntryState
     private var anchor: CGPoint?
 
-    init(_ workspace: Workspace) {
+    init(_ workspace: Workspace, spots: SpottingGeometry) {
         canvas = StaffCanvas(workspace)
+        self.spots = spots
         zoom = workspace.zoom
         selected = workspace.selectedTrackID
         noteIDs = workspace.selectedNoteIDs
@@ -79,12 +109,21 @@ private final class StaffScrollView: NSScrollView {
     override func layout() {
         super.layout()
         resizeDocument()
+        let priorWidth = viewportWidth
+        viewportWidth = contentSize.width
+        guard viewportWidth < priorWidth, canvas.workspace.showsWriteToolbox,
+              canvas.drag == nil, !canvas.workspace.isPlaying else { return }
+        let x = canvas.grid.x(canvas.workspace.entryTick)
+        let span = viewportWidth - canvas.grid.origin
+        if span > 80, x > contentView.bounds.maxX - 16 {
+            scrollTo(CGPoint(x: x - canvas.grid.origin - span * 0.2, y: contentView.bounds.minY))
+        }
     }
 
     private func resizeDocument() {
         guard !positioning else { return }
         positioning = true
-        if canvas.staff.fit(height: contentSize.height) {
+        if canvas.staff.fit(height: contentSize.height, width: contentSize.width) {
             canvas.targets.removeAll()
             canvas.restTargets.removeAll()
             canvas.markTargets.removeAll()
@@ -108,6 +147,9 @@ private final class StaffScrollView: NSScrollView {
     }
 
     @objc private func moved() {
+        if !positioning, canvas.workspace.showsSpotMarkers {
+            spots.update(staff: canvas.staff.geometry, offset: contentView.bounds.origin.x)
+        }
         guard !positioning, canvas.frame != contentView.bounds else { return }
         canvas.frame = contentView.bounds
         canvas.needsDisplay = true
@@ -137,6 +179,8 @@ private final class StaffScrollView: NSScrollView {
         let newEntry = EntryState(workspace)
         let entryChanged = entry != newEntry
         let caretMoved = entry.tick != newEntry.tick
+        let beganWriting = (workspace.tool == .pencil && tool != .pencil)
+            || (newEntry.step == .keyboard && entry.step == .off)
         entry = newEntry
         selected = workspace.selectedTrackID
         noteIDs = workspace.selectedNoteIDs
@@ -145,7 +189,8 @@ private final class StaffScrollView: NSScrollView {
         if changed || resized {
             canvas.score = next
             zoom = workspace.zoom
-            canvas.staff = EngravingLayout(score: next, zoom: zoom, height: contentSize.height)
+            canvas.staff = EngravingLayout(score: next, zoom: zoom, height: contentSize.height, width: contentSize.width,
+                                           piano: workspace.isPianoSketch)
             canvas.targets.removeAll()
             canvas.restTargets.removeAll()
             canvas.markTargets.removeAll()
@@ -186,7 +231,8 @@ private final class StaffScrollView: NSScrollView {
                 }
             }
         }
-        if caretMoved, canvas.showsEntry, canvas.drag == nil, !workspace.isPlaying {
+        if caretMoved || beganWriting,
+           canvas.showsEntry, canvas.drag == nil, !workspace.isPlaying {
             let x = current.x(entry.tick)
             let span = contentSize.width - current.origin
             if span > 80, x < offset.x + current.origin || x > offset.x + contentSize.width - 16 {
@@ -203,7 +249,14 @@ private final class StaffScrollView: NSScrollView {
             }
         }
         if offset != contentView.bounds.origin { scrollTo(offset) }
+        if workspace.showsSpotMarkers {
+            spots.update(staff: canvas.staff.geometry, offset: contentView.bounds.origin.x)
+        }
         canvas.updateCursor()
+        if reviewRevision != workspace.visibleReview?.current.revision {
+            reviewRevision = workspace.visibleReview?.current.revision
+            canvas.needsDisplay = true
+        }
         if changed || resized || toolChanged || selectionChanged || entryChanged {
             canvas.needsDisplay = true
             window?.invalidateCursorRects(for: canvas)
@@ -297,13 +350,14 @@ class StaffCanvas: NSView {
     init(_ workspace: Workspace) {
         self.workspace = workspace
         score = workspace.score
-        staff = EngravingLayout(score: workspace.score, zoom: workspace.zoom)
+        staff = EngravingLayout(score: workspace.score, zoom: workspace.zoom, piano: workspace.isPianoSketch)
         super.init(frame: .zero)
         addSubview(cursor)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
-        setAccessibilityLabel("Score")
-        setAccessibilityHelp("Option and the left or right arrow select notes. Drag vertically for pitch or horizontally for time. In Select, click a mark to open its playback mapping.")
+        setAccessibilityLabel(workspace.isPianoSketch ? "Piano sketch" : "Score")
+        let help = "Option and the left or right arrow select notes. Drag vertically for pitch or horizontally for time."
+        setAccessibilityHelp(workspace.isPianoSketch ? help : help + " In Select, click a mark to open its playback mapping.")
     }
 
     required init?(coder: NSCoder) { nil }
@@ -404,7 +458,7 @@ class StaffCanvas: NSView {
     }
 
     func openArticulation(at point: CGPoint, row index: Int) -> Bool {
-        guard workspace.tool == .pointer, score.tracks.indices.contains(index),
+        guard !workspace.isPianoSketch, workspace.tool == .pointer, score.tracks.indices.contains(index),
               let mark = markTargets[index]?.first(where: { $0.rect.contains(point) }),
               workspace.score.tracks.contains(where: { $0.id == score.tracks[index].id && $0.notes.contains(mark.note) })
         else { return false }
@@ -425,7 +479,9 @@ class StaffCanvas: NSView {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         let pen = StaffInk(context: context, space: grid.space)
         pen.fill(bounds, .scorePaper)
-        pen.fill(.init(x: 0, y: 0, width: grid.labelWidth, height: bounds.height), NSColor(Color.studioBase))
+        if !grid.piano {
+            pen.fill(.init(x: 0, y: 0, width: grid.labelWidth, height: bounds.height), NSColor(Color.studioBase))
+        }
         context.saveGState()
         context.clip(to: CGRect(x: 0, y: grid.header, width: bounds.width, height: max(0, bounds.height - grid.header)))
         context.translateBy(x: 0, y: -offset.y)
@@ -439,14 +495,19 @@ class StaffCanvas: NSView {
             let track = score.tracks[i]
             let selected = track.id == workspace.selectedTrackID
             let muted = track.mute || solo && !track.solo
-            if selected {
-                pen.fill(.init(x: grid.labelWidth, y: row.top, width: bounds.width, height: row.bottom-row.top),
-                         NSColor(srgbRed: 0.91, green: 0.95, blue: 0.98, alpha: 1))
+            if !grid.piano {
+                if selected {
+                    pen.fill(.init(x: grid.labelWidth, y: row.top, width: bounds.width, height: row.bottom-row.top),
+                             NSColor(srgbRed: 0.91, green: 0.95, blue: 0.98, alpha: 1))
+                }
+                drawLabel(i, pen, row, track, selected)
             }
-            drawLabel(i, pen, row, track, selected)
             drawStaff(i, pen, row, track, muted: muted, selected: selected)
-            pen.line(grid.labelWidth, row.bottom, bounds.width, row.bottom, NSColor.scoreInk.withAlphaComponent(0.095))
+            if !grid.piano {
+                pen.line(grid.labelWidth, row.bottom, bounds.width, row.bottom, NSColor.scoreInk.withAlphaComponent(0.095))
+            }
         }
+        if grid.piano { drawGrandStaff(pen) }
         context.restoreGState()
         drawGuide(pen)
         drawRuler(pen)
@@ -457,72 +518,82 @@ class StaffCanvas: NSView {
     }
 
     private func drawLabel(_ i: Int, _ p: StaffInk, _ row: EngravedPart, _ track: Track, _ selected: Bool) {
-        let w = grid.labelWidth
         let color = NSColor(Color.trackColor(i))
-        let rect = CGRect(x: 0, y: row.top, width: w, height: row.bottom-row.top)
-        p.fill(rect, NSColor(selected ? Color.studioRaised : Color.studioPanel))
-        if selected { p.fill(rect, color.withAlphaComponent(0.17)) }
-        p.fill(CGRect(x: 0, y: row.top, width: 4, height: rect.height), color)
-        let sub = NSColor(white: selected ? 0.94 : 0.79, alpha: 1)
-        let more = moreButton(row: row)
-        p.text(String(format: "%02d", i + 1), 22, more.midY,
-               .monospacedDigitSystemFont(ofSize: 10, weight: .medium), selected ? color : sub)
-        p.text(track.name, 37, more.midY, .systemFont(ofSize: 13, weight: .semibold),
-               .headerInk, centered: false, limit: more.minX - 38)
-        for offset in -1...1 { p.dot(more.midX + CGFloat(offset)*5, more.midY, 1.4, sub) }
-        let sound = soundButton(row: row)
-        let font = NSFont.systemFont(ofSize: 11.5, weight: .medium)
-        let name = track.currentSound.name
-        let limit = sound.width - 21
-        let titleWidth = min(limit, (name as NSString).size(withAttributes: [.font: font]).width)
-        p.text(name, 15, sound.midY, font, sub, centered: false, limit: limit)
-        let x = 23 + titleWidth
-        p.line(x, sound.midY-3.5, x+3.5, sound.midY, sub, 1.2)
-        p.line(x, sound.midY+3.5, x+3.5, sound.midY, sub, 1.2)
+        let rect = CGRect(x: 0, y: row.top, width: grid.labelWidth, height: row.bottom-row.top)
+        p.fill(rect, NSColor(Color.studioPanel))
+        if selected { p.fill(rect, color.withAlphaComponent(0.14)) }
+        p.fill(CGRect(x: 0, y: row.top, width: 3, height: rect.height), color)
+        let sub = selected ? NSColor(srgbRed: 0.85, green: 0.89, blue: 0.93, alpha: 1)
+                           : NSColor(srgbRed: 0.71, green: 0.75, blue: 0.79, alpha: 1)
+        let name = nameButton(row: row).insetBy(dx: 4, dy: 0)
+        p.text(track.name, name.minX, name.midY, .systemFont(ofSize: 12.5, weight: .semibold),
+               selected ? .white : .headerInk, centered: false, limit: name.width)
         for (slot, active) in [track.mute, track.solo].enumerated() {
-            let rect = button(row: row, slot: slot)
+            let face = button(row: row, slot: slot).insetBy(dx: 2.5, dy: 3)
             let on = NSColor(slot == 0 ? Color.studioAccent : Color.studioLoop)
-            p.fill(rect, active ? on : NSColor.white.withAlphaComponent(0.09), radius: 4)
-            p.text(slot == 0 ? "M" : "S", rect.midX, rect.midY, .systemFont(ofSize: 10, weight: .semibold),
-                   active ? .scoreInk : .headerInk)
+            p.fill(face, active ? on : NSColor.white.withAlphaComponent(selected ? 0.1 : 0.07), radius: 3)
+            p.text(slot == 0 ? "M" : "S", face.midX, face.midY, .systemFont(ofSize: 10, weight: .semibold),
+                   active ? .scoreInk : selected ? .headerInk : NSColor(white: 0.82, alpha: 1))
         }
-        p.line(0, row.bottom, w, row.bottom, NSColor.black.withAlphaComponent(0.34))
-        p.line(w - 0.5, row.top, w - 0.5, row.bottom, .black)
+        drawSoundName(track.currentSound, in: soundButton(row: row), ink: sub, pen: p)
+        let more = moreButton(row: row)
+        for offset in -1...1 { p.dot(more.midX + CGFloat(offset)*4.5, more.midY, 1.4, sub) }
+        p.line(0, row.bottom, rect.maxX, row.bottom, NSColor.black.withAlphaComponent(0.34))
+        p.line(rect.maxX - 0.5, row.top, rect.maxX - 0.5, row.bottom, .black)
     }
 
-    private func labelSpacing(_ row: EngravedPart) -> CGFloat {
-        min(27, (row.bottom - row.top - 2) / 3)
+    private func drawSoundName(_ sound: SoundPreset, in rect: CGRect, ink: NSColor, pen: StaffInk) {
+        let font = NSFont.systemFont(ofSize: 11)
+        let limit = rect.width - 25
+        var title = sound.name as NSString
+        if title.size(withAttributes: [.font: font]).width > limit,
+           sound == .builtIn(program: sound.program) || sound == .drumKit {
+            title = String(sound.name.dropFirst("Built-in ".count)) as NSString
+        }
+        let size = title.size(withAttributes: [.font: font])
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingMiddle
+        title.draw(in: CGRect(x: rect.minX + 4, y: rect.midY - size.height / 2, width: limit, height: size.height + 1),
+                   withAttributes: [.font: font, .foregroundColor: ink, .paragraphStyle: style])
+        let x = rect.minX + 11 + min(limit, size.width)
+        pen.line(x, rect.midY-3, x+3, rect.midY, ink, 1.2)
+        pen.line(x, rect.midY+3, x+3, rect.midY, ink, 1.2)
+    }
+
+    func nameButton(row: EngravedPart) -> CGRect {
+        let mute = button(row: row, slot: 0)
+        return CGRect(x: 7, y: mute.minY, width: mute.minX - 7, height: mute.height)
     }
 
     func moreButton(row: EngravedPart) -> CGRect {
-        let height = labelSpacing(row)
-        return CGRect(x: grid.labelWidth - 38, y: (row.top + row.bottom) / 2 - height * 1.5 + 0.5, width: 32, height: height - 1)
+        let solo = button(row: row, slot: 1)
+        return solo.offsetBy(dx: 0, dy: solo.height)
     }
 
     func soundButton(row: EngravedPart) -> CGRect {
-        let height = labelSpacing(row)
-        return CGRect(x: 9, y: (row.top + row.bottom - height) / 2, width: grid.labelWidth - 18, height: height)
+        let more = moreButton(row: row)
+        return CGRect(x: 7, y: more.minY, width: more.minX - 7, height: more.height)
     }
 
     func button(row: EngravedPart, slot: Int) -> CGRect {
-        let height = min(22, labelSpacing(row) - 1)
-        return CGRect(x: 15 + CGFloat(slot)*31, y: soundButton(row: row).maxY + (labelSpacing(row) - height)/2,
-                      width: 26, height: height)
+        let height = min(22, (row.bottom - row.top) / 2)
+        return CGRect(x: grid.labelWidth - 7 - CGFloat(2 - slot)*23, y: (row.top + row.bottom)/2 - height,
+                      width: 23, height: height)
     }
 
     var plusButton: CGRect {
-        CGRect(x: grid.labelWidth-111, y: (grid.header-26)*0.5, width: 74, height: 26)
+        CGRect(x: grid.labelWidth - 55, y: (grid.header-24)/2, width: 23, height: 24)
     }
 
     var minusButton: CGRect {
-        CGRect(x: grid.labelWidth-33, y: (grid.header-26)*0.5, width: 28, height: 26)
+        CGRect(x: grid.labelWidth - 30, y: (grid.header-24)/2, width: 23, height: 24)
     }
 
     private func drawStaff(_ index: Int, _ p: StaffInk, _ row: EngravedPart,
                            _ track: Track, muted: Bool, selected: Bool) {
         let y = row.center
         let s = grid.space
-        let start = grid.labelWidth + 1.45*s
+        let start = grid.staffStart
         let lineColor = NSColor.scoreInk.withAlphaComponent(muted ? 0.32 : 0.61)
         let ink = NSColor.scoreInk.withAlphaComponent(muted ? 0.43 : 1)
         let end = min(bounds.width, grid.end - offset.x)
@@ -531,7 +602,7 @@ class StaffCanvas: NSView {
             p.line(start, yy, end, yy, lineColor, max(0.66, s*0.085))
         }
         p.line(start, y-2*s, start, y+2*s, lineColor, 1.05)
-        p.clef(track.clef, x: start + 1.98*s, y: y)
+        p.clef(track.clef, x: start + 1.98*s, y: y, ink: grid.piano && selected ? .selectedInk : .scoreInk)
         for (j, step) in grid.key.signature(track.clef).enumerated() {
             p.accidental(grid.key.fifths.signum(), x: start + s*(4.3 + 1.12*CGFloat(j)),
                          y: y - 0.5*s*CGFloat(step), ink: ink)
@@ -599,29 +670,44 @@ class StaffCanvas: NSView {
         }
     }
 
+    private func drawPartControls(_ p: StaffInk) {
+        let h = grid.header
+        p.text("Parts", 11, h*0.5, .systemFont(ofSize: 11, weight: .semibold), .headerInk, centered: false)
+        p.text(String(score.tracks.count), 47, h*0.5, .monospacedDigitSystemFont(ofSize: 11, weight: .medium),
+               NSColor(white: 0.7, alpha: 1), centered: false)
+        let add = plusButton
+        let accent = NSColor(Color.studioAccent)
+        p.line(add.midX-5, add.midY, add.midX+5, add.midY, accent, 1.45)
+        p.line(add.midX, add.midY-5, add.midX, add.midY+5, accent, 1.45)
+        let remove = minusButton
+        p.line(remove.midX-5, remove.midY, remove.midX+5, remove.midY,
+               .headerInk.withAlphaComponent(workspace.selectedTrack == nil ? 0.31 : 1), 1.45)
+    }
+
     private func drawRuler(_ p: StaffInk) {
         let h = grid.header
         let w = bounds.width
         let c = p.context
         p.fill(.init(x: 0, y: 0, width: w, height: h), NSColor(Color.studioBase))
-        p.fill(.init(x: 0, y: 0, width: grid.labelWidth, height: h), NSColor(Color.studioPanel))
+        if !grid.piano {
+            p.fill(.init(x: 0, y: 0, width: grid.labelWidth, height: h), NSColor(Color.studioPanel))
+            drawPartControls(p)
+        }
         p.line(0, h - 0.5, w, h - 0.5, .black)
-        p.text("Parts", 14, h*0.5, .systemFont(ofSize: 11, weight: .semibold), .headerInk, centered: false)
-        p.text(String(score.tracks.count), 54, h*0.5, .monospacedDigitSystemFont(ofSize: 11, weight: .medium),
-               NSColor(white: 0.7, alpha: 1), centered: false)
-        let add = plusButton
-        let accent = NSColor(Color.studioAccent)
-        p.line(add.minX+6, add.midY, add.minX+16, add.midY, accent, 1.45)
-        p.line(add.minX+11, add.midY-5, add.minX+11, add.midY+5, accent, 1.45)
-        p.text("Add part", add.minX+21, add.midY, .systemFont(ofSize: 11.5, weight: .semibold), accent, centered: false)
-        let remove = minusButton
-        p.line(remove.midX-5, remove.midY, remove.midX+5, remove.midY,
-               .headerInk.withAlphaComponent(workspace.selectedTrack == nil ? 0.31 : 1), 1.45)
         p.text("Bars", (grid.origin + grid.labelWidth) * 0.5, h*0.5,
                .systemFont(ofSize: 10.5, weight: .medium), NSColor(white: 0.75, alpha: 1))
         c.saveGState()
         c.clip(to: CGRect(x: grid.origin, y: 0, width: max(0, w-grid.origin), height: h))
         c.translateBy(x: -offset.x, y: 0)
+        if let review = workspace.visibleReview {
+            for bars in review.barRanges(in: score) {
+                let x = grid.barX(bars.lowerBound)
+                let width = grid.barX(bars.upperBound) - x
+                let tint = NSColor(Color.studioAccent)
+                p.fill(.init(x: x, y: h-23, width: width, height: 23), tint.withAlphaComponent(0.16))
+                p.fill(.init(x: x, y: h-3, width: width, height: 3), tint)
+            }
+        }
         if let cycle = cyclePreview ?? (score.loopEnabled ? score.loopStart..<score.loopEnd : nil) {
             let left = cycle.lowerBound % grid.barTicks == 0 ? grid.barX(cycle.lowerBound/grid.barTicks) : grid.x(cycle.lowerBound)
             let right = cycle.upperBound % grid.barTicks == 0 ? grid.barX(cycle.upperBound/grid.barTicks) : grid.x(cycle.upperBound)

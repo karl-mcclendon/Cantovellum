@@ -36,12 +36,21 @@ final class StudioTests: XCTestCase {
         let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: bitmap)
         let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-        XCTAssertGreaterThan(data.count, 32_768)
+        XCTAssertGreaterThan(data.count, host.bounds.width < 400 ? 8_192 : 32_768)
         if let path = ProcessInfo.processInfo.environment["CANTOVELLUM_PREVIEW_DIR"] {
             let directory = URL(fileURLWithPath: path, isDirectory: true)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try data.write(to: directory.appendingPathComponent(name + ".png"), options: .atomic)
         }
+    }
+
+    @MainActor
+    private func snapshotAfterResize(_ host: NSView, _ name: String) async throws {
+        for _ in 0..<2 {
+            host.layoutSubtreeIfNeeded()
+            await Task.yield()
+        }
+        try snapshot(host, name)
     }
 
     @MainActor
@@ -62,7 +71,7 @@ final class StudioTests: XCTestCase {
         let undo = try command("Edit", "Undo")
         let cycle = try command("Transport", "Cycle")
         let commands = try [setup, part, add, undo, cycle, command("File", "New Score"), command("File", "Open…"),
-                            command("File", "Save"), command("File", "Score Settings…"), command("View", "Inspector")]
+                            command("File", "Save"), command("File", "Score Settings…"), command("Edit", "Part Settings…")]
         workspace.selectedTrackID = ""
         XCTAssertTrue(setup.validateMenuItem(setup))
         XCTAssertFalse(part.validateMenuItem(part))
@@ -148,8 +157,7 @@ final class StudioTests: XCTestCase {
             XCTAssertTrue(host.bounds.contains(rect), label)
             return rect
         }
-        for (width, height, count, inspector) in [(1440, 900, 12, false), (900, 580, 7, false), (900, 580, 4, true)] {
-            workspace.showInspector = inspector
+        for (width, height, count) in [(1440, 900, 12), (900, 580, 7)] {
             window.setContentSize(NSSize(width: width, height: height))
             host.layoutSubtreeIfNeeded()
             let first = try bounds("Volume of Part 1 in decibels")
@@ -165,21 +173,17 @@ final class StudioTests: XCTestCase {
         workspace.mixerAuxID = "stage"
         host.layoutSubtreeIfNeeded()
         _ = try bounds("Return Level of Stage in decibels")
-        _ = try bounds("Send Part 4 to Stage")
+        _ = try bounds("Send Part 7 to Stage")
         let leading = try bounds("Volume of Part 1 in decibels").midX
         func finishLayout() async {
             host.layoutSubtreeIfNeeded()
             await Task.yield()
             host.layoutSubtreeIfNeeded()
         }
-        workspace.showInspector = false
-        await finishLayout()
         workspace.selectTrack(tracks[11].id)
         await finishLayout()
         _ = try bounds("Volume of Part 12 in decibels")
-        workspace.showInspector = true
-        await finishLayout()
-        XCTAssertEqual(try bounds("Volume of Part 9 in decibels").midX, leading, accuracy: 1)
+        XCTAssertEqual(try bounds("Volume of Part 6 in decibels").midX, leading, accuracy: 1)
         workspace.selectTrack(tracks[2].id)
         await finishLayout()
         XCTAssertEqual(try bounds("Volume of Part 3 in decibels").midX, leading, accuracy: 1)
@@ -206,7 +210,94 @@ final class StudioTests: XCTestCase {
         XCTAssertEqual(workspace.selectedNoteIDs, [note.id])
         workspace.selectPlaybackNotes([note.id], on: part.id)
         XCTAssertEqual(workspace.panel, .score)
-        XCTAssertTrue(workspace.showInspector)
+        XCTAssertEqual(workspace.properties, .notes)
+    }
+
+    @MainActor
+    func testPropertyCommandsFollowPartAndNoteSelection() throws {
+        _ = NSApplication.shared
+        let first = Note(pitch: 60, start: 0)
+        let second = Note(pitch: 65, start: 480)
+        let part = Track(notes: [first, second])
+        let flute = Track(name: "Flute", program: 73)
+        let workspace = Workspace(score: Score(tracks: [part, flute]))
+        let controller = ApplicationController(workspace: workspace)
+        let root = controller.makeMenu().root
+        let edit = try XCTUnwrap(root.item(withTitle: "Edit")?.submenu)
+        let notes = try XCTUnwrap(edit.item(withTitle: "Note Properties…") as? ActionItem)
+        let settings = try XCTUnwrap(edit.item(withTitle: "Part Settings…") as? ActionItem)
+        XCTAssertEqual(notes.keyEquivalent, "i")
+        XCTAssertEqual(notes.keyEquivalentModifierMask, .command)
+        XCTAssertFalse(notes.validateMenuItem(notes))
+        let menu = workspace.partMenu(flute)
+        let configure = try XCTUnwrap(menu.item(withTitle: "Part Settings…") as? ActionItem)
+        configure.invoke(nil)
+        XCTAssertEqual(workspace.properties, .part)
+        XCTAssertEqual(workspace.selectedTrackID, flute.id)
+        workspace.selectTrack(part.id)
+        XCTAssertNil(workspace.properties)
+        workspace.selectedNoteIDs = [first.id, second.id]
+        let groupMenu = workspace.noteMenu(second, on: part)
+        XCTAssertEqual(workspace.selectedNoteIDs, [first.id, second.id])
+        XCTAssertNotNil(groupMenu.item(withTitle: "Note Properties…"))
+        XCTAssertTrue(notes.validateMenuItem(notes))
+        notes.invoke(nil)
+        XCTAssertEqual(workspace.properties, .notes)
+        workspace.panel = .pianoRoll
+        XCTAssertNil(workspace.properties)
+        XCTAssertTrue(notes.validateMenuItem(notes))
+        notes.invoke(nil)
+        XCTAssertEqual(workspace.properties, .notes)
+        workspace.selectedNoteIDs = []
+        XCTAssertNil(workspace.properties)
+        _ = workspace.noteMenu(first, on: part)
+        XCTAssertEqual(workspace.selectedNoteIDs, [first.id])
+        workspace.panel = .mixer
+        XCTAssertFalse(notes.validateMenuItem(notes))
+        XCTAssertTrue(settings.validateMenuItem(settings))
+        settings.invoke(nil)
+        XCTAssertEqual(workspace.properties, .part)
+        workspace.panel = .spotting
+        XCTAssertNil(workspace.properties)
+        XCTAssertFalse(settings.validateMenuItem(settings))
+        XCTAssertNil(workspace.undoName)
+    }
+
+    @MainActor
+    func testPianoRollNoteMenuPreservesGroupAndTargetsUnselectedNotes() async throws {
+        let first = Note(pitch: 60)
+        let second = Note(pitch: 60, start: 480)
+        let third = Note(pitch: 60, start: 960)
+        let track = Track(notes: [first, second, third])
+        let workspace = Workspace(score: Score(tracks: [track]))
+        workspace.panel = .pianoRoll
+        workspace.selectedNoteIDs = [first.id, second.id]
+        let window = studio(workspace)
+        defer { window.close() }
+        window.setContentSize(NSSize(width: 900, height: 580))
+        let host = try XCTUnwrap(window.contentView)
+        host.layoutSubtreeIfNeeded()
+        let roll = try XCTUnwrap(view(NSView.self, in: host, label: "\(track.name) piano roll, 3 notes"))
+        let scroll = try XCTUnwrap(roll.enclosingScrollView)
+        XCTAssertEqual(scroll.frame.width, host.bounds.width, accuracy: 1)
+        func menu(at note: Note) throws -> NSMenu {
+            let point = NSPoint(x: 60 + CGFloat(note.start) * 96 / CGFloat(Score.ppq) + 8,
+                                y: 24 + CGFloat(127 - note.pitch) * 16 + 8)
+            XCTAssertTrue(roll.visibleRect.contains(point))
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: roll.convert(point, to: nil),
+                modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 1, clickCount: 1, pressure: 1))
+            return try XCTUnwrap(roll.menu(for: event))
+        }
+        let group = try menu(at: second)
+        XCTAssertEqual(workspace.selectedNoteIDs, [first.id, second.id])
+        XCTAssertNotNil(group.item(withTitle: "Note Properties…"))
+        let single = try menu(at: third)
+        XCTAssertEqual(workspace.selectedNoteIDs, [third.id])
+        let command = try XCTUnwrap(single.item(withTitle: "Note Properties…") as? ActionItem)
+        command.invoke(nil)
+        XCTAssertEqual(workspace.properties, .notes)
+        XCTAssertNil(workspace.undoName)
     }
 
     @MainActor
@@ -216,14 +307,13 @@ final class StudioTests: XCTestCase {
         defer { window.close() }
         window.setContentSize(NSSize(width: 1024, height: 700))
         let host = try XCTUnwrap(window.contentView)
-        try snapshot(host, "ScoreCompact")
+        try await snapshotAfterResize(host, "ScoreCompact")
         XCTAssertEqual(host.bounds.size, NSSize(width: 1024, height: 700))
         let canvas = try XCTUnwrap(view(StaffCanvas.self, in: host))
-        let part = try XCTUnwrap(view(NSTextField.self, in: host, label: "Part name"))
-        let label = part.convert(part.bounds, to: host)
-        XCTAssertTrue(host.bounds.contains(label))
-        XCTAssertLessThan(canvas.convert(canvas.bounds, to: host).maxX, label.minX)
+        XCTAssertNil(view(NSTextField.self, in: host, label: "Part name"))
+        XCTAssertEqual(canvas.convert(canvas.bounds, to: host).width, host.bounds.width, accuracy: 1)
         XCTAssertGreaterThan(canvas.bounds.width, canvas.grid.barX(2))
+        XCTAssertLessThanOrEqual(try XCTUnwrap(canvas.staff.rows.last).bottom, canvas.bounds.height)
 
         let composition = NSHostingView(rootView: CompositionView().environmentObject(workspace))
         window.contentView = composition
@@ -233,12 +323,62 @@ final class StudioTests: XCTestCase {
     }
 
     @MainActor
+    func testCompactPartControlsTargetTheIntendedTracks() async throws {
+        var score = Score.demo()
+        let violin = try XCTUnwrap(score.tracks.firstIndex { $0.id == "violin" })
+        let oboe = try XCTUnwrap(score.tracks.firstIndex { $0.id == "oboe" })
+        score.tracks[violin].name = "Violin I · Principal"
+        let sound = SoundPreset(name: "Orchestral Strings · Legato", program: score.tracks[violin].program)
+        try score.tracks[violin].applySound(sound)
+        let workspace = Workspace(score: score, sounds: SoundStore { SoundLibrary() })
+        workspace.selectTrack("violin")
+        let window = studio(workspace)
+        defer { window.close() }
+        window.setContentSize(NSSize(width: 1024, height: 700))
+        let host = try XCTUnwrap(window.contentView)
+        host.layoutSubtreeIfNeeded()
+        let staff = try XCTUnwrap(view(StaffCanvas.self, in: host))
+        func click(_ target: NSRect) throws {
+            let point = NSPoint(x: target.midX, y: target.midY - staff.offset.y)
+            XCTAssertTrue(staff.bounds.contains(point))
+            for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = try XCTUnwrap(NSEvent.mouseEvent(with: kind, location: staff.convert(point, to: nil),
+                    modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                    eventNumber: 1, clickCount: 1, pressure: 1))
+                if kind == .leftMouseDown { staff.mouseDown(with: event) }
+                else { staff.mouseUp(with: event) }
+            }
+        }
+        try click(staff.button(row: staff.staff.rows[oboe], slot: 0))
+        XCTAssertEqual(workspace.selectedTrackID, "violin")
+        try click(staff.button(row: staff.staff.rows[violin], slot: 1))
+        score.tracks[oboe].mute = true
+        score.tracks[violin].solo = true
+        XCTAssertEqual(workspace.score.tracks, score.tracks)
+        window.setContentSize(NSSize(width: 900, height: 580))
+        try await snapshotAfterResize(host, "ScoreCompactMix")
+        let note = try XCTUnwrap(score.tracks[violin].notes.first)
+        workspace.selectNote(note.id, trackID: "violin")
+        await Task.yield()
+        try snapshot(host, "ScoreCompactDuration")
+        try click(staff.soundButton(row: staff.staff.rows[oboe]))
+        XCTAssertEqual(workspace.selectedTrackID, "oboe")
+        XCTAssertEqual(workspace.soundEditor?.track.id, "oboe")
+        workspace.soundEditor = nil
+        XCTAssertEqual(workspace.score.tracks, score.tracks)
+    }
+
+    @MainActor
     func testReturnInPartNameCommitsWithoutRewinding() async throws {
         let workspace = Workspace()
         workspace.seek(to: 720)
         let window = studio(workspace)
         defer { window.close() }
-        let host = try XCTUnwrap(window.contentView)
+        let host = NSHostingView(rootView: PropertiesPopover(target: .part).environmentObject(workspace).background(Color.studioPanel))
+        window.contentView = host
+        window.setContentSize(host.fittingSize)
+        try snapshot(host, "PartSettings")
+        XCTAssertNil(view(NSTextField.self, in: host, label: "Pan"))
         let field = try XCTUnwrap(view(NSTextField.self, in: host, label: "Part name"))
         XCTAssertTrue(window.makeFirstResponder(field))
         let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
@@ -253,14 +393,87 @@ final class StudioTests: XCTestCase {
         XCTAssertEqual(workspace.selectedTrack?.name, "Bob")
         XCTAssertEqual(field.stringValue, "Bob")
         XCTAssertNil(field.currentEditor())
-        XCTAssertTrue(window.makeFirstResponder(try XCTUnwrap(view(StaffCanvas.self, in: host))))
+        XCTAssertTrue(window.makeFirstResponder(nil))
         XCTAssertEqual(workspace.selectedTrack?.name, "Bob")
+    }
+
+    @MainActor
+    func testSpottingViewShortcutsPreserveTheScoreWorkspace() async throws {
+        _ = NSApplication.shared
+        let workspace = Workspace()
+        workspace.showTimeline = true
+        workspace.seek(to: 710)
+        let controller = ApplicationController(workspace: workspace)
+        let menu = controller.makeMenu().root
+        let view = try XCTUnwrap(menu.item(withTitle: "View")?.submenu)
+        let compose = try XCTUnwrap(menu.item(withTitle: "Compose")?.submenu)
+        let add = try XCTUnwrap(compose.item(withTitle: "Add Spot at Playhead") as? ActionItem)
+        let panels: [EditorPanel] = [.score, .pianoRoll, .mixer, .sketchbook, .spotting, .brief]
+        for (index, panel) in panels.enumerated() {
+            let command = try XCTUnwrap(view.item(withTitle: panel.rawValue) as? ActionItem)
+            XCTAssertEqual(command.keyEquivalent, String(index + 1))
+            XCTAssertEqual(command.keyEquivalentModifierMask, .command)
+            XCTAssertTrue(command.validateMenuItem(command))
+            command.invoke(nil)
+            XCTAssertEqual(workspace.panel, panel)
+            XCTAssertEqual(add.validateMenuItem(add), [EditorPanel.score, .pianoRoll, .spotting].contains(panel))
+        }
+        let alternate = try XCTUnwrap(compose.item(withTitle: "Show Spotting Sheet") as? ActionItem)
+        XCTAssertEqual(alternate.keyEquivalent, "p")
+        XCTAssertEqual(alternate.keyEquivalentModifierMask, [.command, .shift])
+        alternate.invoke(nil)
+        XCTAssertEqual(workspace.panel, .spotting)
+        XCTAssertNil(workspace.noteEditor)
+        XCTAssertTrue(workspace.transport === workspace)
+        XCTAssertEqual(workspace.playhead, 710)
+        XCTAssertNil(view.item(withTitle: "Inspector"))
+        let arrangement = try XCTUnwrap(view.item(withTitle: "Arrangement") as? ActionItem)
+        XCTAssertFalse(arrangement.validateMenuItem(arrangement))
+        XCTAssertEqual(arrangement.state, .off)
+        workspace.panel = .score
+        XCTAssertTrue(workspace.showTimeline)
+        XCTAssertNil(workspace.properties)
+        XCTAssertTrue(workspace.showsSpotMarkers)
+    }
+
+    @MainActor
+    func testModeSelectorStaysBelowTransportAcrossEditorsAndArrangement() async throws {
+        let workspace = Workspace()
+        let window = studio(workspace)
+        defer { window.close() }
+        let host = try XCTUnwrap(window.contentView)
+        for width: CGFloat in [1440, 1400, 1300, 1299, 900] {
+            window.setContentSize(NSSize(width: width, height: width == 900 ? 580 : 900))
+            var initial: NSRect?
+            for arrangement in [false, true] {
+                workspace.showTimeline = arrangement
+                for (index, panel) in EditorPanel.allCases.enumerated() {
+                    workspace.panel = panel
+                    await Task.yield()
+                    host.layoutSubtreeIfNeeded()
+                    let segments = view(NSSegmentedControl.self, in: host)
+                    if width < 1300 {
+                        XCTAssertNotEqual(segments?.segmentCount, EditorPanel.allCases.count, panel.rawValue)
+                        continue
+                    }
+                    let picker = try XCTUnwrap(segments, panel.rawValue)
+                    XCTAssertEqual(picker.segmentCount, EditorPanel.allCases.count)
+                    XCTAssertEqual(picker.selectedSegment, index)
+                    let frame = picker.convert(picker.bounds, to: host)
+                    if let initial {
+                        XCTAssertEqual(frame, initial, "\(panel.rawValue) at \(width) pt, arrangement \(arrangement)")
+                    } else {
+                        initial = frame
+                    }
+                }
+            }
+        }
     }
 
     @MainActor
     func testPaletteWidths() async throws {
         _ = NSApplication.shared
-        let states = [Workspace(), Workspace(), Workspace(), Workspace()]
+        let states = (0..<6).map { _ in Workspace() }
         states[0].placeCaret(at: 720)
         states[1].selectNote("flute-1-0", trackID: "flute")
         states[2].setLength(480)
@@ -268,10 +481,11 @@ final class StudioTests: XCTestCase {
         states[2].setAccidental(0)
         states[3].setStepSource(.keyboard)
         states[3].snap = 80
+        states[4].chooseTool(.eraser)
         XCTAssertTrue(states[1].correcting)
         XCTAssertEqual(states[3].stepSource, .keyboard)
-        let edges: [CGFloat] = [980, 1090, 1300, 1310, 1410, 1510]
-        let widths = (edges.flatMap { [$0 - 1, $0, $0 + 1] } + [900, 1024, 1260, 1330, 1440, 1450]).sorted()
+        let edges: [CGFloat] = [980, 1090, 1300, 1420, 1510, 1560, 1610, 1640]
+        let widths = (edges.flatMap { [$0 - 1, $0, $0 + 1] } + [900, 1024, 1260, 1400, 1440]).sorted()
         for width in widths {
             for (index, workspace) in states.enumerated() {
                 let bar = NSHostingView(rootView: EditorBar(width: width).environmentObject(workspace))
@@ -370,6 +584,15 @@ final class StudioTests: XCTestCase {
         XCTAssertEqual(workspace.selectedNotes.map(\.pitch), [62])
         XCTAssertEqual(workspace.selectedTrack?.notes.count, 4)
         let handle = NSPoint(x: staff.grid.cursorX(480), y: staff.staff.rows[0].bottom - 9)
+        for delta: CGFloat in [-8.75, 8.75] {
+            let corner = NSPoint(x: handle.x + delta, y: handle.y + delta)
+            staff.mouseDown(with: try event(.leftMouseDown, corner))
+            guard case .resize(let note)? = staff.drag?.action else {
+                return XCTFail("Expected an 18 × 18 pt duration handle at \(handle)")
+            }
+            XCTAssertEqual(note.id, second.note.id)
+            staff.mouseUp(with: try event(.leftMouseUp, corner))
+        }
         let end = NSPoint(x: staff.grid.x(240), y: handle.y)
         staff.mouseDown(with: try event(.leftMouseDown, handle))
         staff.mouseDragged(with: try event(.leftMouseDragged, end))
@@ -387,7 +610,7 @@ final class StudioTests: XCTestCase {
     }
 
     @MainActor
-    func testSecondBarEntryInspectorAndReload() async throws {
+    func testSecondBarEntryNotePropertiesAndReload() async throws {
         let workspace = Workspace(score: Score(key: 1, bars: 4, tracks: [Track()]))
         workspace.tool = .pencil
         workspace.snap = 240
@@ -414,7 +637,17 @@ final class StudioTests: XCTestCase {
         XCTAssertEqual(note.duration, 480)
         await Task.yield()
         host.layoutSubtreeIfNeeded()
-        let velocity = try XCTUnwrap(view(NSTextField.self, in: host, label: "Velocity"))
+        XCTAssertNil(view(NSTextField.self, in: host, label: "Velocity"))
+        let menu = try XCTUnwrap(staff.menu(for: event(.rightMouseDown, tick: 2400)))
+        let edit = try XCTUnwrap(menu.item(withTitle: "Note Properties…") as? ActionItem)
+        edit.invoke(nil)
+        XCTAssertEqual(workspace.properties, .notes)
+        let properties = NSHostingView(rootView: PropertiesPopover(target: .notes).environmentObject(workspace).background(Color.studioPanel))
+        window.contentView = properties
+        window.setContentSize(properties.fittingSize)
+        try snapshot(properties, "NoteProperties")
+        XCTAssertNil(view(NSTextField.self, in: properties, label: "Part name"))
+        let velocity = try XCTUnwrap(view(NSTextField.self, in: properties, label: "Velocity"))
         velocity.stringValue = "73"
         velocity.delegate?.controlTextDidEndEditing?(Notification(name: NSControl.textDidEndEditingNotification,
                                                                    object: velocity))

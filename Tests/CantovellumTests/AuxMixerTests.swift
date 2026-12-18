@@ -61,7 +61,7 @@ final class AuxMixerTests: XCTestCase {
     }
 
     @MainActor
-    func testMixerAndInspectorEditTheSameSendsInCompactWindows() async throws {
+    func testMixerKeepsPanAndSendsAfterEditingRoomInCompactWindows() async throws {
         _ = NSApplication.shared
         let w = Workspace(score: Score(tracks: [Track(), Track(name: "Flute", program: 73)]))
         w.panel = .mixer
@@ -77,6 +77,9 @@ final class AuxMixerTests: XCTestCase {
             field.delegate?.controlTextDidEndEditing?(Notification(name: NSControl.textDidEndEditingNotification, object: field))
         }
         XCTAssertNil(field("Send Piano to Stage", in: mixer))
+        let volume = try XCTUnwrap(field("Volume of Piano in decibels", in: mixer))
+        enter("84%", in: volume)
+        XCTAssertEqual(w.score.tracks[0].volume, 0.84)
         let level = try XCTUnwrap(field("Send Piano to Symphonic Hall", in: mixer))
         let firstWidth = (mixer.bounds.width - MixerLayout.returnWidth) / 4
         XCTAssertLessThanOrEqual(level.convert(level.bounds, to: mixer).maxX, firstWidth)
@@ -103,16 +106,18 @@ final class AuxMixerTests: XCTestCase {
         XCTAssertEqual(w.score.auxes[0].highCut, 12500)
         enter("Room", in: name)
         XCTAssertEqual(w.score.auxes[0].name, "Room")
-        let inspector = NSHostingView(rootView: InspectorView().environmentObject(w))
-        window.contentView = inspector
-        inspector.layoutSubtreeIfNeeded()
-        let pan = try XCTUnwrap(field("Pan", in: inspector))
-        XCTAssertEqual(pan.stringValue, "-35")
+        window.contentView = mixer
+        mixer.layoutSubtreeIfNeeded()
+        let pan = try XCTUnwrap(field("Pan of Piano", in: mixer))
+        XCTAssertEqual(pan.stringValue, "L 35")
         enter("40", in: pan)
         XCTAssertEqual(w.score.tracks[0].pan, 0.4)
         w.undo()
         XCTAssertEqual(w.score.tracks[0].pan, -0.35)
-        let send = try XCTUnwrap(field("Send Piano to Room", in: inspector))
+        let sends = NSHostingView(rootView: ChannelSends(track: w.score.tracks[0]).environmentObject(w))
+        window.contentView = sends
+        sends.layoutSubtreeIfNeeded()
+        let send = try XCTUnwrap(field("Send Piano to Room", in: sends))
         XCTAssertEqual(send.stringValue, "-20.0 dB")
         enter("-inf", in: send)
         XCTAssertEqual(w.score.tracks[0].send(to: "hall"), 0)
@@ -129,18 +134,13 @@ final class AuxMixerTests: XCTestCase {
     }
 
     @MainActor
-    func testMixerInspectorAndPinnedReturnAreIndependentOfScoreEdits() throws {
+    func testPinnedReturnSurvivesModeChangesAndTracksScoreEditsByIdentity() throws {
         let w = Workspace(score: Score(tracks: [Track()], auxes: [.hall, .stage]))
-        XCTAssertTrue(w.showInspector)
         w.panel = .mixer
-        XCTAssertFalse(w.showInspector)
-        w.showInspector = true
-        w.panel = .score
-        w.showInspector = false
-        w.panel = .mixer
-        XCTAssertTrue(w.showInspector)
         XCTAssertEqual(w.mixerAuxIndex, 0)
         w.mixerAuxID = "stage"
+        w.panel = .score
+        w.panel = .mixer
         XCTAssertEqual(w.mixerAuxIndex, 1)
         XCTAssertNil(w.undoName)
         w.moveAux("stage", by: -1)
@@ -236,6 +236,12 @@ final class AuxMixerTests: XCTestCase {
 
     @MainActor
     func testDecibelInputsRespectSendAndReturnLimits() async throws {
+        XCTAssertEqual(DecibelField.parse("0%", limit: 1), 0)
+        XCTAssertEqual(DecibelField.parse("100 %", limit: 1), 1)
+        XCTAssertEqual(DecibelField.parse("125%", limit: 2), 1.25)
+        XCTAssertNil(DecibelField.parse("101%", limit: 1))
+        XCTAssertNil(DecibelField.parse("-1%", limit: 1))
+        XCTAssertNil(DecibelField.parse("NaN%", limit: 1))
         XCTAssertEqual(DecibelField.parse("−∞ dB", limit: 1), 0)
         XCTAssertEqual(DecibelField.parse("-inf", limit: 1), 0)
         XCTAssertEqual(try XCTUnwrap(DecibelField.parse("-20 dB", limit: 1)), 0.1, accuracy: 0.00001)

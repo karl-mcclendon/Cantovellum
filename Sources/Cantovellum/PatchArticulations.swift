@@ -314,7 +314,7 @@ struct PatchArticulations: View {
                 }
                 .fixedSize()
                 if marks.isEmpty {
-                    Text("Choose this articulation on selected notes in the inspector, or assign a written marking.")
+                    Text("Choose this articulation in Note Properties (⌘I) or assign a written marking.")
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Divider()

@@ -427,7 +427,8 @@ struct SoundLibraryView: View {
     private func audition() {
         guard let track = validatedPart(), store.approve(draft, for: part, review: workspace.reviewPlugins) else { return }
         let pitch = workspace.selectedTrackID == part.id ? workspace.selectedNotes.first?.pitch : nil
-        workspace.conductor.auditionPassage(track, articulation: mark, in: workspace.score, pitch: pitch ?? 72)
+        workspace.conductor.auditionPassage(track, articulation: mark, in: workspace.score,
+                                             pitch: pitch ?? track.auditionPitch(fallback: 72))
     }
 }
 

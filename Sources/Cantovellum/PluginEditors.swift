@@ -5,13 +5,32 @@ import Orchestra
 import ScoreCore
 import SwiftUI
 
+extension Track {
+    func auditionPitch(fallback: Int) -> Int {
+        guard let instrument, !instrument.bypass,
+              instrument.matches(Plugin(type: "aumu", subtype: "Sant", manufacturer: "SpFi")) else { return fallback }
+        switch program {
+        case 9: return 88
+        case 13: return 79
+        case 14: return 67
+        case 43: return 43
+        case 47: return 48
+        case 57: return 53
+        case 58: return 41
+        case 72: return 84
+        case 117: return 60
+        default: return fallback
+        }
+    }
+}
+
 extension Workspace {
     func auditionPart(_ track: Track) {
         let note = (selectedTrackID == track.id ? selectedNotes.first : nil) ?? track.notes.first
         if let note {
             audition(note: note, trackID: track.id)
         } else {
-            audition(pitch: 60, trackID: track.id)
+            audition(pitch: track.auditionPitch(fallback: 60), trackID: track.id)
         }
     }
 

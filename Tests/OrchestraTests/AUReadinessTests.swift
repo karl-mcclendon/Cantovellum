@@ -67,16 +67,89 @@ final class AUReadinessTests: XCTestCase {
     }
 
     func testPreparationSkipsMutedPartsLowKeysAndGraceNotes() {
-        var track = Track(notes: [Note(pitch: 12), Note(duration: 8)])
-        XCTAssertNil(AUHost.preparationNote(for: track))
+        var track = Track(notes: [Note(pitch: 12), Note(duration: 8), Note(pitch: 109)])
+        XCTAssertTrue(AUHost.preparationNotes(for: track).isEmpty)
         let first = Note(pitch: 65, start: 240)
         track.notes.append(contentsOf: [Note(start: 480), first])
-        XCTAssertEqual(AUHost.preparationNote(for: track), first)
+        XCTAssertEqual(AUHost.preparationNotes(for: track).map(\.noteID), [first.id])
         track.mute = true
-        XCTAssertNil(AUHost.preparationNote(for: track))
+        XCTAssertTrue(AUHost.preparationNotes(for: track).isEmpty)
         track.mute = false
-        track.controls = [Control(number: 11, value: 0)]
-        XCTAssertNil(AUHost.preparationNote(for: track))
+        track.volume = 0
+        XCTAssertTrue(AUHost.preparationNotes(for: track).isEmpty)
+        track.volume = 1
+        for number in [7, 11] {
+            track.controls = [Control(number: number, value: 0)]
+            XCTAssertTrue(AUHost.preparationNotes(for: track).isEmpty)
+            track.controls.append(Control(number: number, value: 100))
+            XCTAssertEqual(AUHost.preparationNotes(for: track).map(\.noteID), [first.id])
+        }
+    }
+
+    private func switchedPart() throws -> Track {
+        var track = Track(program: 40, notes: [
+            Note(id: "again", start: 960, articulation: .staccato),
+            Note(id: "grace", duration: 8, articulation: .legato),
+            Note(id: "short", pitch: 72, start: 120, articulation: .staccato),
+            Note(id: "plucked", start: 360, direction: .pizzicato),
+            Note(id: "held", start: 600, articulation: .accent, direction: .arco)
+        ])
+        let marks: [Articulation] = [.normal, .legato, .staccato, .pizzicato]
+        let rows: [ArticulationMapping] = marks.enumerated().map { key, mark in
+            .init(written: mark, technique: mark.rawValue, trigger: .init(kind: .keyswitch, number: key, value: 96))
+        }
+        try track.applySound(SoundPreset(name: "Strings", program: 40, instrument: Plugin(), mappings: rows))
+        return track
+    }
+
+    func testPreparationFollowsPerformedTechniquesInAttackOrder() throws {
+        let track = try switchedPart()
+        let notes = AUHost.preparationNotes(for: track)
+        XCTAssertEqual(notes.map(\.noteID), ["short", "plucked", "held"])
+        XCTAssertEqual(notes.compactMap { $0.trigger?.number }, [2, 3, 0])
+        XCTAssertEqual(notes.first?.trigger?.value, 96)
+        XCTAssertEqual(notes.last?.velocity, 106)
+    }
+
+    func testPreparationMeasuresTiedDurationBeforeApplyingGate() throws {
+        var track = try switchedPart()
+        var sound = track.currentSound
+        sound.mappings[2].gate = 0.25
+        try track.applySound(sound)
+        track.notes = [
+            Note(id: "head", duration: 8, articulation: .staccato, tieToNext: true),
+            Note(id: "tail", start: 8, duration: 24)
+        ]
+        let notes = AUHost.preparationNotes(for: track)
+        XCTAssertEqual(notes.map(\.noteID), ["head"])
+        XCTAssertEqual(notes.first?.trigger?.number, 2)
+        XCTAssertEqual(notes.first?.duration, 8)
+    }
+
+    func testEachSwitchNeedsAnUninterruptedRoundRobinCycle() async throws {
+        let notes = AUHost.preparationNotes(for: try switchedPart())
+        var calls: [String] = []
+        try await AUHost.waitForSamples(notes) { note in
+            calls.append(note.noteID)
+            return calls.count != 4
+        }
+        let cycle = ["short", "plucked", "held"]
+        XCTAssertEqual(calls, Array(repeating: cycle, count: 5).flatMap { $0 } + ["short", "short"])
+    }
+
+    func testPreparationStopsAtDeadlineAndChecksUnswitchedSamples() async throws {
+        let notes = AUHost.preparationNotes(for: try switchedPart())
+        try await AUHost.waitForSamples(notes, timeout: .zero) { _ in
+            XCTFail("Expired preparation should not start a probe")
+            return false
+        }
+        let plain = AUHost.preparationNotes(for: Track(notes: [Note()]))
+        var calls = 0
+        try await AUHost.waitForSamples(plain) { _ in
+            calls += 1
+            return true
+        }
+        XCTAssertEqual(calls, 5)
     }
 
     func testBBCPlaybackAndExportWithAndWithoutSavedState() throws {

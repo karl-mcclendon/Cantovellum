@@ -130,6 +130,21 @@ struct Performance {
         return lhs.priority < rhs.priority
     }
 
+    func primingBBCDynamics(on tracks: Set<Int>) -> Self {
+        guard !tracks.isEmpty else { return self }
+        let frame = -AudioGraph.block
+        var initial: [Event] = []
+        for event in events.prefix(while: { $0.frame <= 0 }) where event.frame == 0 && !event.generated {
+            guard event.status == 0xb0, event.key == 1, event.value == 0, tracks.contains(event.track) else { continue }
+            initial.append(Event(frame: frame, track: event.track, status: 0xb0, key: 1, value: 1,
+                                 pizzicato: false, generated: true))
+        }
+        guard !initial.isEmpty else { return self }
+        var result = self
+        result.events.insert(contentsOf: initial, at: events.prefix { $0.frame < frame }.count)
+        return result
+    }
+
     func preparing(_ loop: Performance) -> Self {
         let early = loop.events.prefix { $0.frame < 0 }
         guard !early.isEmpty else { return self }

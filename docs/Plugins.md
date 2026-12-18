@@ -136,13 +136,15 @@ applies that state once before sending notes. New rendering instances also
 finish initialization before restoring a saved patch. The check leaves already
 loaded patches and unrecognized state formats unchanged.
 
-Sample loading can continue after the patch appears. For a new rendering
-instance, Cantovellum tries a note from the track in a separate offline engine
-for up to two seconds. This skips muted parts, initial zero expression or
-volume, very short notes and pitches outside C1 through C8. The engine
-discards those buffers. An unresponsive note can be intentional, so rendering
-proceeds when the check ends. This preparation can advance a library's sample
-rotation.
+Samples can still be loading when a patch appears. Each new rendering
+instance shares a five-second limit across all sample checks. Cantovellum
+plays test notes offline for the track's techniques and discards the audio.
+It skips muted parts, zero initial expression or volume, very short notes
+and pitches outside C1 through C8. These checks can advance the sample
+rotation. Rendering proceeds even if a test note stays silent. Cantovellum
+sends the score's opening controller values when playback or export starts.
+Sending them during the checks can cause BBC Symphony Orchestra to ignore
+them at the first note.
 
 If the empty state persists for five seconds, open the instrument editor, load
 a playable patch and wait for loading to finish. Close the editor and save the

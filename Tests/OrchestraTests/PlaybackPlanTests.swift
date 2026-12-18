@@ -48,6 +48,50 @@ final class PlaybackPlanTests: XCTestCase {
         XCTAssertEqual(events.filter { !$0.generated && $0.status == 0x90 }.map(\.frame), [0])
     }
 
+    func testChasedZeroDynamicsArePrimedOnlyOnTheBBCInstrumentBeforePlayback() throws {
+        var track = try keys([Note(duration: 960)], delay: 24)
+        var sound = track.currentSound
+        sound.instrument = Plugin(subtype: "Sant", manufacturer: "SpFi")
+        try track.applySound(sound)
+        track.controls = [
+            Control(number: 1, value: 50), Control(tick: 120, number: 1, value: 0),
+            Control(tick: 600, number: 1, value: 70)
+        ]
+        let other = Track(notes: [Note(duration: 960)], controls: track.controls)
+        let score = Score(tempo: 120, tracks: [other, track], loopStart: 240, loopEnd: 960, loopEnabled: true)
+        let loop = try Performance(score.tracks, range: score.loopStart..<score.loopEnd,
+                                   time: MusicalTime(score, cycling: true))
+        let cycle = loop.preparing(loop)
+        let first = cycle.primingBBCDynamics(on: [1])
+        let controllers = first.events.filter { $0.status == 0xb0 && $0.track == 1 }
+        let lead = try XCTUnwrap(controllers.first)
+        XCTAssertTrue(lead.generated)
+        XCTAssertLessThanOrEqual(lead.frame, -AudioGraph.block)
+        XCTAssertEqual(controllers.map(\.key), [1, 1, 1])
+        XCTAssertEqual(controllers.map(\.value), [1, 0, 70])
+        XCTAssertEqual(controllers.dropFirst().first?.frame, 0)
+        XCTAssertEqual(first.events.filter { $0 != lead }, cycle.events)
+        XCTAssertEqual(first.events.map(\.frame), first.events.map(\.frame).sorted())
+        XCTAssertEqual(first.frames, cycle.frames)
+    }
+
+    func testBBCPrimingLeavesOtherControlsAndLaterZeroDynamicsAlone() throws {
+        let plugin = Plugin(subtype: "Sant", manufacturer: "SpFi")
+        var track = Track(notes: [Note()], controls: [
+            Control(number: 1, value: 38), Control(number: 7, value: 0), Control(number: 11, value: 0),
+            Control(tick: 120, number: 1, value: 0)
+        ], instrument: plugin)
+        let plan = try performance(track)
+        XCTAssertEqual(plan.primingBBCDynamics(on: [0]).events, plan.events)
+
+        track.controls = []
+        let selector = SoundTrigger(kind: .controller, number: 1, value: 0)
+        let normal = ArticulationMapping(written: .normal, technique: "Long", trigger: selector)
+        try track.applySound(SoundPreset(name: "Piano", program: 0, instrument: plugin, mappings: [normal]))
+        let switched = try performance(track)
+        XCTAssertEqual(switched.primingBBCDynamics(on: [0]).events, switched.events)
+    }
+
     func testOneSampledTremoloAndCompatibleAccent() throws {
         var note = Note(velocity: 90)
         note.marks = [.accent, .tremolo]

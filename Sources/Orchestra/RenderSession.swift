@@ -22,17 +22,19 @@ final class RenderSession {
         self.release = release
         let range = start..<(time.loop?.upperBound ?? end ?? score.lengthTicks)
         let first = try Performance(score.tracks, range: range, time: time)
+        let opening: Performance
         if let loop = time.loop {
             let repeated = try range == loop ? first : Performance(score.tracks, range: loop, time: time)
             let prepared = repeated.preparing(repeated)
-            self.first = range == loop ? prepared : first.preparing(repeated)
+            opening = range == loop ? prepared : first.preparing(repeated)
             cycle = prepared
         } else {
-            self.first = first
+            opening = first
             cycle = nil
         }
         graph = try await AudioGraph(score, time: time, rack: rack, offline: offline)
-        if let earliest = first.events.first?.frame, earliest < 0 {
+        self.first = opening.primingBBCDynamics(on: graph.bbcTracks)
+        if let earliest = self.first.events.first?.frame, earliest < 0 {
             let scratch = try Self.buffer()
             var leading = earliest
             while leading < 0 {

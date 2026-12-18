@@ -6,6 +6,24 @@ import XCTest
 @testable import Cantovellum
 
 final class SoundLibraryTests: XCTestCase {
+    func testAuditionFallbackFitsActiveBBCPatchesOnly() {
+        let bbc = Plugin(subtype: "Sant", manufacturer: "SpFi")
+        let expected = [9: 88, 13: 79, 14: 67, 43: 43, 47: 48, 57: 53, 58: 41, 72: 84, 117: 60]
+        for fallback in [60, 72] {
+            for (program, pitch) in expected {
+                var track = Track(program: program, instrument: bbc)
+                XCTAssertEqual(track.auditionPitch(fallback: fallback), pitch)
+                track.instrument?.bypass = true
+                XCTAssertEqual(track.auditionPitch(fallback: fallback), fallback)
+            }
+            let others: [Plugin?] = [nil, Plugin(subtype: "Sant", manufacturer: "Test"), Plugin(name: "BBC Symphony Orchestra")]
+            for other in others {
+                XCTAssertEqual(Track(program: 43, instrument: other).auditionPitch(fallback: fallback), fallback)
+            }
+            XCTAssertEqual(Track(program: 73, instrument: bbc).auditionPitch(fallback: fallback), fallback)
+        }
+    }
+
     @MainActor
     func testPlayingDirectionCanBeChangedOrClearedOnAnyHeadOfChord() async throws {
         let first = Note(pitch: 60, direction: .pizzicato)

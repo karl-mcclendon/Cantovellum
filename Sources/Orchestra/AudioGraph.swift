@@ -203,6 +203,7 @@ final class AudioGraph {
     private let clock: HostTime
     private var channels: [Channel] = []
     private var plugins: [AudioUnitOwner] = []
+    private(set) var bbcTracks = Set<Int>()
 
     init(_ score: Score, time: MusicalTime, rack: UnitRack, offline: Bool) async throws {
         clock = HostTime(time)
@@ -224,6 +225,7 @@ final class AudioGraph {
                 instrument = try await rack.unit(track, forRendering: true)
                 try await AUHost.waitForPatch(in: instrument)
                 try attach(instrument, offline: offline)
+                if AUHost.isBBCOrchestra(instrument.audioComponentDescription) { bbcTracks.insert(channels.count) }
             }
             let strings = track.needsPizzicato ? try sampler(program: 45) : nil
             var inserts: [AVAudioUnit] = []

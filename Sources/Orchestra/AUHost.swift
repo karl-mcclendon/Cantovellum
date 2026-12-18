@@ -79,7 +79,7 @@ public enum AUHost {
         "BBC Symphony Orchestra has no patch ready. Open the instrument, load a patch, then close its editor to save the settings."
     )
 
-    private static func isBBCOrchestra(_ desc: AudioComponentDescription) -> Bool {
+    static func isBBCOrchestra(_ desc: AudioComponentDescription) -> Bool {
         return desc.componentType == kAudioUnitType_MusicDevice
             && code(desc.componentSubType) == "Sant" && code(desc.componentManufacturer) == "SpFi"
     }
@@ -133,17 +133,48 @@ public enum AUHost {
         }
     }
 
-    static func preparationNote(for track: Track) -> Note? {
-        guard !track.mute, track.volume > 0 else { return nil }
+    static func preparationNotes(for track: Track) -> [NotePlayback] {
+        guard !track.mute, track.volume > 0 else { return [] }
         for number in [7, 11] {
-            if track.controls.last(where: { $0.tick == 0 && $0.number == number })?.value == 0 { return nil }
+            if track.controls.last(where: { $0.tick == 0 && $0.number == number })?.value == 0 { return [] }
         }
-        return track.notes.lazy.filter { (24...108).contains($0.pitch) && $0.duration >= Score.ppq / 16 }
-            .min { $0.start < $1.start }
+        let sound = track.playbackSound
+        var notes: [NotePlayback] = []
+        for note in track.performanceNotes where (24...108).contains(note.pitch) && note.duration >= Score.ppq / 16 {
+            let attack = NotePlayback(note, sound: sound)
+            guard let key = attack.trigger, key.kind == .keyswitch else { return [attack] }
+            if !notes.contains(where: { $0.trigger?.selectsSameTechnique(as: key) == true }) {
+                notes.append(attack)
+            }
+        }
+        return notes
+    }
+
+    static func waitForSamples(_ notes: [NotePlayback], timeout: Duration = .seconds(5),
+                               probe: (NotePlayback) throws -> Bool) async throws {
+        let deadline = ContinuousClock.now + timeout
+        let roundRobinSize = 5
+        var pending = notes.map { (note: $0, hits: 0) }
+        while !pending.isEmpty {
+            var retry: [(note: NotePlayback, hits: Int)] = []
+            for (note, hits) in pending {
+                try Task.checkCancellation()
+                guard ContinuousClock.now < deadline else { return }
+                let consecutive = try probe(note) ? hits + 1 : 0
+                if consecutive < roundRobinSize { retry.append((note, consecutive)) }
+            }
+            pending = retry
+            if !pending.isEmpty {
+                let delay: Duration = pending.contains { $0.hits > 0 } ? .milliseconds(100) : .milliseconds(50)
+                try await Task.sleep(until: min(deadline, .now + delay), clock: .continuous)
+            }
+        }
     }
 
     static func prepareSamples(in unit: AVAudioUnit, for track: Track) async throws {
-        guard isBBCOrchestra(unit.audioComponentDescription), let note = preparationNote(for: track) else { return }
+        guard isBBCOrchestra(unit.audioComponentDescription) else { return }
+        let notes = preparationNotes(for: track)
+        guard let first = notes.first else { return }
         try await waitForPatch(in: unit)
         guard unit.accessUnit({ bbcPatch($0.fullStateForDocument ?? $0.fullState) }) == .loaded,
               let midi = unit.accessUnit({ $0.scheduleMIDIEventBlock }) else { return }
@@ -166,22 +197,46 @@ public enum AUHost {
                 midi(AUEventSampleTimeImmediate, 0, 3, $0.baseAddress!)
             }
         }
-        let controls = track.controls.filter { $0.tick == 0 && [1, 7, 11].contains($0.number) }
-        let deadline = ContinuousClock.now + .seconds(2)
-        repeat {
+
+        func renderPeak() throws -> Float {
             try Task.checkCancellation()
-            for point in controls { send(0xb0, point.number, point.value) }
+            guard try engine.renderOffline(buffer.frameCapacity, to: buffer) == .success else { return 0 }
+            let levels = MasterBlock.process(buffer, remaining: nil, countClips: false)
+            return max(levels.left.peak, levels.right.peak)
+        }
+
+        func select(_ trigger: SoundTrigger) throws -> Float {
+            send(0x90, trigger.number, trigger.value)
+            _ = try renderPeak()
+            send(0x80, trigger.number, 0)
+            return try renderPeak()
+        }
+
+        try await waitForSamples(notes) { note in
+            let key = note.trigger?.kind == .keyswitch ? note.trigger : nil
+            unit.reset()
+            for _ in 0..<75 {
+                if try renderPeak() <= 0.000001 { break }
+            }
+            let background = try key.map(select) ?? renderPeak()
             send(0x90, note.pitch, note.velocity)
-            var audible = false
+            var peak: Float = 0
             for block in 0..<18 {
                 if block == 16 { send(0x80, note.pitch, 0) }
-                guard try engine.renderOffline(buffer.frameCapacity, to: buffer) == .success else { continue }
-                let levels = MasterBlock.process(buffer, remaining: nil, countClips: false)
-                if max(levels.left.peak, levels.right.peak) > 0.000001 { audible = true }
+                peak = max(peak, try renderPeak())
             }
-            if audible { return }
-            try await Task.sleep(for: .milliseconds(50))
-        } while ContinuousClock.now < deadline
+            return peak > max(0.0005, 4 * background)
+        }
+        unit.reset()
+        var quietBlocks = 0
+        for _ in 0..<700 {
+            quietBlocks = try renderPeak() < 0.00000005 ? quietBlocks + 1 : 0
+            if quietBlocks == 3 { break }
+        }
+        if let trigger = first.trigger, trigger.kind == .keyswitch {
+            unit.reset()
+            _ = try select(trigger)
+        }
     }
 
     private static func code(_ value: OSType) -> String? {

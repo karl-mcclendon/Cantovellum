@@ -14,7 +14,7 @@ public struct NotePlayback: Codable, Equatable, Sendable {
 
     var attackInterval: Int { repeatTremolo ? Score.ppq / 8 : duration }
 
-    fileprivate init(_ note: Note, sound: SoundPreset) {
+    init(_ note: Note, sound: SoundPreset) {
         noteID = note.id
         start = note.start
         pitch = note.pitch

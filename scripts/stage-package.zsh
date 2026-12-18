@@ -38,6 +38,7 @@ plutil -insert CFBundleIconFile -string Cantovellum.icns "$contents/Info.plist"
 plutil -lint "$contents/Info.plist"
 for folder in "$stage" "$contents/Resources"; do
     mkdir -p "$folder/Examples"
+    cp -R "$bin/Cantovellum_Orchestra.bundle" "$folder/"
     install -m 644 LICENSE LICENSING.md "$folder/"
     install -m 644 Examples/LICENSE.txt "$folder/Examples/"
 done

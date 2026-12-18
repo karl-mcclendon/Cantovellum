@@ -15,6 +15,7 @@ xcuserdata/
 *.provisionprofile
 *.canto
 *.wav
+!/Sources/Orchestra/Impulses/*.wav
 *.mid
 *.midi
 *.musicxml

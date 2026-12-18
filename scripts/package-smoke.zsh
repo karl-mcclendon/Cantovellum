@@ -3,6 +3,7 @@ set -euo pipefail
 bin=${1:?Pass the SwiftPM binary directory}
 bin=${bin:A}
 cd "${0:A:h:h}"
+impulses=$PWD/Sources/Orchestra/Impulses
 work=$(mktemp -d "$PWD/.build/package-test.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/scripts" "$work/Examples"
@@ -24,6 +25,11 @@ function verify_payload {
     for file in LICENSE LICENSING.md Examples/LICENSE.txt; do
         cmp "$file" "$folder/$file"
         cmp "$file" "$contents/Resources/$file"
+    done
+    for file in {chamber,stage,symphonic,hall,grand}.wav NOTICE.txt; do
+        [[ -s "$impulses/$file" ]]
+        cmp "$impulses/$file" "$folder/Cantovellum_Orchestra.bundle/Contents/Resources/Impulses/$file"
+        cmp "$impulses/$file" "$contents/Resources/Cantovellum_Orchestra.bundle/Contents/Resources/Impulses/$file"
     done
     for binary in "$folder/canto" "$contents/MacOS/Cantovellum"; do
         nm -a "$binary" > symbols
@@ -52,12 +58,35 @@ fi
 
 ./scripts/package.zsh "$bin" debug
 verify_signed_package dist local.cantovellum.app
-old=$(stat -f %i dist/Cantovellum.app)
-touch dist/Examples/keep.canto dist/keep.wav
+appID=$(stat -f %i dist/Cantovellum.app)
+old=$(stat -f %i dist/Cantovellum.app/Contents)
+touch dist/Examples/keep.canto dist/keep.wav dist/Cantovellum.app/.DS_Store
 ./scripts/package.zsh "$bin" release
 verify_signed_package dist local.cantovellum.studio
-previous=(.build/package.*/previous/Cantovellum.app)
+[[ $appID == $(stat -f %i dist/Cantovellum.app) ]]
+[[ -z $(find .build -name '*.app' -print -quit) ]]
+previous=(.build/package.*/previous/Cantovellum.contents)
 [[ $old == $(stat -f %i "$previous[1]") ]]
-[[ -f dist/Examples/keep.canto && -f dist/keep.wav ]]
-verify_signed_package "${previous[1]:h}" local.cantovellum.app
+[[ -f dist/Examples/keep.canto && -f dist/keep.wav && -f dist/Cantovellum.app/.DS_Store ]]
+mv "${previous[1]:h}" restored
+mkdir restored/Cantovellum.app
+mv restored/Cantovellum.contents restored/Cantovellum.app/Contents
+verify_signed_package restored local.cantovellum.app
+
+mkdir fail
+cat > fail/codesign <<'SH'
+#!/bin/zsh
+if [[ $* == '--verify --strict dist/Cantovellum.app' ]]; then
+    touch fail/triggered
+    exit 1
+fi
+exec /usr/bin/codesign "$@"
+SH
+chmod +x fail/codesign
+payload=(dist/Cantovellum.app/Contents dist/canto dist/Cantovellum_Orchestra.bundle)
+before=$(stat -f %i "${payload[@]}")
+if PATH="$work/fail:$PATH" ./scripts/package.zsh "$bin" debug; then exit 1; fi
+[[ -f fail/triggered && $before == "$(stat -f %i "${payload[@]}")" ]]
+[[ -z $(find .build -name '*.app' -print -quit) ]]
+verify_signed_package dist local.cantovellum.studio
 print "Cantovellum package checks passed"

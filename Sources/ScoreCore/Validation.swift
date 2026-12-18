@@ -83,14 +83,41 @@ extension Score {
             var ids = Set<String>()
             try checkNotes(motif.notes, from: motif.name, limit: 10_000 * ticksPerBar, ids: &ids)
         }
+        try require(auxes.count <= AuxChannel.limit, "A score supports up to \(AuxChannel.limit) aux channels.")
+        var auxIDs = Set<String>()
+        for aux in auxes {
+            try checkID(aux.id, kind: "aux channel", seen: &auxIDs)
+            try require(PatchTechnique.validLabel(aux.id, limit: 128), "Invalid aux channel ID.")
+            try require(PatchTechnique.validLabel(aux.name, limit: 512) && aux.name.count <= 128,
+                        "An aux channel needs a name of up to 128 characters.")
+            try require((0...2).contains(aux.volume), "\(aux.name) volume must be between 0 and 2.")
+            try require((0...250).contains(aux.preDelay), "\(aux.name) pre-delay must be between 0 and 250 ms.")
+            try require((0.25...2).contains(aux.decay), "\(aux.name) decay must be between 0.25 and 2.")
+            try require((20...2000).contains(aux.lowCut) && (2000...20000).contains(aux.highCut),
+                        "\(aux.name) needs a low cut of 20–2000 Hz and a high cut of 2000–20000 Hz.")
+            try require((aux.space == .custom) == (aux.customImpulse != nil),
+                        "\(aux.name) must have an embedded impulse only when using a custom space.")
+            try aux.customImpulse?.validate()
+            for effect in aux.effects {
+                try require(["aufx", "aumf"].contains(effect.type), "\(aux.name) needs an Audio Unit effect.")
+                try effect.validate()
+            }
+        }
         var trackIDs = Set<String>()
+        let effectIDs = Set(auxes.map(\.effectTrackID))
         var noteIDs = Set<String>()
         for track in tracks {
             try checkID(track.id, kind: "track", seen: &trackIDs)
+            try require(!effectIDs.contains(track.id), "Track \(track.id) conflicts with an aux effect ID.")
             try require((0...127).contains(track.program), "\(track.name) needs a GM program from 0 to 127.")
             try require((0...1).contains(track.volume), "\(track.name) volume must be between 0 and 1.")
             try require((-1...1).contains(track.pan), "\(track.name) pan must be between −1 and 1.")
             try require((0...1).contains(track.reverb), "\(track.name) reverb must be between 0 and 1.")
+            for (id, level) in track.additionalSends ?? [:] {
+                try require(id != AuxChannel.hall.id, "Use reverb for the Hall send on \(track.name).")
+                try require(auxIDs.contains(id) || id == AuxChannel.stage.id, "Unknown aux channel \(id) on \(track.name).")
+                try require((0...1).contains(level), "\(track.name) send to \(id) must be between 0 and 1.")
+            }
             try checkNotes(track.notes, from: track.name, limit: end, ids: &noteIDs)
             for point in track.controls {
                 try require((0..<end).contains(point.tick), "\(track.name) controller event lies outside the project.")

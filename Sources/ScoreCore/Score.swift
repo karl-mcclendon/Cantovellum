@@ -180,6 +180,33 @@ public struct Track: Identifiable, Codable, Equatable, Sendable {
     public var mute: Bool
     public var solo: Bool
     public var reverb: Double
+    var additionalSends: [String: Double]?
+
+    public var sends: [String: Double] {
+        get {
+            var levels = additionalSends ?? [:]
+            if reverb != 0 { levels[AuxChannel.hall.id] = reverb }
+            return levels
+        }
+        set {
+            var levels = newValue
+            reverb = levels.removeValue(forKey: AuxChannel.hall.id) ?? 0
+            additionalSends = levels.isEmpty ? nil : levels
+        }
+    }
+
+    public func send(to id: String) -> Double {
+        id == AuxChannel.hall.id ? reverb : additionalSends?[id] ?? 0
+    }
+
+    public mutating func setSend(_ value: Double, to id: String) {
+        sends[id] = value == 0 ? nil : value
+    }
+
+    package mutating func restrictSends(to auxes: [AuxChannel]) {
+        sends = sends.filter { id, _ in auxes.contains { $0.id == id } }
+    }
+
     public var notes: [Note]
     public var controls: [Control]
     public var instrument: Plugin? {
@@ -201,6 +228,7 @@ public struct Track: Identifiable, Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, program, clef, volume, pan, mute, solo, reverb, notes, controls, instrument, effects
+        case additionalSends = "sends"
         case pin = "sound"
     }
 
@@ -208,7 +236,7 @@ public struct Track: Identifiable, Codable, Equatable, Sendable {
                 clef: Clef = .treble, volume: Double = 0.8, pan: Double = 0,
                 mute: Bool = false, solo: Bool = false, reverb: Double = 0.2,
                 notes: [Note] = [], controls: [Control] = [],
-                instrument: Plugin? = nil, effects: [Plugin] = []) {
+                instrument: Plugin? = nil, effects: [Plugin] = [], sends: [String: Double]? = nil) {
         self.id = id
         self.name = name
         self.program = program
@@ -222,6 +250,7 @@ public struct Track: Identifiable, Codable, Equatable, Sendable {
         self.controls = controls
         self.instrument = instrument
         self.effects = effects
+        if let sends { self.sends = sends }
     }
 }
 
@@ -238,6 +267,7 @@ public struct Score: Identifiable, Codable, Equatable, Sendable {
     public var mode: Tonality
     public var bars: Int
     public var tracks: [Track]
+    public var auxes: [AuxChannel]
     public var markers: [Marker]
     public var motifs: [Motif]
     public var loopStart: Int
@@ -247,7 +277,7 @@ public struct Score: Identifiable, Codable, Equatable, Sendable {
     public init(schemaVersion: Int = 1, id: String = UUID().uuidString, revision: Int = 0,
                 title: String = "Untitled", tempo: Double = 100, numerator: Int = 4,
                 denominator: Int = 4, key: Int = 0, mode: Tonality = .major, bars: Int = 16, tracks: [Track] = [],
-                markers: [Marker] = [], motifs: [Motif] = [], loopStart: Int = 0,
+                auxes: [AuxChannel] = AuxChannel.defaults, markers: [Marker] = [], motifs: [Motif] = [], loopStart: Int = 0,
                 loopEnd: Int? = nil, loopEnabled: Bool = false) {
         self.schemaVersion = schemaVersion
         self.id = id
@@ -260,6 +290,7 @@ public struct Score: Identifiable, Codable, Equatable, Sendable {
         self.mode = mode
         self.bars = bars
         self.tracks = tracks
+        self.auxes = auxes
         self.markers = markers
         self.motifs = motifs
         self.loopStart = loopStart
@@ -281,6 +312,7 @@ public struct Score: Identifiable, Codable, Equatable, Sendable {
         mode = try fields.decodeIfPresent(Tonality.self, forKey: .mode) ?? .major
         bars = try fields.decode(Int.self, forKey: .bars)
         tracks = try fields.decode([Track].self, forKey: .tracks)
+        auxes = try fields.decodeIfPresent([AuxChannel].self, forKey: .auxes) ?? AuxChannel.defaults
         markers = try fields.decode([Marker].self, forKey: .markers)
         motifs = try fields.decode([Motif].self, forKey: .motifs)
         loopStart = try fields.decode(Int.self, forKey: .loopStart)
@@ -308,8 +340,13 @@ public struct Score: Identifiable, Codable, Equatable, Sendable {
             part.solo = false
             return part
         }
+        var returns = auxes
+        for i in returns.indices {
+            returns[i].mute = false
+            returns[i].solo = false
+        }
         return Score(title: title, tempo: tempo, numerator: numerator, denominator: denominator,
-                     key: key, mode: mode, bars: bars, tracks: parts)
+                     key: key, mode: mode, bars: bars, tracks: parts, auxes: returns)
     }
 
     public static func empty(bars: Int = 16) -> Score {

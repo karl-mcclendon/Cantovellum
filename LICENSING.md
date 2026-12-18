@@ -18,11 +18,20 @@ hold in the music.
 - `Examples/canon.json` contains the music for *Canon for three strings*.
 - `Sources/ScoreCore/Demo.swift` contains the music for *Kestrel at Dawn*.
 
+## Reverb impulse responses
+
+The five bundled room responses are adapted from measurements licensed
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Keep the
+credits, source links and modification notes in `Impulses/NOTICE.txt`
+with the responses. The directory is in `Sources/Orchestra/` in source
+releases and in `Cantovellum_Orchestra.bundle/Contents/Resources/` in
+the app and CLI packages.
+
 ## Other rights
 
 Using Cantovellum does not change the rights in your scores. These terms
-do not cover third-party plug-ins, sample libraries, other third-party
-assets or separate sound recordings, including WAV renders.
+do not cover third-party plug-ins, sample libraries, other assets you
+supply or separate sound recordings, including WAV renders.
 
-Neither license grants trademark rights in the Cantovellum name or icon.
+These licenses grant no trademark rights in the Cantovellum name or icon.
 See section 6 of the Apache License for permitted use of names and marks.

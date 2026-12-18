@@ -13,7 +13,7 @@ let package = Package(
     ],
     targets: [
         .target(name: "ScoreCore"),
-        .target(name: "Orchestra", dependencies: ["ScoreCore"]),
+        .target(name: "Orchestra", dependencies: ["ScoreCore"], resources: [.copy("Impulses")]),
         .target(name: "Interchange", dependencies: ["ScoreCore"]),
         .executableTarget(name: "Cantovellum", dependencies: ["ScoreCore", "Orchestra", "Interchange"]),
         .executableTarget(name: "canto", dependencies: ["ScoreCore", "Orchestra", "Interchange"]),

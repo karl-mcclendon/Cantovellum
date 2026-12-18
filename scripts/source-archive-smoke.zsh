@@ -23,6 +23,8 @@ zipinfo -lT-h-t "dist/$archive" | awk '
 unzip -q "dist/$archive" -d "$work"
 root=$work/Cantovellum
 for file in LICENSE Examples/LICENSE.txt LICENSING.md Package.swift Makefile \
+    Sources/Orchestra/Impulses/{chamber,stage,symphonic,hall,grand}.wav \
+    Sources/Orchestra/Impulses/NOTICE.txt scripts/prepare-impulses.py \
     .github/workflows/ci.yml Resources/Cantovellum.{svg,icns} scripts/icon.swift docs/RELEASE.md; do
     [[ -s "$root/$file" ]] || { print -u2 "Missing $file in source archive"; exit 1; }
 done

@@ -15,6 +15,8 @@ typeset -aU files=(
     .github/workflows/ci.yml .github/FUNDING.yml(N) .gitignore
     CONTRIBUTING.md LICENSE LICENSING.md Makefile Package.swift README.md SECURITY.md
     Examples/LICENSE.txt Examples/README.md $scores
+    Sources/Orchestra/Impulses/{chamber,stage,symphonic,hall,grand}.wav
+    Sources/Orchestra/Impulses/NOTICE.txt scripts/prepare-impulses.py
     Resources/{Cantovellum.svg,Cantovellum.icns,Info.plist} docs/images/score.png
     docs/{API,AUDIO,CLI,COMPOSITION,FEATURES,GUI,INTERCHANGE,Plugins,PUBLISHING,RELEASE}.md
     scripts/{bbc-smoke,icon}.swift scripts/{bbc-smoke,check-public-source,cli-smoke,package,package-smoke}.zsh

@@ -1,0 +1,47 @@
+Cantovellum impulse responses
+
+These five recordings and their adaptations are licensed under Creative
+Commons Attribution 4.0 International (CC BY 4.0). You may redistribute
+and adapt them, including commercially, under the terms of this license.
+https://creativecommons.org/licenses/by/4.0/
+
+Chamber, Symphonic Hall and Grand Hall
+
+Open Database of Spatial Room Impulse Responses at Detmold University of
+Music, v0.2 (2020), by Sebastia Vicenc Amengual Gari, Banu Sahin, Dusty
+Eddy and Malte Kob.
+https://doi.org/10.5281/zenodo.4116247
+
+chamber.wav uses Brahmssaal C1S1R4. symphonic.wav and grand.wav use
+Konzerthaus C1S1R2 with the venue's electronic reverberation set to C5
+and C7, respectively. All three use channels 4 and 3 of the Set A open
+microphone array for left and right.
+
+Stage
+
+Microphone Array Impulse Responses (MAIR) Library and Renderer (2017)
+by Hyunkook Lee and Connor Millns, Applied Psychoacoustics Lab,
+University of Huddersfield.
+https://github.com/APL-Huddersfield/MAIR-Library-and-Renderer
+
+stage.wav uses the ORTF pair at St. Paul's concert hall, Huddersfield,
+with stage sources S03 and S06. The recordings were resampled from
+44.1 kHz to 48 kHz.
+
+Hall
+
+ChurchIR — A Dataset of Multichannel Church Impulse Responses for Spatial
+Audio Applications (2025), by Riccardo Giampiccolo, Sofia Parrinelli
+and Fabio Antonacci, Politecnico di Milano.
+https://doi.org/10.5281/zenodo.14901751
+
+hall.wav uses the left and right sources and omnidirectional microphone
+positions ML and MR in row 6 at Saints Marcellino and Pietro, Cremona.
+
+Preparation
+
+Processing removed the direct arrivals, applied a 30 Hz high-pass filter,
+trimmed and tapered the tails, and normalized the responses to unit
+energy per input. All files use 48 kHz floating-point WAV. Stage
+and Hall combine four measured paths in LL, LR, RL, RR order, with the
+source first. The remaining files use left and right stereo channels.

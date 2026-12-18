@@ -28,7 +28,7 @@ codesign --verify --strict dist/canto
 ```
 
 Distribute `Cantovellum-source.zip` with its `.sha256` file. Keep the
-[software and example licenses](../LICENSING.md) together. Exclude
+[licenses and impulse response credits](../LICENSING.md) together. Exclude
 personal scores, renders, plug-in presets and machine-specific files.
 
 ## Local builds
@@ -39,10 +39,20 @@ to regenerate `Resources/Cantovellum.icns` before packaging.
 `make package` builds for the current Mac architecture. It places an
 ad hoc signed app and CLI in `dist/` alongside `LICENSE`, `LICENSING.md`
 and `Examples/LICENSE.txt`. The app contains the same license files.
-Packaging checks both executables for local build paths and archives
-previous outputs under `.build/`. `make package CONFIG=debug` uses a
-separate app identifier. Local signatures do not establish publisher
-identity or provide notarization.
+Keep `Cantovellum_Orchestra.bundle` next to `canto` when moving the CLI.
+The app carries its own copy in `Contents/Resources/`. Each bundle
+contains the five impulse responses and their attribution notice.
+
+Packaging checks both executables for local build paths. It updates the
+app directory in place so Finder keeps opening the current build.
+The previous build is saved under `.build/package.*/previous/` with
+the app's signed `Contents` directory named `Cantovellum.contents`.
+To restore it, copy that directory to `Cantovellum.app/Contents`
+inside a new, empty app directory. Quit and reopen Cantovellum after
+rebuilding to run the new executable.
+
+`make package CONFIG=debug` uses a separate app identifier. Local
+signatures do not establish publisher identity or provide notarization.
 
 ## Optional Developer ID distribution
 
@@ -50,7 +60,8 @@ Use a clean checkout and a fresh release build. Set the app version, build
 number and publisher-controlled bundle identifier before packaging.
 Verify any corresponding changes in the package checks. Confirm rights to
 redistribute every included asset. Prepare a dedicated disk image folder
-containing only the app, CLI and three license files.
+containing only the app, CLI, `Cantovellum_Orchestra.bundle` and three
+license files.
 
 Sign both executables with a Developer ID Application certificate, a secure
 timestamp and the hardened runtime. The app signature covers its enclosed

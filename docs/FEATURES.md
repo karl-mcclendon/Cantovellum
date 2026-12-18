@@ -63,12 +63,35 @@ isolates its library in a temporary directory.
 | Orchestral preview | Implemented. The 128 macOS General MIDI programs use length, attack and repetition adjustments. Selected strings have a separate pizzicato patch. | Start midway through a Pizzicato direction, then pass Arco. Verify the return to bowed playback. Confirm a single Pizzicato mark affects only one note. |
 | Expression & Markers | Implemented. ⌘E opens controller drawing, ramps and rehearsal marks. CLI and MCP accept points and ramps. | Draw a CC11 ramp, inspect its values, then undo in one action. Add a marker and seek from its flag. |
 | Combined marks | Implemented. Velocity offsets add. Sampled techniques can replace simulated shortening or repetition. | With the built-in map, apply Staccato and Accent to a 480-tick note at velocity 90. Expect 192 ticks and velocity 108 in playback. With a sampled tremolo switch expect a single attack. |
-| Mix | Implemented in the mixer, inspector and CLI. Part gain, pan, mute, solo, ordered inserts and shared hall send. | Solo a dry hard-left part. Right channel stays silent. Mute the soloist and check both channels. |
+| Mix | Part gain, pan, mute, solo, ordered inserts and independent post-fader sends. [Auxiliary channels](#auxiliary-channels-and-convolution-reverb) share effects across parts. | Solo a dry hard-left part. Right channel stays silent. Mute the soloist and check both channels. |
 | Master meter | Implemented. Wide windows show sample peaks in dBFS. WAV bounces report peak level and clipped sample count. | Play a dry hard-left part and verify only the left meter responds. Render the passage and check `clippedSamples`. |
 | Automation | Partial. MIDI CC points persist. Faders, sends and AU parameters have static saved values. | Compare a CC11 swell with a fixed fader after reopening. Verify the CC events in MIDI export. |
 | Audio Units | Implemented for installed instruments and stereo effects. Component codes, bypass and available preset data persist. Libraries remain external. | Change an Apple delay preset, save, reopen and bounce. A missing active effect must fail explicitly. Bypass restores rendering. |
-| WAV | Implemented. Stereo 48 kHz, 24-bit PCM. Whole-score renders include two seconds of release. One-hour score limit. | Render four 4/4 bars at 120 BPM. Expect 480,000 frames including release. Inspect peaks before delivery because output clips at ±0.99. |
+| WAV | Stereo 48 kHz, 24-bit PCM. Whole-score renders include instrument release and return tails. One-hour score limit. | Render four dry 4/4 bars at 120 BPM with sends off. Expect 480,000 frames. Enable Symphonic Hall and verify that the file includes its tail. Inspect peaks before delivery because output clips at ±0.99. |
 | Cycle, bars and stem | Implemented. `render --bars A-B` selects inclusive bars and supports `--track`. Both range and cycle renders use pre-roll. A stem includes inserts and send regardless of solo or mute. | Render bar 1 of *Waterside*. Expect 2.4 seconds and 115,200 frames. Inspect the clipping count and verify the saved cycle is unchanged. |
+
+### Auxiliary channels and convolution reverb
+
+The [mixing guide](AUDIO.md#auxiliary-channels) describes the signal path,
+factory rooms, controls and bounce options.
+
+| Feature | Behavior | Acceptance check |
+| --- | --- | --- |
+| Starting mix | New scores have one Symphonic Hall return. Each new part sends to it at −14 dB. Saved aux configurations are preserved. | Verify one send per part. Open a saved Stage and Hall mix and verify both returns and levels. |
+| Mixer navigation | Filter by family, find a part by name, number or instrument, and page through strips. The mixer has its own inspector visibility setting. | Open Brookwake at 900 × 580 with the inspector closed. Check seven strips plus a return and find the basses. |
+| Channel meters | Stereo sample peaks after the fader on each part and return, with one-second peak hold. | Hard-pan one part and verify the corresponding meter. Mute it and check the remaining reverb tail on the return. |
+| General-purpose returns | Add, rename, move and remove up to eight auxes. The send selector pins one return and shows its dial on each part. | Rename and move a return. Verify sends follow it. Remove it, undo and check the restored settings. |
+| Part sends | Adjust each send in dB from the mixer or inspector. Send levels follow part inserts, volume, pan, mute and solo. | Drag during playback, undo once, then enter −20 dB in the inspector. Verify the mixer reads −20 dB. |
+| Return monitoring | Fader, mute and solo on each return. Solo a part to hear its sends. Solo a return to isolate the processed sound. | Solo one part and one return together. Verify only that part's contribution reaches the output. |
+| Factory rooms | Chamber, Stage, Symphonic Hall, Hall and Grand Hall ship with the app and CLI. Stage and Hall preserve four measured paths. | Play a hard-left part through Stage and Hall. Verify energy in both return channels and a silent right channel on the dry stem. |
+| Room controls | Select the space and adjust pre-delay, decay, low cut and high cut independently. | Compare a short, bright Stage with a delayed, dark Hall on the same phrase. Reopen and compare the settings. |
+| Custom impulses | Import mono, stereo or four-channel WAV and AIFF. The score embeds the converted audio. | Move the source file after saving. Reopen and render the same return. Reject silent, malformed and oversized responses. |
+| Shared plug-ins | Each return has ordered Audio Unit effects with editor, preset state, bypass and reload review. Effects Only skips convolution. | Add a delay to an empty return, raise a send and bypass the effect. Check that editing the saved preset externally triggers review. |
+| Playback and cache | Note previews, performance and export use the score's routing. Cached instruments stay dry. | Change a send on a cached part without regenerating its instrument audio. Compare the preview and exported routing. |
+| Stems | Export the full mix, dry parts, all wet returns or an individual aux, optionally for one part. | With deterministic instruments and no clipping, sum dry and wet. Compare with the mix within 24-bit rounding. |
+| Game loops | Continuous reverb across repeats. Range exports warm up for the tail length and write exactly one cycle. | Use a response longer than 32 cycles. Confirm the delayed sound reaches the exported cycle and its frame count is unchanged. |
+| CLI and MCP | Inspect auxes, edit sends, apply return operations and select an output bus. Existing plug-in trust rules apply. | Change an aux from a batch, read it back, and render a single return. Check rejection of unknown buses and untrusted effects. |
+| Distribution | Bundle the adapted responses, attribution, source links and redistribution terms. | Render with a relocated package and verify all five spaces and the notices are present. |
 
 ## P0 · Exchange and collaborate
 
@@ -120,7 +143,7 @@ part and bar numbers when reporting a failure.
 | Articulation routing | Independent channels and combined techniques within one part | Play a chord with different sampled techniques per note. Check the channel and reset for each attack. |
 | Orchestra setup | Transposing instruments, per-player ranges and mapped percussion | Add a B♭ clarinet and mapped percussion. Written D sounds as C. A percussion hit retains its sound and staff position. |
 | Arrangement | Named regions and section editing | Move an eight-bar section to a new position. Verify its markers, notes and controller changes stay aligned. |
-| Automation and mix | Fader and AU lanes, buses, sends, per-bus metering and latency compensation | Automate a bus and insert an effect with known latency. Verify aligned impulses and matching live and offline gain changes. |
+| Automation and mix | Fader, send and AU automation lanes, per-bus metering and latency compensation | Automate a bus and insert an effect with known latency. Verify aligned impulses and matching live and offline gain changes. |
 | AU reliability | Dependency report, substitution and freeze | Open a frozen part with a missing library. Keep its preset, play cached audio and restore editable playback after relinking. |
 | Delivery | Batch stems, named cycle exports, configurable tails and loudness report | Export all parts on one common timeline. Verify file duration, channel format and peak report for each. |
 | Exchange | Compressed MusicXML, tempo maps and import diagnostics | Read a multipart `.mxl` with unsupported markings. Identify omitted elements by part and measure before saving. |

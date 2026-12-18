@@ -133,6 +133,83 @@ final class StudioTests: XCTestCase {
     }
 
     @MainActor
+    func testMixerShowsCompleteStripsAndPinnedReturn() async throws {
+        let effect = Plugin(type: "aufx", subtype: "Test", manufacturer: "Fake", name: "Echo", bypass: true)
+        var tracks = (1...12).map { Track(name: "Part \($0)") }
+        tracks[0].effects = Array(repeating: effect, count: 5)
+        let workspace = Workspace(score: Score(tracks: tracks, auxes: AuxChannel.defaults + [.stage]))
+        workspace.panel = .mixer
+        let window = studio(workspace)
+        defer { window.close() }
+        let host = try XCTUnwrap(window.contentView)
+        func bounds(_ label: String) throws -> NSRect {
+            let field = try XCTUnwrap(view(NSTextField.self, in: host, label: label), label)
+            let rect = field.convert(field.bounds, to: host)
+            XCTAssertTrue(host.bounds.contains(rect), label)
+            return rect
+        }
+        for (width, height, count, inspector) in [(1440, 900, 12, false), (900, 580, 7, false), (900, 580, 4, true)] {
+            workspace.showInspector = inspector
+            window.setContentSize(NSSize(width: width, height: height))
+            host.layoutSubtreeIfNeeded()
+            let first = try bounds("Volume of Part 1 in decibels")
+            let last = try bounds("Volume of Part \(count) in decibels")
+            let pinned = try bounds("Return Level of Symphonic Hall in decibels")
+            XCTAssertEqual(first.midY, last.midY, accuracy: 1)
+            XCTAssertEqual(last.midY, pinned.midY, accuracy: 1)
+            XCTAssertEqual(first.midX + last.midX, pinned.midX - MixerLayout.returnWidth / 2, accuracy: 1)
+            XCTAssertLessThan(last.maxX, pinned.minX)
+            let send = try bounds("Send Part \(count) to Symphonic Hall")
+            XCTAssertGreaterThan(abs(send.midY - last.midY), 150)
+        }
+        workspace.mixerAuxID = "stage"
+        host.layoutSubtreeIfNeeded()
+        _ = try bounds("Return Level of Stage in decibels")
+        _ = try bounds("Send Part 4 to Stage")
+        let leading = try bounds("Volume of Part 1 in decibels").midX
+        func finishLayout() async {
+            host.layoutSubtreeIfNeeded()
+            await Task.yield()
+            host.layoutSubtreeIfNeeded()
+        }
+        workspace.showInspector = false
+        await finishLayout()
+        workspace.selectTrack(tracks[11].id)
+        await finishLayout()
+        _ = try bounds("Volume of Part 12 in decibels")
+        workspace.showInspector = true
+        await finishLayout()
+        XCTAssertEqual(try bounds("Volume of Part 9 in decibels").midX, leading, accuracy: 1)
+        workspace.selectTrack(tracks[2].id)
+        await finishLayout()
+        XCTAssertEqual(try bounds("Volume of Part 3 in decibels").midX, leading, accuracy: 1)
+        XCTAssertNil(workspace.undoName)
+    }
+
+    @MainActor
+    func testMixerDoesNotEditHiddenNoteSelection() async throws {
+        let note = Note()
+        let part = Track(notes: [note])
+        let score = Score(tracks: [part])
+        let workspace = Workspace(score: score)
+        workspace.selectNote(note.id, trackID: part.id)
+        workspace.panel = .mixer
+        let window = studio(workspace)
+        defer { window.close() }
+        for (code, key) in [(126, "\u{F700}"), (51, "\u{7F}")] {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: key, charactersIgnoringModifiers: key,
+                isARepeat: false, keyCode: UInt16(code)))
+            window.sendEvent(event)
+        }
+        XCTAssertEqual(workspace.score, score)
+        XCTAssertEqual(workspace.selectedNoteIDs, [note.id])
+        workspace.selectPlaybackNotes([note.id], on: part.id)
+        XCTAssertEqual(workspace.panel, .score)
+        XCTAssertTrue(workspace.showInspector)
+    }
+
+    @MainActor
     func testCompactStudioAndExpression() async throws {
         let workspace = Workspace()
         let window = studio(workspace)

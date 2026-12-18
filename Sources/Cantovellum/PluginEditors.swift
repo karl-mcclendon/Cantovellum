@@ -48,7 +48,19 @@ extension Workspace {
 
     func changePlugins(on trackID: String, _ name: String, _ change: (inout Track) -> Void) {
         guard PluginEditors.shared.finish(trackID: trackID) else { return }
-        editTrack(trackID, name, change)
+        editPluginTrack(trackID, name, change)
+    }
+
+    func editPluginTrack(_ id: String, _ name: String, _ change: (inout Track) -> Void) {
+        if let aux = score.auxes.first(where: { $0.effectTrackID == id }) {
+            editAux(aux.id, name) { aux in
+                var track = aux.effectTrack
+                change(&track)
+                aux.effects = track.effects
+            }
+        } else {
+            editTrack(id, name, change)
+        }
     }
 }
 
@@ -161,6 +173,10 @@ private final class PluginEditors: NSObject, NSWindowDelegate {
             window.contentViewController = controller
         }
         window.setContentSize(custom == nil ? NSSize(width: 540, height: 420) : NSSize(width: width, height: height))
+        if workspace?.score.auxes.contains(where: { $0.effectTrackID == session.slot.trackID }) == true {
+            window.center()
+            return
+        }
         let accessory = NSTitlebarAccessoryViewController()
         let button = NSButton(title: "Audition", target: self, action: #selector(audition(_:)))
         button.bezelStyle = .rounded
@@ -205,7 +221,8 @@ private final class PluginEditors: NSObject, NSWindowDelegate {
         for session in targets {
             if closing { finished.append(session) }
             let slot = session.slot
-            guard let track = workspace.score.tracks.first(where: { $0.id == slot.trackID }),
+            guard let track = workspace.score.tracks.first(where: { $0.id == slot.trackID })
+                    ?? workspace.score.auxes.first(where: { $0.effectTrackID == slot.trackID })?.effectTrack,
                   slot.plugin(in: track) == session.plugin, let unit = session.unit else { continue }
             session.window.makeFirstResponder(nil)
             do {
@@ -226,11 +243,14 @@ private final class PluginEditors: NSObject, NSWindowDelegate {
         guard !changes.isEmpty else { return true }
         workspace.edit("Edit Audio Units") { score in
             for (slot, state) in changes {
-                guard let index = score.tracks.firstIndex(where: { $0.id == slot.trackID }) else { continue }
-                if let effect = slot.effect {
-                    score.tracks[index].effects[effect].state = state
-                } else {
-                    score.tracks[index].instrument?.state = state
+                if let index = score.tracks.firstIndex(where: { $0.id == slot.trackID }) {
+                    if let effect = slot.effect {
+                        score.tracks[index].effects[effect].state = state
+                    } else {
+                        score.tracks[index].instrument?.state = state
+                    }
+                } else if let effect = slot.effect, let index = score.auxes.firstIndex(where: { $0.effectTrackID == slot.trackID }) {
+                    score.auxes[index].effects[effect].state = state
                 }
             }
         }

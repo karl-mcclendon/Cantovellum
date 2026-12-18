@@ -170,6 +170,32 @@ drag across empty cells to select notes. Drag a note to move the group or
 its right edge to resize. **⌥** bypasses snapping for moves and resizes.
 Drag stems in the bottom lane to change velocity.
 
+## Mixer
+
+Press **⌘3** to open the mixer. Scroll horizontally or use the arrows to
+page through the parts. **All parts** filters by family. **Find part**
+accepts a name, instrument or part number. Select a part by its name.
+The mixer remembers its inspector visibility separately from the editors.
+
+The destination above the strips starts at **A1 Symphonic Hall**. Selecting
+another destination shows its send on every part and pins its return on
+the right. A **+N** badge counts the part's other active sends. Click it
+or use **… → All Sends** to adjust them together in one panel.
+
+Drag a dial vertically and hold **Shift** for finer control. Click any
+value to type it. Pan accepts `L 20`, `R 20` or signed values from −100 to
+100. Enter `C` or `0` to center it. Type `-inf` to turn off a send.
+The bars next to each fader show left and right levels with a one-second
+peak hold. **M** mutes a channel and **S** solos it.
+
+**FX** opens a channel's insert chain. **Add Aux** adds a shared return.
+Use **Choose room** or **Edit room** to rename the return, choose a space
+or import an impulse. Pre-delay, decay, low cut and high cut take effect
+when you release the dial. The **…** menu contains channel actions,
+including individual bounces. **⌘B** opens a bounce panel with mix,
+dry, wet and individual return outputs. See the
+[mixing guide](AUDIO.md#auxiliary-channels) for routing and game loops.
+
 ## Desktop shortcuts
 
 | Keys | Action |

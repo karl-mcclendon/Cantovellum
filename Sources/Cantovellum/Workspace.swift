@@ -114,7 +114,16 @@ final class Workspace: ObservableObject {
     var stepChord = StepChord()
     var stepConnection: StepConnection?
     var stepInputFocused: () -> Bool = { false }
-    @Published var showInspector = true
+    @Published private var editorInspector = true
+    @Published private var mixerInspector = false
+    @Published var mixerAuxID: String?
+    var showInspector: Bool {
+        get { panel == .mixer ? mixerInspector : editorInspector }
+        set {
+            if panel == .mixer { mixerInspector = newValue }
+            else { editorInspector = newValue }
+        }
+    }
     @Published var showTimeline = false
     @Published var followPlayhead = true
 
@@ -255,6 +264,9 @@ final class Workspace: ObservableObject {
     }
 
     private func reconcileSelection() {
+        if let mixerAuxID, !score.auxes.contains(where: { $0.id == mixerAuxID }) {
+            self.mixerAuxID = nil
+        }
         if selectedTrack == nil { selectedTrackID = score.tracks.first?.id ?? "" }
         if !selectedNoteIDs.isEmpty {
             selectedNoteIDs.formIntersection(selectedTrack?.notes.map(\.id) ?? [])
@@ -313,6 +325,7 @@ final class Workspace: ObservableObject {
         }
         if !reload {
             deferUnrecognizedPlugins(in: next)
+            mixerAuxID = nil
             if soundEditor != nil { soundEditor = nil }
             if soundAssignment != nil { soundAssignment = nil }
             selectedTrackID = next.tracks.first?.id ?? ""

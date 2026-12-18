@@ -105,12 +105,13 @@ extension Workspace {
         open(url)
     }
 
-    private func destination(_ ext: String, title: String, name: String) -> URL? {
+    private func destination(_ ext: String, title: String, name: String, accessory: NSView? = nil) -> URL? {
         let panel = NSSavePanel()
         panel.title = title
         if let type = UTType(filenameExtension: ext) { panel.allowedContentTypes = [type] }
         panel.nameFieldStringValue = name.replacingOccurrences(of: "/", with: "-") + "." + ext
         panel.canCreateDirectories = true
+        panel.accessoryView = accessory
         panel.directoryURL = fileURL?.deletingLastPathComponent()
         guard panel.runModal() == .OK else { return nil }
         return panel.url
@@ -197,19 +198,26 @@ extension Workspace {
         }
     }
 
-    func export(_ format: ExportFormat, part: Track? = nil, loop: Bool = false) {
+    func exportAux(_ aux: AuxChannel) {
+        export(.wav, aux: aux)
+    }
+
+    func export(_ format: ExportFormat, part: Track? = nil, loop: Bool = false, aux: AuxChannel? = nil) {
         guard renderJob == nil else { return }
         guard commitEditing() else { return }
-        let name = part.map { "\(score.title) — \($0.name)" } ?? score.title
-        guard let url = destination(format.rawValue, title: format == .wav ? "Bounce Audio" : "Export Score", name: name)
-        else { return }
         let snapshot = score
+        let name = [snapshot.title, part?.name, aux?.name].compactMap { $0 }.joined(separator: " — ")
+        let options = format == .wav ? BounceOptions(snapshot, aux: aux, loop: loop) : nil
+        guard let url = destination(format.rawValue, title: format == .wav ? "Bounce Audio" : "Export Score",
+                                    name: name, accessory: options?.view)
+        else { return }
         renderJob = url.lastPathComponent
         Task {
             defer { renderJob = nil }
             do {
                 if format == .wav {
-                    let stats = try await Mixdown.render(snapshot, to: url, trackID: part?.id, loop: loop)
+                    let stats = try await Mixdown.render(snapshot, to: url, trackID: part?.id,
+                                                         loop: options?.cycle.state == .on, output: options?.output ?? .mix)
                     let peak = stats.peakDBFS.map { String(format: "%.1f dBFS", $0) } ?? "−∞ dBFS"
                     let clips = stats.clippedSamples == 1 ? "1 clipped sample" : "\(stats.clippedSamples.formatted()) clipped samples"
                     showNotice("Peak \(peak)   ·   \(clips)   ·   Exported \(url.lastPathComponent)")
@@ -218,8 +226,36 @@ extension Workspace {
                     showNotice("Exported \(url.lastPathComponent)")
                 }
             } catch {
-                report(error.localizedDescription)
+                if let issue = error as? PlaybackIssue, score == snapshot {
+                    playbackIssue = issue
+                } else {
+                    report((error as? PlaybackIssue)?.message(in: snapshot) ?? error.localizedDescription)
+                }
             }
         }
+    }
+}
+
+@MainActor
+private struct BounceOptions {
+    let view: NSStackView
+    let cycle = NSButton(checkboxWithTitle: "Cycle only", target: nil, action: nil)
+    private let buses = NSPopUpButton()
+    private let outputs: [MixOutput]
+    var output: MixOutput { outputs[buses.indexOfSelectedItem] }
+
+    init(_ score: Score, aux: AuxChannel?, loop: Bool) {
+        outputs = [.mix, .dry, .wet] + score.auxes.map { .aux($0.id) }
+        buses.addItems(withTitles: ["Full Mix", "Dry (Parts Only)", "Wet (Returns Only)"])
+        for (index, channel) in score.auxes.enumerated() {
+            buses.addItem(withTitle: "Aux \(index + 1) — \(channel.name)")
+        }
+        if let aux, let index = outputs.firstIndex(of: .aux(aux.id)) { buses.selectItem(at: index) }
+        buses.setAccessibilityLabel("Bounce output")
+        cycle.state = loop ? .on : .off
+        view = NSStackView(views: [NSTextField(labelWithString: "Output"), buses, cycle])
+        view.spacing = 12
+        view.edgeInsets = .init(top: 8, left: 12, bottom: 8, right: 12)
+        view.setFrameSize(view.fittingSize)
     }
 }

@@ -175,7 +175,8 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
 
         let edit = root.section("Edit")
         let textView = { NSApp?.keyWindow?.firstResponder as? NSTextView }
-        let canEdit = { textView() != nil || !w.selectedNoteIDs.isEmpty }
+        let canEditNotes = { w.panel != .mixer && !w.selectedNoteIDs.isEmpty }
+        let canEdit = { textView() != nil || canEditNotes() }
         let undoName = { w.editingSound ? nil : w.undoName }
         let redoName = { w.editingSound ? nil : w.redoName }
         edit.command("Undo", "z", textEditing: true, enabled: { textView()?.undoManager?.canUndo == true || undoName() != nil }) {
@@ -193,17 +194,17 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
             if let text = textView() { text.cut(nil) } else { copy(); w.deleteSelection() }
         }
         edit.command("Copy", "c", textEditing: true, enabled: canEdit, copy)
-        edit.command("Paste", "v", textEditing: true, enabled: { textView() != nil || w.canPaste }) {
+        edit.command("Paste", "v", textEditing: true, enabled: { textView() != nil || (w.panel != .mixer && w.canPaste) }) {
             if let text = textView() { text.paste(nil) } else { w.pasteNotes() }
         }
-        edit.command("Duplicate Notes", "d", enabled: { !w.selectedNoteIDs.isEmpty }) { w.duplicateSelection() }
+        edit.command("Duplicate Notes", "d", enabled: canEditNotes) { w.duplicateSelection() }
         edit.command("Delete", textEditing: true, enabled: canEdit) {
             if let text = textView() { text.deleteBackward(nil) } else { w.deleteSelection() }
         }
-        edit.command("Select All", "a", textEditing: true) {
+        edit.command("Select All", "a", textEditing: true, enabled: { textView() != nil || w.panel != .mixer }) {
             if let text = textView() { text.selectAll(nil) } else { w.selectedNoteIDs = Set(w.selectedTrack?.notes.map(\.id) ?? []) }
         }
-        edit.command("Deselect All", "a", [.command, .shift]) { w.selectedNoteIDs = [] }
+        edit.command("Deselect All", "a", [.command, .shift], enabled: canEditNotes) { w.selectedNoteIDs = [] }
         edit.addItem(.separator())
         edit.command("Add Part", "n", [.command, .option]) { w.addTrack() }
         edit.command("Remove Selected Part…", enabled: { w.selectedTrack != nil }) { w.requestTrackRemoval(w.selectedTrackID) }
@@ -225,7 +226,7 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
         play.command("Cycle", "l", checked: { w.score.loopEnabled }) { w.toggleLoop() }
         play.command("Play Intro Before Cycle", enabled: { w.canPlayIntro },
                      checked: { w.canPlayIntro && w.score.loopIntro }) { w.toggleLoopIntro() }
-        play.command("Cycle Selected Notes", "l", [.command, .shift], enabled: { !w.selectedNoteIDs.isEmpty }) { w.loopSelection() }
+        play.command("Cycle Selected Notes", "l", [.command, .shift], enabled: canEditNotes) { w.loopSelection() }
         play.command("Follow Playhead", "f", [.command, .shift], checked: { w.followPlayhead }) { w.followPlayhead.toggle() }
 
         let view = root.section("View")
@@ -294,6 +295,10 @@ final class EditorWindow: NSWindow {
         switch event.keyCode {
         case 49: if !event.isARepeat { w.togglePlayback() }
         case 36, 76: w.stop()
+        case _ where key == "c": w.toggleLoop()
+        case _ where key == "[": w.seek(to: w.playhead - w.score.ticksPerBar)
+        case _ where key == "]": w.seek(to: w.playhead + w.score.ticksPerBar)
+        case _ where w.panel == .mixer: super.sendEvent(event)
         case 51, 117: w.deleteSelection()
         case 53:
             if w.stepSource != .off { w.setStepSource(.off) }
@@ -310,9 +315,6 @@ final class EditorWindow: NSWindow {
             case "v": w.chooseTool(.pointer)
             case "n", "p": w.chooseTool(.pencil)
             case "e": w.chooseTool(.eraser)
-            case "c": w.toggleLoop()
-            case "[": w.seek(to: w.playhead - w.score.ticksPerBar)
-            case "]": w.seek(to: w.playhead + w.score.ticksPerBar)
             case ".": w.toggleDot()
             default: super.sendEvent(event)
             }

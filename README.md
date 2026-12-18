@@ -20,7 +20,8 @@ make package
 open dist/Cantovellum.app
 ```
 
-Run the locally signed app and CLI directly from `dist/`. The package has
+Run the locally signed app and CLI directly from `dist/`. Keep
+`Cantovellum_Orchestra.bundle` beside the CLI. The package has
 no external Swift dependencies. Built-in playback uses the macOS General
 MIDI bank. Agents and plug-ins are optional.
 
@@ -49,6 +50,14 @@ include three eight-bar loops and a four-minute orchestral piece.
 For chromatic step entry, press **⌘K**. Hold **A D G** together for a C
 major chord. Release all keys to advance by the chosen note duration.
 See the [editor guide](docs/GUI.md) for MIDI input and other shortcuts.
+
+## Mix an orchestra
+
+Open **Mixer** with **⌘3**. New scores start with one shared **Symphonic Hall**
+convolution return. Adjust each part's send dial or move the return fader
+for the whole ensemble. Use **Add Aux** for additional rooms or effects.
+The [mixing guide](docs/AUDIO.md#auxiliary-channels) covers the five
+bundled spaces, custom impulses, shared Audio Units and dry and wet stems.
 
 ## Reuse a sound
 
@@ -160,6 +169,7 @@ review the [source publication checklist](docs/PUBLISHING.md) and
 [release guide](docs/RELEASE.md).
 
 [Apache-2.0](LICENSE) covers the software and documentation.
+The [bundled room responses](Sources/Orchestra/Impulses/NOTICE.txt) use CC BY 4.0.
 [CC0-1.0](Examples/LICENSE.txt) covers the example compositions and the
 music in the built-in demo. Third-party instruments, samples and separate
 recordings fall outside those grants. See [Licensing](LICENSING.md).

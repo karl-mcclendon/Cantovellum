@@ -22,12 +22,29 @@ struct InspectorView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     PartInspector(track: track, index: index)
-                    NoteInspector(track: track, notes: workspace.selectedNotes)
-                        .id(workspace.selectedNoteIDs)
+                    if workspace.panel != .mixer {
+                        NoteInspector(track: track, notes: workspace.selectedNotes)
+                            .id(workspace.selectedNoteIDs)
+                    }
                     InspectorSection("Channel") {
-                        ChannelSlider(track: track, control: .volume)
-                        ChannelSlider(track: track, control: .pan)
-                        ChannelSlider(track: track, control: .reverb)
+                        if workspace.panel == .mixer {
+                            HStack {
+                                Text("Volume").foregroundStyle(.secondary)
+                                Spacer()
+                                DecibelField(label: "Volume in decibels", level: track.volume, limit: 1) {
+                                    workspace.adjust(.volume(track.id), to: $0)
+                                }
+                                .frame(width: 80)
+                            }
+                        } else {
+                            VolumeSlider(track: track)
+                        }
+                        PanDial(track: track)
+                    }
+                    if !workspace.score.auxes.isEmpty {
+                        InspectorSection("Sends") {
+                            ChannelSends(track: track)
+                        }
                     }
                     InspectorSection("Audio FX") {
                         InsertSlots(track: track)
@@ -74,7 +91,7 @@ private struct PartInspector: View {
     let index: Int
 
     var body: some View {
-        let color = Color.trackColor(index)
+        let color = workspace.panel == .mixer ? MixerFamily(track).color : Color.trackColor(index)
         VStack(spacing: 9) {
             HStack(spacing: 7) {
                 Text(String(format: "%02d", index + 1))
@@ -499,14 +516,17 @@ struct InspectorValue: View {
     let value: String
     var name = false
     var tint: Color?
+    var unboxed = false
     let change: (String) -> Void
+    @Environment(\.controlSize) private var controlSize
 
     var body: some View {
-        ValueField(label: label, value: value, name: name, tint: tint, change: change)
+        let compact = controlSize == .mini
+        ValueField(label: label, value: value, name: name, tint: tint, unboxed: unboxed, compact: compact, change: change)
             .frame(maxWidth: .infinity)
-            .padding(.horizontal, 4)
-            .frame(height: 23)
-            .background(Color.studioBase.opacity(name ? 0 : 0.94), in: RoundedRectangle(cornerRadius: 4))
+            .padding(.horizontal, unboxed ? 0 : 4)
+            .frame(height: unboxed ? (compact ? 14 : 17) : 23)
+            .background(Color.studioBase.opacity(name || unboxed ? 0 : 0.94), in: RoundedRectangle(cornerRadius: 4))
     }
 
     private struct ValueField: NSViewRepresentable {
@@ -514,28 +534,51 @@ struct InspectorValue: View {
         let value: String
         let name: Bool
         let tint: Color?
+        let unboxed: Bool
+        let compact: Bool
         let change: (String) -> Void
+
+        private var font: NSFont {
+            if name { return .systemFont(ofSize: 14, weight: .semibold) }
+            if unboxed { return .monospacedDigitSystemFont(ofSize: compact ? 11 : 13, weight: compact ? .medium : .semibold) }
+            return .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        }
 
         func makeNSView(context: Context) -> NSTextField {
             let field = NSTextField()
             field.delegate = context.coordinator
-            field.font = name ? .systemFont(ofSize: 14, weight: .semibold) : .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+            field.font = font
             field.isBordered = false
             field.drawsBackground = false
             field.placeholderString = "Mixed"
             field.usesSingleLineMode = true
             field.lineBreakMode = .byTruncatingTail
             field.alignment = name ? .left : .center
-            field.setAccessibilityLabel(label)
             field.setContentHuggingPriority(.defaultLow, for: .horizontal)
             field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             return field
         }
 
         func updateNSView(_ field: NSTextField, context: Context) {
+            let old = context.coordinator.parent
             context.coordinator.parent = self
+            field.setAccessibilityLabel(label)
+            field.isEnabled = context.environment.isEnabled
+            if field.currentEditor() == nil, field.stringValue != value || old.tint != tint || old.compact != compact {
+                display(in: field)
+            }
+        }
+
+        private func display(in field: NSTextField) {
+            field.font = font
             field.textColor = tint.map(NSColor.init) ?? .labelColor
-            if field.currentEditor() == nil, field.stringValue != value { field.stringValue = value }
+            field.stringValue = value
+            guard unboxed, value.hasSuffix(" dB") else { return }
+            let text = NSMutableAttributedString(attributedString: field.attributedStringValue)
+            text.addAttributes([.font: NSFont.systemFont(ofSize: compact ? 9 : 10, weight: .medium),
+                                .foregroundColor: NSColor(Color.mixerLabel)],
+                               range: NSRange(location: text.length - 2, length: 2))
+            field.attributedStringValue = text
         }
 
         func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -553,7 +596,7 @@ struct InspectorValue: View {
             func controlTextDidEndEditing(_ notification: Notification) {
                 guard let field = notification.object as? NSTextField else { return }
                 let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                field.stringValue = parent.value
+                parent.display(in: field)
                 guard text != parent.value else { return }
                 parent.change(text)
             }

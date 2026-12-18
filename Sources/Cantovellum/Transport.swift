@@ -439,7 +439,7 @@ private struct StatusStrip: View {
             } else if w.panel != .mixer && w.tool == .eraser {
                 Text("Erase").foregroundStyle(Color.studioAccent)
                 Text("Click a note to remove it. Esc returns to Select.")
-            } else if !w.selectedNoteIDs.isEmpty {
+            } else if w.panel != .mixer && !w.selectedNoteIDs.isEmpty {
                 Text("\(w.selectedNoteIDs.count) selected")
                 Text("Drag note to move    Drag blue handle to resize    ↑ ↓ Transpose    ⌫ Delete")
             } else if w.panel == .score {

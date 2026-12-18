@@ -183,7 +183,7 @@ struct InsertSlots: View {
             }
             Menu {
                 UnitChoices(choices: Catalog.effects, selected: nil) { plugin in
-                    workspace.editTrack(track.id, "Add Effect") { $0.effects.append(plugin) }
+                    workspace.editPluginTrack(track.id, "Add Effect") { $0.effects.append(plugin) }
                 }
             } label: {
                 Label("Add Effect", systemImage: "plus")

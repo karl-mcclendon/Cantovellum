@@ -1,4 +1,5 @@
 import Foundation
+import Orchestra
 import ScoreCore
 
 private extension Failure {
@@ -43,7 +44,7 @@ extension Dictionary where Key == String, Value == Any {
         return value
     }
 
-    func note(in score: Score, updating source: Note? = nil, relative: Bool = false) throws -> Note {
+    func note(in score: Score, updating source: Note? = nil, relative: Bool = false, sound: SoundPreset? = nil) throws -> Note {
         var note = source ?? Note(id: self["id"] as? String ?? UUID().uuidString)
         if let pitch = self["pitch"] as? String {
             guard let value = Pitch.parse(pitch) else { throw Failure("Invalid pitch \(pitch)").located(at: "pitch") }
@@ -62,6 +63,15 @@ extension Dictionary where Key == String, Value == Any {
             note.marks = marks.compactMap(Articulation.init(rawValue:))
         } else if let name = self["articulation"] as? String, let style = Articulation(rawValue: name) {
             note.marks = [style]
+        }
+        if let technique = self["playbackTechnique"] as? String {
+            guard let item = sound?.playableTechnique(id: technique) else {
+                throw Failure("Unknown or unavailable technique \(technique). Choose a playable ID from this track’s sound.techniques in playback analysis.")
+                    .located(at: "playbackTechnique")
+            }
+            note.setPlaybackTechnique(item)
+        } else if self["playbackTechnique"] is NSNull {
+            note.setPlaybackTechnique(nil)
         }
         if let value = self["slurStart"] as? Bool { note.slurStart = value }
         if let value = self["slurEnd"] as? Bool { note.slurEnd = value }
@@ -83,10 +93,10 @@ extension Dictionary where Key == String, Value == Any {
         return note
     }
 
-    func notes(in score: Score, relative: Bool = false) throws -> [Note] {
+    func notes(in score: Score, relative: Bool = false, sound: SoundPreset? = nil) throws -> [Note] {
         let entries: [JSON] = try required("notes")
         return try entries.enumerated().map { index, entry in
-            do { return try entry.note(in: score, relative: relative) }
+            do { return try entry.note(in: score, relative: relative, sound: sound) }
             catch let failure as Failure { throw failure.located(at: "notes[\(index)]") }
         }
     }
@@ -131,10 +141,10 @@ extension Dictionary where Key == String, Value == Any {
                                           revision: self["soundRevision"] as? Int)
         } else if self["instrument"] == nil, source == nil || changed {
             let preset = try sounds.resolve("default", program: specified ?? 0)
-            if preset.revision > 0 { selected = preset }
+            if preset.revision > 0 || preset.isDrumKit { selected = preset }
         }
         let program = specified ?? selected?.program ?? 0
-        let instrument = Instrument.lookup(program)
+        let instrument = selected?.writtenInstrument ?? Instrument.lookup(program)
         var track = source ?? Track(id: self["id"] as? String ?? UUID().uuidString,
                                     name: instrument.name, clef: instrument.clef)
         track.program = program
@@ -178,22 +188,29 @@ extension Dictionary where Key == String, Value == Any {
 
 struct Editor {
     var score: Score
+    private(set) var warnings: [JSON] = []
+    private var assignedOverrides = Set<String>()
+    private var removedTechniques: [String: [String: RemovedTechnique]] = [:]
+    private var restoredMappings: [String: [Articulation: ArticulationMapping]] = [:]
     private var generated = 0
     private let sounds: SoundLookup
+    private let loadImpulse: (String) throws -> CustomImpulse
 
-    init(_ score: Score, libraryURL: URL) {
+    init(_ score: Score, libraryURL: URL, loadImpulse: @escaping (String) throws -> CustomImpulse) {
         self.score = score
         sounds = SoundLookup(url: libraryURL)
+        self.loadImpulse = loadImpulse
     }
 
     mutating func apply(_ operations: [JSON]) throws -> [JSON] {
+        let original = score
         var results: [JSON] = []
         var mapped = [String: [Int]]()
         for (index, operation) in operations.enumerated() {
             do {
                 let name: String = try operation.required("op")
                 var result = try execute(name, operation)
-                if name == "sound.map", let id = operation["track"] as? String {
+                if name.hasPrefix("sound.map") || name.hasPrefix("sound.technique."), let id = operation["track"] as? String {
                     mapped[id, default: []].append(index)
                 }
                 result["op"] = name
@@ -208,6 +225,22 @@ struct Editor {
         }
         for track in score.tracks {
             guard let indices = mapped[track.id] else { continue }
+            if let restored = restoredMappings[track.id] {
+                let preset = track.currentSound
+                let marks = Articulation.allCases.filter { mark in
+                    guard let saved = restored[mark] else { return false }
+                    let row = preset.mapping(for: mark)
+                    return row.technique == saved.technique && row.trigger.selects(saved.trigger)
+                }
+                do { try preset.validateRestoredMappings(marks) }
+                catch {
+                    throw Failure("\(error.localizedDescription) Use sound.technique.reset before sound.map.reset in the same edit.",
+                                  details: ["track": track.id, "operationIndices": indices])
+                }
+            }
+            if let removed = removedTechniques[track.id] {
+                try track.checkRemovedTechniques(removed, in: score)
+            }
             do { try track.currentSound.validate() }
             catch {
                 throw Failure("Invalid final sound map for \(track.name). \(error.localizedDescription)",
@@ -215,6 +248,20 @@ struct Editor {
             }
         }
         try score.validate()
+        for track in score.tracks {
+            let issues = track.overrideIssues(in: score)
+            if issues.contains(where: { $0.controllingNoteID != nil }) {
+                let prior = original.tracks.first { $0.id == track.id }?.articulationControllerIDs
+                for issue in issues {
+                    if let controller = issue.controllingNoteID,
+                       assignedOverrides.contains(issue.noteID) || prior?[issue.noteID] != controller {
+                        throw issue.failure
+                    }
+                }
+            }
+            warnings.append(contentsOf: issues.map { $0.failure.diagnostic })
+        }
+        if let conflict = score.newPlaybackIssues(comparedTo: original).first { throw conflict.failure(in: score) }
         return results
     }
 
@@ -246,10 +293,12 @@ struct Editor {
             if data["start"] != nil { score.loopStart = try data.position("start", in: score) }
             if data["end"] != nil { score.loopEnd = try data.position("end", in: score) }
             if let enabled = data["enabled"] as? Bool { score.loopEnabled = enabled }
-            return ["start": score.loopStart, "end": score.loopEnd, "enabled": score.loopEnabled]
+            if let intro = data["intro"] as? Bool { score.loopIntro = intro }
+            return score.loopSummary
         case "track.add":
-            let track = try data.track(sounds: sounds)
+            var track = try data.track(sounds: sounds)
             guard !score.tracks.contains(where: { $0.id == track.id }) else { throw Failure("Duplicate track \(track.id)") }
+            track.restrictSends(to: score.auxes)
             score.tracks.append(track)
             return track.partSummary
         case "track.set", "track.remove", "track.move":
@@ -269,12 +318,45 @@ struct Editor {
                 score.tracks.insert(track, at: destination)
             }
             return ["id": track.id]
-        case "sound.map", "sound.apply", "sound.template":
+        case "aux.add", "aux.set", "aux.move", "aux.remove":
+            return try editAux(name, data)
+        case "send.set":
             let index = try trackIndex(data, key: "track")
-            return try score.tracks[index].editSound(name, data, sounds: sounds)
+            let id: String = try data.required("aux")
+            guard score.auxes.contains(where: { $0.id == id }) else {
+                throw Failure("Unknown aux channel \(id)", code: "not_found")
+            }
+            guard let level = data.number("level") else { throw Failure("Invalid send level") }
+            score.tracks[index].setSend(level, to: id)
+            return ["track": score.tracks[index].id, "aux": id, "level": level]
+        case "sound.map", "sound.map.reset", "sound.apply", "sound.template", "sound.technique.set",
+             "sound.technique.remove", "sound.technique.reset":
+            let index = try trackIndex(data, key: "track")
+            let removing = name == "sound.technique.remove" || name == "sound.technique.reset"
+            let prior = removing ? score.tracks[index].currentSound : nil
+            let resetting = name == "sound.map.reset" ? score.tracks[index].currentSound : nil
+            let result = try score.tracks[index].editSound(name, data, sounds: sounds)
+            if let resetting, let marks = resetting.localMarks {
+                let track = score.tracks[index]
+                let preset = track.currentSound
+                for mark in marks where resetting.mapping(for: mark) != preset.mapping(for: mark) {
+                    restoredMappings[track.id, default: [:]][mark] = preset.mapping(for: mark)
+                }
+            }
+            if let prior {
+                let track = score.tracks[index]
+                let remaining = Set(track.currentSound.techniques.map(\.id))
+                for item in prior.techniques where !remaining.contains(item.id) {
+                    removedTechniques[track.id, default: [:]][item.id] = RemovedTechnique(
+                        item: item, soundID: prior.id, automaticMark: prior.automaticMark(for: item))
+                }
+            }
+            return result
         case "note.add", "notes.add":
             let index = try trackIndex(data, key: "track")
-            let notes = try name == "notes.add" ? data.notes(in: score) : [data.note(in: score)]
+            let sound = score.tracks[index].currentSound
+            let notes = try name == "notes.add" ? data.notes(in: score, sound: sound) : [data.note(in: score, sound: sound)]
+            for note in notes where note.playbackTechnique != nil { assignedOverrides.insert(note.id) }
             score.tracks[index].notes.append(contentsOf: notes)
             return ["ids": notes.map(\.id)]
         case "note.set", "note.remove":
@@ -284,7 +366,9 @@ struct Editor {
                 throw Failure("Unknown note \(id) on track \(score.tracks[index].id)", code: "not_found")
             }
             if name == "note.set" {
-                score.tracks[index].notes[n] = try data.note(in: score, updating: score.tracks[index].notes[n])
+                if data["playbackTechnique"] is String { assignedOverrides.insert(id) }
+                score.tracks[index].notes[n] = try data.note(in: score, updating: score.tracks[index].notes[n],
+                                                            sound: score.tracks[index].currentSound)
             } else {
                 score.tracks[index].notes.remove(at: n)
             }
@@ -319,6 +403,51 @@ struct Editor {
         default:
             throw Failure("Unknown operation \(name)")
         }
+    }
+
+    private mutating func editAux(_ operation: String, _ data: JSON) throws -> JSON {
+        let id = data["id"] as? String ?? UUID().uuidString
+        let space = (data["space"] as? String).flatMap(ReverbSpace.init(rawValue:))
+        if operation == "aux.add" {
+            guard score.auxes.count < AuxChannel.limit else {
+                throw Failure("A score supports up to \(AuxChannel.limit) aux channels.")
+            }
+            guard !score.auxes.contains(where: { $0.id == id }) else { throw Failure("Duplicate aux channel \(id)") }
+            score.auxes.append(try AuxChannel(id: id, name: data.required("name"), space: space))
+        }
+        guard let index = score.auxes.firstIndex(where: { $0.id == id }) else {
+            throw Failure("Unknown aux channel \(id)", code: "not_found")
+        }
+        var aux = score.auxes[index]
+        if operation == "aux.remove" {
+            score.removeAux(id: id)
+            return ["id": id, "name": aux.name, "removedInserts": aux.effects.count]
+        }
+        if operation == "aux.move" {
+            let destination: Int = try data.required("index")
+            guard score.auxes.indices.contains(destination) else { throw Failure("Aux index outside score") }
+            score.auxes.remove(at: index)
+            score.auxes.insert(aux, at: destination)
+            return ["id": id, "index": destination]
+        }
+        if let name = data["name"] as? String { aux.name = name }
+        if let file = data["impulse"] as? String {
+            guard data["space"] == nil else { throw Failure("Choose either impulse or space.") }
+            aux.space = .custom
+            aux.customImpulse = try loadImpulse(file)
+        } else if data["space"] != nil {
+            aux.space = space
+        }
+        if let value = data.number("preDelay") { aux.preDelay = value }
+        if let value = data.number("decay") { aux.decay = value }
+        if let value = data.number("lowCut") { aux.lowCut = value }
+        if let value = data.number("highCut") { aux.highCut = value }
+        if let value = data.number("volume") { aux.volume = value }
+        if let value = data["mute"] as? Bool { aux.mute = value }
+        if let value = data["solo"] as? Bool { aux.solo = value }
+        if let effects = data["effects"] as? [JSON] { aux.effects = try effects.map { try $0.plugin(instrument: false) } }
+        score.auxes[index] = aux
+        return aux.summary
     }
 
     private mutating func reserve(_ count: Int) throws {

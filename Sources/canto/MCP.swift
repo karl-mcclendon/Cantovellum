@@ -41,11 +41,16 @@ enum MCP {
                         "canto_edit and pass id as projectId together with revision. " +
                         "Reconcile conflicts against a fresh read. Use dryRun to preview. " +
                         "List choices with canto_sounds by program. Use sound.apply in canto_edit with track and sound IDs. " +
+                        "Use canto_schema with command markings for written IDs. Set articulation or marks on notes. " +
+                        "Use canto_analyze with playback for sound.techniques. Override notes with playbackTechnique by ID, " +
+                        "or set it to null to follow written marks. Use the first note of each tie and a shared ID for a chord. " +
+                        "Map a mark with sound.map and techniqueId. Restore one or all rules with sound.map.reset. " +
                         "Save a part's sound with canto_sound_save using file, track, revision and name. " +
                         (sharedSounds ? "The sound library is shared with the Mac app and CLI. Saved sounds are reusable there. " +
                             "Changing a default affects future parts across projects. " :
                             "The sound library is isolated to this server's root directory. ") +
-                        "Applying a sound copies its preset into the score. Use compact reads and omit full previews to exclude preset bytes."
+                        "Use send.set for post-fader sends, aux.set for returns and bus on canto_render for stems. " +
+                        "Applying a sound copies its preset into the score. Use compact reads and omit full previews to exclude preset bytes and impulse samples."
                 ]
             case "ping": result = [:]
             case "tools/list" where initialized:

@@ -7,10 +7,13 @@
 
 A `.canto` file is UTF-8 JSON. Opening it leaves the file untouched.
 `ScoreStore.save` retains schema 1 until a project contains a pinned sound,
-explicit pitch spelling, multiple marks, a direction, a slur endpoint or an
-explicit tie. Saving any of these promotes the file to schema 2. This also
-applies to notes in phrase templates. Subsequent saves retain schema 2.
-Older releases reject these files, preventing loss of the new fields.
+playback articulation, explicit pitch spelling, multiple marks, a direction,
+a slur endpoint or an explicit tie. Saving these promotes the file to
+schema 2. This applies to notes in phrase templates as well. Subsequent
+saves retain schema 2.
+Schema 1 readers reject these files. Older schema 2 readers may drop
+playback articulations and custom lists on save. Readers predating aux
+channels can discard the extra sends, return settings and embedded impulses.
 
 The project model values conform to `Codable`,
 `Equatable` and `Sendable`. Score, Track, Note and Motif also conform to
@@ -20,21 +23,29 @@ The project model values conform to `Codable`,
 Score(schemaVersion: Int = 1, id: String = UUID().uuidString, revision: Int = 0,
       title: String = "Untitled", tempo: Double = 100, numerator: Int = 4,
       denominator: Int = 4, key: Int = 0, mode: Tonality = .major,
-      bars: Int = 16, tracks: [Track] = [], markers: [Marker] = [],
+      bars: Int = 16, tracks: [Track] = [], auxes: [AuxChannel] = AuxChannel.defaults,
+      markers: [Marker] = [],
       motifs: [Motif] = [],
-      loopStart: Int = 0, loopEnd: Int? = nil, loopEnabled: Bool = false)
+      loopStart: Int = 0, loopEnd: Int? = nil, loopEnabled: Bool = false,
+      loopIntro: Bool = false)
 
 Track(id: String = UUID().uuidString, name: String = "Piano", program: Int = 0,
       clef: Clef = .treble, volume: Double = 0.8, pan: Double = 0,
       mute: Bool = false, solo: Bool = false, reverb: Double = 0.2,
       notes: [Note] = [], controls: [Control] = [],
-      instrument: Plugin? = nil, effects: [Plugin] = [])
+      instrument: Plugin? = nil, effects: [Plugin] = [],
+      sends: [String: Double]? = nil)
+
+AuxChannel(id: String = UUID().uuidString, name: String, space: ReverbSpace? = nil,
+           volume: Double = 1)
+CustomImpulse(name: String, samples: Data, channels: Int)
 
 Note(id: String = UUID().uuidString, pitch: Int = 60, start: Int = 0,
      duration: Int = 480, velocity: Int = 88,
      articulation: Articulation = .normal, spelling: String? = nil,
      slurStart: Bool = false, slurEnd: Bool = false,
-     tieToNext: Bool = false, direction: PlayingDirection? = nil)
+     tieToNext: Bool = false, direction: PlayingDirection? = nil,
+     playbackTechnique: String? = nil)
 
 Control(tick: Int = 0, number: Int = 11, value: Int = 100)
 Marker(tick: Int = 0, name: String = "Marker")
@@ -50,10 +61,11 @@ Plugin(type: String = "aumu", subtype: String = "samp",
 | Timing | `Score.ppq` is 480. Tick zero starts bar 1. `ticksPerBar` is 1920 × numerator ÷ denominator. `lengthTicks` is bars × ticksPerBar. |
 | Meter and tempo | One meter and tempo. Numerator 1–32, denominator a power of two from 1–64, tempo 20–400 quarter notes per minute. Length 1–10,000 bars. |
 | Bounds | Notes have positive duration and must fit within the score. Controllers precede the end tick. Markers may sit at the end tick. A cycle has positive length and excludes its end tick. An omitted initializer end defaults to the score length. |
+| Cycle | With `loopEnabled` and `loopIntro` true, playback from before the cycle plays the intro once and repeats only the cycle. An absent `loopIntro` defaults to false. |
 | Key | Signed fifths from −7 to 7. `Tonality` is `major` or `minor`. Absent or null `mode` decodes as major. Saving writes the mode. |
 | IDs | Nonblank. Track IDs are unique per score. All parts share a note ID namespace. Template IDs are unique per score. Each template has its own note ID namespace. |
 | MIDI | Pitch, GM program, controller number and value are 0–127. Velocity is 1–127. |
-| Mix | Volume and reverb range from 0 to 1. Pan ranges from −1 to 1. Track order determines staff order. |
+| Mix | Track volume and sends range from 0 to 1. Pan ranges from −1 to 1. Aux volume ranges from 0 to 2. Track order determines staff order. |
 | Audio Units | Component codes contain four printable ASCII bytes, including spaces. JSON encodes optional state as Base64. Use [trusted components](Plugins.md). |
 | Clefs | `treble`, `bass`, `alto`, `tenor` |
 | Articulations | `normal`, `legato`, `staccato`, `tenuto`, `accent`, `marcato`, `pizzicato`, `tremolo` |
@@ -65,12 +77,39 @@ part and defaults to 16 bars. `Score.demo()` returns the orchestral demo.
 
 `score.newFromEnsemble(title:)` returns a fresh score at revision 0.
 The title defaults to `Untitled`. It keeps track order, IDs, clefs, patches,
-effects, gain, pan, sends, tempo, meter, key, mode and bar count. It clears
+effects, gain, pan, sends, auxes, tempo, meter, key, mode and bar count. It clears
 notes, controllers, markers and phrase templates, resets mute and solo, and
 disables cycling with the range set to the full score.
 
 The app exposes this as **New Score with Current Ensemble**. The CLI uses
 `canto new next.canto --template source.canto` and saves at revision 1.
+
+## Aux channels
+
+`Score.auxes` holds up to eight ordered returns. `AuxChannel.defaults`
+contains one Symphonic Hall return with ID `hall`, space `.symphonic`
+and gain 0.4. New parts send 0.2 to it. Added returns start at unity.
+A track initialized with `reverb: 0` starts dry.
+Passing `sends` replaces the default send. Use `track.send(to:)` and
+`track.setSend(_:to:)` with an aux ID and a linear gain. Renaming and
+reordering preserve routing. `score.removeAux(id:)` clears the associated
+sends. The Audio Unit host reserves track ID `aux:ID` for each return.
+
+JSON keeps the send to ID `hall` in `reverb` and additional sends in `sends`
+by ID. Scores with no `auxes` field load Symphonic Hall with the saved
+`reverb` levels. An explicit `auxes` array, including an empty array, is preserved.
+
+Set `space` to `.chamber`, `.stage`, `.symphonic`, `.hall` or `.grand`.
+Use `nil` for effects only. Pre-delay is 0–250 ms, decay is a 0.25–2
+multiplier, low cut is 20–2000 Hz and high cut is 2000–20000 Hz. Each
+return also holds `volume`, `mute`, `solo` and ordered Audio Unit `effects`.
+
+For a custom space set `space = .custom` and assign `customImpulse`. Changing
+to another space clears the embedded audio. `ImpulseLoader.load(_:)` in
+`Orchestra` converts a local WAV or AIFF file to 48 kHz interleaved Float32
+samples, stored as Base64 in the project. Each impulse lasts up to 12 seconds
+with one, two or four channels. True stereo uses LL, LR, RL, RR in source-first
+order. Loading the project requires no access to the original file.
 
 ## Pitch and spelling
 
@@ -103,6 +142,10 @@ Set `note.marks` to an array such as `[.staccato, .accent]`. An empty array
 means ordinary playing. The first mark occupies the legacy `articulation`
 field and any others use `additionalMarks`. Changing the primary articulation
 directly to a different value clears the other marks.
+
+`note.playbackTechnique` optionally selects a `PatchTechnique.id` from
+`track.currentSound.techniques` without changing the marks. A missing ID
+or `nil` follows the written marks. See [playback rules](AUDIO.md).
 
 `track.performanceNotes` derives the ordered attacks without editing the score.
 
@@ -152,6 +195,18 @@ Use `CANTOVELLUM_SOUND_LIBRARY` or `SoundLibrary.load(from:)` to select a
 different file. Loading a missing file returns an empty library. Invalid
 files and symbolic links fail. The file size limit is 256 MiB. UTF-8 limits
 are 128 bytes per ID, 512 per sound or technique name and 1,024 per patch.
+
+### Patch articulations
+
+`SoundPreset.techniques` lists each articulation’s `id`, `name` and
+`trigger`. It reads supported BBCSO patch state or derives entries from
+the sound’s mappings. Existing scores and libraries need no conversion.
+`upsertTechnique(_:)` and `removeTechnique(id:)` save the edited list in
+`customTechniques` with up to 256 entries. `revertTechniques()` restores
+automatic detection and preserves the current mappings.
+
+`assignTechnique(_:to:)` links a technique to a written mark. Reassign
+linked marks or call `removeMapping(for:)` before removing a technique.
 
 ### Playback mappings
 

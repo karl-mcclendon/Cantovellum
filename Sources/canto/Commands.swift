@@ -39,8 +39,8 @@ extension Canto {
 
     private static func perform(_ command: Command, _ arguments: JSON, root: URL?, trustPlugins: Bool,
                                 libraryURL: URL) async throws -> JSON {
-        func path(_ key: String) throws -> URL {
-            guard let raw = arguments[key] as? String, !raw.utf8.contains(0) else { throw Failure("Invalid \(key)") }
+        func path(_ key: String, value: String? = nil) throws -> URL {
+            guard let raw = value ?? (arguments[key] as? String), !raw.utf8.contains(0) else { throw Failure("Invalid \(key)") }
             guard let root else { return URL(fileURLWithPath: raw) }
             guard !raw.hasPrefix("."), !raw.contains("/") else {
                 throw Failure("MCP requires a file name directly inside its root directory")
@@ -57,7 +57,7 @@ extension Canto {
         func metadata(_ score: Score) -> JSON {
             ["id": score.id, "revision": score.revision, "title": score.title, "bars": score.bars,
              "key": score.key, "mode": score.mode.rawValue, "meter": "\(score.numerator)/\(score.denominator)",
-             "ticksPerBar": score.ticksPerBar, "tracks": score.tracks.map(\.partSummary)]
+             "ticksPerBar": score.ticksPerBar, "tracks": score.tracks.map(\.partSummary), "auxes": score.auxes.map(\.summary)]
         }
         let name = command.name
         switch name {
@@ -127,7 +127,10 @@ extension Canto {
         let score = try ScoreStore.load(url)
         switch name {
         case "validate":
-            return metadata(score)
+            if let conflict = score.playbackIssues.first { throw conflict.failure(in: score) }
+            var result = metadata(score)
+            result["warnings"] = score.tracks.flatMap { $0.overrideIssues(in: score).map { $0.failure.diagnostic } }
+            return result
         case "read", "analyze":
             let selection = try Selection(score, arguments: arguments)
             var result: JSON
@@ -163,14 +166,16 @@ extension Canto {
                 return try saveSound(arguments, score: score, url: libraryURL)
             }
             let operations: [JSON] = try arguments.required("operations")
-            var editor = Editor(score, libraryURL: libraryURL)
+            var editor = Editor(score, libraryURL: libraryURL) { file in
+                try ImpulseLoader.load(path("impulse", value: file))
+            }
             let results = try editor.apply(operations)
             let full = arguments["full"] as? Bool == true
             if arguments["dryRun"] as? Bool == true {
                 let preview = full ? try document(editor.score) : try editor.preview(from: score)
                 return ["id": score.id, "revision": revision, "dryRun": true, "full": full, "resultCount": results.count,
                         "results": full ? results : compact(results),
-                        "preview": preview]
+                        "preview": preview, "warnings": editor.warnings]
             }
             let saved: Score
             do {
@@ -179,12 +184,27 @@ extension Canto {
                 if expectedID != nil, let current = try? ScoreStore.load(url) { try checkIdentity(current) }
                 throw error
             }
-            var result: JSON = ["id": saved.id, "revision": saved.revision, "dryRun": false, "results": results]
+            var result: JSON = ["id": saved.id, "revision": saved.revision, "dryRun": false,
+                                "results": results, "warnings": editor.warnings]
             if full { result["score"] = try document(saved) }
             return result
         case "render", "export":
             let output = try path("output")
             let builtin = arguments["builtin"] as? Bool == true
+            let bus = arguments["bus"] as? String ?? "mix"
+            let mixOutput: MixOutput
+            switch bus {
+            case "mix": mixOutput = .mix
+            case "dry": mixOutput = .dry
+            case "wet": mixOutput = .wet
+            default:
+                guard bus.hasPrefix("aux:") else { throw Failure("Use mix, dry, wet or aux:ID for bus.") }
+                let id = String(bus.dropFirst(4))
+                guard score.auxes.contains(where: { $0.id == id }) else {
+                    throw Failure("Unknown aux channel \(id)", code: "not_found")
+                }
+                mixOutput = .aux(id)
+            }
             if name == "export" {
                 try checkFormat(output)
             } else {
@@ -193,16 +213,28 @@ extension Canto {
                     throw Failure("Unknown track \(id)", code: "not_found")
                 }
                 guard !builtin || !trustPlugins else { throw Failure("Choose either --builtin or --trust-plugins.") }
-                if !builtin, !trustPlugins, score.tracks.contains(where: { $0.instrument != nil || !$0.effects.isEmpty }) {
+                if !builtin, !trustPlugins, score.tracks.contains(where: { $0.instrument != nil || !$0.effects.isEmpty }) ||
+                    score.auxes.contains(where: { !$0.effects.isEmpty }) {
                     throw Failure("Use builtin for a preview without Audio Units, or --trust-plugins in the shell for trusted components.", code: "trust_required")
                 }
             }
             var renderScore = score
             if builtin {
+                for (index, aux) in score.auxes.enumerated() {
+                    if aux.space == nil, aux.effects.contains(where: { !$0.bypass }) {
+                        renderScore.auxes[index].volume = 0
+                    }
+                    renderScore.auxes[index].effects = []
+                }
                 for index in renderScore.tracks.indices {
-                    let program = renderScore.tracks[index].program
-                    try renderScore.tracks[index].applySound(.builtIn(program: program))
-                    renderScore.tracks[index].effects = []
+                    var part = renderScore.tracks[index]
+                    if let kit = part.drumKitPreview {
+                        part = kit
+                    } else {
+                        try part.applySound(part.currentSound.isDrumKit ? .drumKit : .builtIn(program: part.program))
+                    }
+                    part.effects = []
+                    renderScore.tracks[index] = part
                 }
             }
             var loop = arguments["loop"] as? Bool == true
@@ -218,13 +250,18 @@ extension Canto {
                 if name == "export" {
                     try InterchangeIO.write(score, to: temporary)
                 } else {
-                    stats = try await Mixdown.render(renderScore, to: temporary,
-                                                     trackID: arguments["track"] as? String, loop: loop)
+                    do {
+                        stats = try await Mixdown.render(renderScore, to: temporary,
+                                                         trackID: arguments["track"] as? String, loop: loop, output: mixOutput)
+                    } catch let issue as PlaybackIssue {
+                        throw issue.failure(in: renderScore)
+                    }
                 }
             }
             var result: JSON = ["revision": score.revision, "output": arguments["output"] as Any]
             if let stats {
                 result["builtin"] = builtin
+                result["bus"] = bus
                 result["start"] = loop ? renderScore.loopStart : 0
                 result["end"] = loop ? renderScore.loopEnd : score.lengthTicks
                 result["duration"] = stats.duration

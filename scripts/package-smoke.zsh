@@ -63,6 +63,14 @@ old=$(stat -f %i dist/Cantovellum.app/Contents)
 touch dist/Examples/keep.canto dist/keep.wav dist/Cantovellum.app/.DS_Store
 ./scripts/package.zsh "$bin" release
 verify_signed_package dist local.cantovellum.studio
+export CANTOVELLUM_SOUND_LIBRARY="$work/sounds.json"
+dist/canto demo sample.canto >/dev/null
+dist/canto render sample.canto wet.wav --bars 1 --bus wet | jq -e '.samplePeak > 0' >/dev/null
+mkdir standalone
+cp dist/canto standalone/
+if standalone/canto render sample.canto missing.wav --bars 1 --bus wet 2>missing.json; then exit 1; fi
+jq -e '.error.message | contains("impulse response")' missing.json >/dev/null
+[[ ! -e missing.wav ]]
 [[ $appID == $(stat -f %i dist/Cantovellum.app) ]]
 [[ -z $(find .build -name '*.app' -print -quit) ]]
 previous=(.build/package.*/previous/Cantovellum.contents)

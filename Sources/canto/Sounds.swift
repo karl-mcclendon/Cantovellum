@@ -18,7 +18,7 @@ final class SoundLookup {
         if !idOnly, Self.isSpecial(name) {
             guard let program else { throw Failure("Provide program when choosing \(name), e.g. Flute.") }
             choice = name.lowercased() == "builtin" ? .builtIn(program: program) : try library.defaultSound(for: program)
-        } else if !idOnly, let builtIn = Instrument.all.lazy.map({ SoundPreset.builtIn(program: $0.program) })
+        } else if !idOnly, let builtIn = Instrument.all.lazy.flatMap({ SoundPreset.builtIns(for: $0.program) })
                     .first(where: { $0.id == name || $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
             choice = builtIn
         } else if let exact = try library.sounds.first(where: { $0.id == name }) {
@@ -45,11 +45,34 @@ final class SoundLookup {
 }
 
 extension SoundPreset {
+    private func techniqueDetails() throws -> [JSON] {
+        let items = techniques
+        guard !items.isEmpty else { return [] }
+        var links = [String: [String]]()
+        for mark in Articulation.allCases {
+            let row = mapping(for: mark)
+            if let technique = items.first(where: { $0.matches(row) }) {
+                links[technique.id, default: []].append(mark.rawValue)
+            }
+        }
+        let reset = techniqueReset.trigger
+        return try items.map { item in
+            var result: JSON = ["id": item.id, "name": item.name, "trigger": try jsonObject(item.trigger),
+                                "playable": canPlay(item.trigger, reset: reset), "written": links[item.id] ?? []]
+            result["suggestedMark"] = item.suggestedMark?.rawValue
+            if hasPercussionRanges, let playable = percussionPitches(for: item.trigger) {
+                result["playablePitches"] = playable.sorted()
+            }
+            return result
+        }
+    }
+
     var summary: JSON {
         var result: JSON = ["id": id, "name": name, "revision": revision, "program": program,
-                            "writtenInstrument": Instrument.lookup(program).name,
+                            "writtenInstrument": writtenInstrument.name,
                             "source": instrument?.name ?? "General MIDI"]
-        result["scope"] = self == .builtIn(program: program) ? "builtin" : (revision == 0 ? "local" : "pinned")
+        result["scope"] = Self.builtIns(for: program).contains(self) ? "builtin" : (revision == 0 ? "local" : "pinned")
+        if isDrumKit { result["percussionBank"] = true }
         if let localMarks, !localMarks.isEmpty { result["localMarks"] = localMarks.map(\.rawValue) }
         if localPatch == true { result["localPatch"] = true }
         if !patch.isEmpty { result["patch"] = patch }
@@ -60,12 +83,17 @@ extension SoundPreset {
         return result
     }
 
-    func playbackDetails(using lookup: SoundLookup) throws -> JSON {
+    func playbackDetails(using lookup: SoundLookup, plan: [NotePlayback]) throws -> JSON {
         var result = summary
+        result["techniques"] = try techniqueDetails()
+        result["firstFreeKeyswitch"] = firstFreeKeyswitch
+        result["hasCustomTechniques"] = hasCustomTechniques
+        result["canRevertTechniques"] = canRevertTechniques
         if revision > 0 {
             if let library = try? lookup.library {
                 if let latest = library.sounds.first(where: { $0.id == id && $0.program == program }) {
                     result["libraryRevision"] = latest.revision
+                    result["techniquesChanged"] = latest.techniques != techniques
                     result["changedMappings"] = Articulation.allCases.filter {
                         latest.mapping(for: $0) != mapping(for: $0)
                     }.map(\.rawValue)
@@ -81,10 +109,18 @@ extension SoundPreset {
                 result["libraryStatus"] = "unavailable"
             }
         }
-        result["mappings"] = try Articulation.allCases.map { mark -> JSON in
+        let configured = Set(mappings.map(\.written))
+        var used = Set<Articulation>()
+        for note in plan {
+            used.formUnion(note.marks)
+            for row in note.mappings { used.insert(row.written) }
+        }
+        result["mappings"] = try Articulation.allCases.compactMap { mark -> JSON? in
             let saved = mapping(for: mark)
+            let automatic = !configured.contains(mark) && saved.trigger.sendsMIDI
+            guard mark.isLegacy || automatic || configured.contains(mark) || used.contains(mark) else { return nil }
             let effective = effectiveMapping(for: mark)
-            return ["written": mark.rawValue, "configured": try jsonObject(saved),
+            return ["written": mark.rawValue, "automatic": automatic, "configured": try jsonObject(saved),
                     "effective": try jsonObject(effective), "substituted": effective != saved]
         }
         return result
@@ -95,6 +131,15 @@ extension SoundPreset {
         if revision > 0 { result["scope"] = "library" }
         result["default"] = library.defaultSound(for: program).id == id
         if detailed {
+            if isDrumKit || isBBCDrumKit {
+                let hits = auditionRange(for: techniques.first { $0.name == "Hits" }).hitNames
+                result["drumHits"] = hits.sorted { $0.key < $1.key }.map { pitch, name -> JSON in
+                    ["pitch": pitch, "note": Pitch.name(pitch), "name": name]
+                }
+            }
+            result["techniques"] = try techniqueDetails()
+            result["firstFreeKeyswitch"] = firstFreeKeyswitch
+            result["hasCustomTechniques"] = hasCustomTechniques
             result["mappings"] = try jsonObject(Articulation.allCases.map { mapping(for: $0) })
             if let instrument { result["instrument"] = Canto.component(instrument) }
         }
@@ -104,8 +149,8 @@ extension SoundPreset {
 
 extension Track {
     var partSummary: JSON {
-        ["id": id, "name": name, "program": program, "writtenInstrument": Instrument.lookup(program).name,
-         "sound": currentSound.summary]
+        ["id": id, "name": name, "program": program, "writtenInstrument": currentSound.writtenInstrument.name,
+         "sound": currentSound.summary, "sends": sends]
     }
 
     mutating func editSound(_ operation: String, _ args: JSON, sounds: SoundLookup) throws -> JSON {
@@ -118,9 +163,51 @@ extension Track {
             guard let value = SoundTemplate(rawValue: try args.required("template")) else { throw Failure("Unknown template") }
             guard value == .builtIn || program == 73 else { throw Failure("Choose a Flute track for this template.") }
             preset.applyTemplate(value)
+        case "sound.technique.set":
+            let trigger: JSON = try args.required("trigger")
+            let item = try PatchTechnique(id: args.required("id"), name: args.required("name"), trigger: trigger.soundTrigger())
+            do { try preset.upsertTechnique(item) }
+            catch {
+                guard item.trigger.sendsMIDI, let owner = preset.techniques.first(where: {
+                    $0.id != item.id && item.trigger.selects($0.trigger)
+                }) else { throw error }
+                var details: JSON = ["ownerID": owner.id, "ownerName": owner.name, "track": id,
+                                     "techniqueId": item.id, "path": "trigger"]
+                if item.trigger.kind == .keyswitch { details["firstFreeKeyswitch"] = preset.firstFreeKeyswitch }
+                throw Failure(error.localizedDescription, details: details)
+            }
+        case "sound.technique.remove":
+            try preset.removeTechnique(id: args.required("id"), checkMappings: false)
+        case "sound.technique.reset":
+            preset.revertTechniques()
+        case "sound.map.reset":
+            guard preset.revision > 0 else {
+                throw Failure("This sound has no pinned rules. Use sound.map with techniqueId null or reapply a sound.template.")
+            }
+            if let value = args["written"] as? String, let written = Articulation(rawValue: value) {
+                try preset.restoreMapping(for: written, checkCatalog: false)
+                row = preset.mapping(for: written)
+            } else {
+                try preset.restoreMappings(checkCatalog: false)
+            }
         default:
             guard let written = Articulation(rawValue: try args.required("written")) else { throw Failure("Unknown written mark") }
-            guard args.count > 3 else { throw Failure("Specify a mapping change, e.g. technique, gate or trigger.") }
+            guard args.count > 3 else { throw Failure("Specify a mapping change, e.g. techniqueId, gate or trigger.") }
+            if args["techniqueId"] is NSNull {
+                guard args.count == 4 else { throw Failure("Clear the written mapping separately from other mapping changes.") }
+                preset.removeMapping(for: written)
+                row = preset.mapping(for: written)
+                break
+            }
+            if let id = args["techniqueId"] as? String {
+                guard args["technique"] == nil, args["trigger"] == nil else {
+                    throw Failure("The selected techniqueId supplies the name and trigger. Omit technique and trigger.")
+                }
+                guard let item = preset.techniques.first(where: { $0.id == id }) else {
+                    throw Failure("Unknown technique \(id). List sound.techniques with playback analysis.")
+                }
+                preset.assignTechnique(item, to: written)
+            }
             var mapping = preset.mapping(for: written)
             if let value = args["technique"] as? String, mapping.technique != value {
                 mapping.technique = value
@@ -143,7 +230,10 @@ extension Track {
         try stageSound(preset)
         var result = partSummary
         if let row { result["mapping"] = try jsonObject(row) }
-        if operation == "sound.template" { result["mappings"] = try jsonObject(preset.mappings) }
+        if operation.hasPrefix("sound.technique.") { result["techniqueId"] = args["id"] }
+        if operation == "sound.template" || operation == "sound.map.reset" && row == nil {
+            result["mappings"] = try jsonObject(preset.mappings)
+        }
         return result
     }
 }
@@ -171,7 +261,7 @@ extension Canto {
         let program = try arguments.writtenProgram()
         if command == "sounds", arguments["sound"] == nil {
             var presets = library.sounds.filter { program == nil || $0.program == program }
-            if let program { presets.insert(.builtIn(program: program), at: 0) }
+            if let program { presets.insert(contentsOf: SoundPreset.builtIns(for: program), at: 0) }
             return ["sounds": try presets.map { try $0.inspection(in: library, detailed: false) },
                     "templates": SoundTemplate.allCases.map(\.rawValue)]
         }

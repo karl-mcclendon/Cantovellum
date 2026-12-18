@@ -63,13 +63,6 @@ struct Selection {
         score = value
     }
 
-    private static let ranges: [Int: ClosedRange<Int>] = [
-        40: 55...103, 41: 48...91, 42: 36...84, 43: 28...67, 46: 24...103, 47: 38...57,
-        56: 52...82, 57: 40...72, 58: 28...65, 59: 52...82, 60: 34...77,
-        64: 56...88, 65: 49...81, 66: 44...76, 67: 36...69, 68: 58...91, 69: 52...81,
-        70: 34...75, 71: 50...94, 72: 74...108, 73: 60...96
-    ]
-
     func analysis(in source: Score, playback: Bool, sounds: SoundLookup) throws -> JSON {
         var warnings: [JSON] = []
         var tracks: [JSON] = []
@@ -78,7 +71,17 @@ struct Selection {
         for track in score.tracks {
             let notes = track.notes.sorted(by: Self.noteOrder)
             let ends = notes.map { $0.start + $0.duration }.sorted()
-            let range = Self.ranges[track.program]
+            let range = Instrument.lookup(track.program).suggestedRange
+            let original = originals[track.id] ?? track
+            let sound = original.playbackSound
+            let percussion = sound.hasPercussionRanges
+            let inspect = original.sound != nil || playback || percussion || notes.contains {
+                $0.playbackTechnique != nil || $0.marks.contains(where: { !$0.isLegacy })
+            }
+            let plan = inspect ? original.playbackPlan(in: ticks) : []
+            let attacks = percussion ? Dictionary(uniqueKeysWithValues: plan.map { ($0.noteID, $0) }) : [:]
+            let owners = percussion ? original.articulationControllerIDs : [:]
+            var hasVerifiedRange = false
             var last: [Int: Note] = [:]
             var ended = 0, peak = 0
             var firstCollision: Int?
@@ -87,7 +90,15 @@ struct Selection {
                 let voices = index + 1 - ended
                 if voices > 1, firstCollision == nil { firstCollision = note.start }
                 peak = max(peak, voices)
-                if let range, !range.contains(note.pitch) {
+                if let event = attacks[owners[note.id] ?? note.id],
+                   let playable = sound.percussionPitches(for: event.trigger) {
+                    hasVerifiedRange = true
+                    if !playable.contains(event.pitch) {
+                        warnings.append(["code": "range", "track": track.id, "note": note.id,
+                                         "pitch": score.pitchName(event.pitch), "tick": note.start,
+                                         "source": "patch", "playablePitches": playable.sorted()])
+                    }
+                } else if let range, !range.contains(note.pitch) {
                     warnings.append(["code": "range", "track": track.id, "note": note.id,
                                      "pitch": score.pitchName(note.pitch), "tick": note.start])
                 }
@@ -106,7 +117,6 @@ struct Selection {
             var item = track.partSummary
             item["notes"] = notes.count
             item["peakVoices"] = peak
-            let original = originals[track.id] ?? track
             if let plugin = original.instrument, !available.contains(where: {
                 $0.type == plugin.type && $0.subtype == plugin.subtype && $0.manufacturer == plugin.manufacturer
             }) {
@@ -115,35 +125,40 @@ struct Selection {
                 warnings.append(["code": "missing_instrument", "track": track.id, "name": plugin.name,
                                  "bypass": plugin.bypass, "message": message])
             }
-            if original.sound != nil || playback {
-                let full = original.playbackPlan
-                let issues = original.playbackIssues(in: full, from: ticks.lowerBound)
-                let plan = full.filter { $0.start < ticks.upperBound && $0.start + $0.duration > ticks.lowerBound }
+            if inspect {
+                let issues = original.playbackIssues(in: plan, range: ticks)
                 if playback {
-                    item["sound"] = try original.currentSound.playbackDetails(using: sounds)
+                    let sound = original.currentSound
+                    item["sound"] = try sound.playbackDetails(using: sounds, plan: plan)
                     item["playbackBlocked"] = !issues.isEmpty
                     var events = try jsonObject(plan) as? [JSON] ?? []
-                    if !issues.isEmpty {
-                        for i in events.indices {
+                    let names = Dictionary(sound.techniques.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+                    for i in events.indices {
+                        if let id = plan[i].requestedTechnique {
+                            let name = names[id] ?? plan[i].requestedTechniqueName
+                            events[i]["requestedTechniqueName"] = name
+                            if plan[i].playbackTechnique != nil { events[i]["playbackTechniqueName"] = name }
+                        }
+                        if !issues.isEmpty {
                             events[i]["trigger"] = nil
                             events[i]["blocked"] = true
                         }
                     }
                     item["playback"] = events
                 }
-                for issue in issues {
-                    var warning: JSON = ["code": "playback_conflict", "kind": issue.kind, "track": track.id,
-                                         "scope": "track", "message": issue.message, "noteIDs": issue.noteIDs,
-                                         "tick": issue.tick, "bar": issue.tick / score.ticksPerBar + 1]
-                    warning["controller"] = issue.controller
-                    warnings.append(warning)
+                warnings.append(contentsOf: issues.map { $0.failure(in: source).diagnostic })
+                let overrides = original.overrideIssues(in: source)
+                if !overrides.isEmpty {
+                    let visible = Set(notes.map(\.id)).union(plan.map(\.noteID))
+                    warnings.append(contentsOf: overrides.filter { visible.contains($0.noteID) }.map { $0.failure.diagnostic })
                 }
                 var reported = Set<Articulation>()
                 for event in plan {
                     for effective in event.mappings where reported.insert(effective.written).inserted {
                         let row = original.playbackSound.mapping(for: effective.written)
                         let unverified = row.trigger.kind == .unverified
-                        guard unverified || row.match != .exact && original.playbackSound.mappings.contains(row) else { continue }
+                        guard unverified || row.match != .exact &&
+                            (!row.written.isLegacy || original.playbackSound.mappings.contains(row)) else { continue }
                         warnings.append(["code": unverified ? "unverified_trigger" : "technique_match",
                                          "track": track.id, "note": event.noteID, "tick": event.start,
                                          "bar": event.start / score.ticksPerBar + 1, "written": row.written.rawValue,
@@ -151,12 +166,14 @@ struct Selection {
                     }
                 }
             }
-            if let range { item["suggestedRange"] = [score.pitchName(range.lowerBound), score.pitchName(range.upperBound)] }
+            if let range, !hasVerifiedRange {
+                item["suggestedRange"] = [score.pitchName(range.lowerBound), score.pitchName(range.upperBound)]
+            }
             if let low = notes.map(\.pitch).min(), let high = notes.map(\.pitch).max() {
                 item["range"] = [score.pitchName(low), score.pitchName(high)]
             }
             tracks.append(item)
         }
-        return ["tracks": tracks, "warnings": warnings]
+        return ["tracks": tracks, "auxes": source.auxes.map(\.summary), "warnings": warnings, "loop": source.loopSummary]
     }
 }

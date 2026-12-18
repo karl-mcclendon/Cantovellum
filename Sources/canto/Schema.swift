@@ -15,9 +15,9 @@ struct Failure: Error {
         self.details = details
     }
 
-    var response: JSON {
-        ["ok": false, "error": details.merging(["code": code, "message": message]) { _, new in new }]
-    }
+    var diagnostic: JSON { details.merging(["code": code, "message": message]) { _, new in new } }
+
+    var response: JSON { ["ok": false, "error": diagnostic] }
 }
 
 indirect enum Field {
@@ -154,7 +154,7 @@ enum Canto {
     static let writtenMarks = Articulation.allCases.filter { $0 != .normal }.map(\.rawValue)
     static let revision = Field.integer(1, Int.max - 1)
     static let program = Field.namedNumber("Written instrument name, e.g. Flute, or zero-based GM program", 0, 127)
-    static let sound = Field.text("Saved sound ID or unique name from sounds, builtin for GM, default for program default")
+    static let sound = Field.text("Saved sound ID or unique name, builtin for GM, builtin-drums for the drum kit (117), default for program default")
     static let commands: [Command] = {
         let selection: Fields = ["track": .text("Track ID"), "bars": .text("One-based inclusive range, e.g. 2-5")]
         return [
@@ -169,14 +169,16 @@ enum Canto {
             ], readOnly: false),
             Command("demo", "Create the example orchestration.", ["file"], readOnly: false),
             Command("read", "Read score.tracks with normalized written marks and the project revision. Filters keep overlapping notes in absolute ticks. " +
-                    "Bar filters include the latest prior CCs in openingControls. Set compact to replace Audio Unit state data with hasState flags.",
+                    "Bar filters include the latest prior CCs in openingControls. Set compact to omit impulse samples and Audio Unit state data.",
                     ["file"], options: selection.merging(["compact": .bool]) { old, _ in old }),
-            Command("validate", "Validate the complete score and return its revision.", ["file"]),
-            Command("analyze", "Returns tracks and warnings. Set playback for library status, local overrides, configured and " +
+            Command("validate", "Check the complete score for structural and playback conflicts. Report unavailable and ignored overrides in warnings.", ["file"]),
+            Command("analyze", "Returns tracks and warnings. Set playback to verify overrides and playbackTechniqueName in .tracks[0].playback, " +
+                    "and inspect .tracks[0].sound.techniques, library status, " +
                     "effective mappings, trigger conflicts and performed timing without loading Audio Units.",
                     ["file"], options: selection.merging(["playback": .bool]) { old, _ in old }),
             Command("edit", "Apply an ordered transaction at the read revision. Pass projectId from read to detect replacement. " +
                     "dryRun returns preview without saving. Set full for a complete proposed preview or saved score. " +
+                    "Use the first note of a tie and a shared technique for simultaneous attacks. Check warnings after a sound change. " +
                     "480 ticks per quarter. Positions accept ticks or bar:beat:tick with one-based bars and beats.",
                     ["file"], required: ["revision": .integer(1, Int.max - 1), "operations": .operations],
                     options: ["projectId": .text("Previously read project ID, recommended for shared projects"),
@@ -184,7 +186,7 @@ enum Canto {
             Command("instruments", "List General MIDI names, zero-based programs, families and clefs."),
             Command("plugins", "List registered Audio Unit instruments and effects without loading them."),
             Command("sounds", "List saved sounds and defaults. Filter by program, e.g. Flute, to include built-in playback. " +
-                    "Pass sound to inspect mappings. Use sound.apply and sound.map with canto_edit.",
+                    "Pass sound to inspect .sound.techniques and .sound.mappings. Drum kits include .sound.drumHits. Use technique IDs in canto_edit.",
                     options: ["program": program, "sound": sound]),
             Command("sound-save", "Save one track's patch and map to the library without changing the score. " +
                     "Provide name for a new sound or update and soundRevision to publish a version. " +
@@ -197,16 +199,19 @@ enum Canto {
                     required: ["sound": sound], options: ["program": program, "soundRevision": revision], readOnly: false),
             Command("sound-remove", "Remove one library entry by ID and version. Scores retain their pinned copies.",
                     required: ["sound": .text("Saved sound ID"), "soundRevision": revision], readOnly: false),
-            Command("render", "Export WAV with two seconds of release. Choose bars or loop for a fixed-length cycle " +
-                    "with pre-roll and no extra tail. Set builtin for a General MIDI preview without plug-ins or effects. " +
+            Command("render", "Export WAV including instrument release and return tails. Choose bars or loop for a fixed-length cycle " +
+                    "with pre-roll and no extra tail. Set builtin for a General MIDI preview without plug-ins. " +
                     "Audio Units require trusted CLI rendering.",
-                    ["file", "output"], options: selection.merging(["loop": .bool, "builtin": .bool]) { old, _ in old }, readOnly: false),
+                    ["file", "output"], options: selection.merging([
+                        "loop": .bool, "builtin": .bool, "bus": .text("mix (default), dry, wet or aux:ID, e.g. aux:hall")
+                    ]) { old, _ in old }, readOnly: false),
             Command("import", "Import a MIDI or uncompressed MusicXML file into a new project.",
                     ["source", "file"], readOnly: false),
             Command("export", "Export MIDI or uncompressed MusicXML, selected by destination suffix.",
                     ["file", "output"], readOnly: false),
-            Command("schema", "Get schemas and examples. Set command to an operation such as motif.place or use operations for a summary.",
-                    options: ["command": .text("Command name without canto_, operation name, or operations")])
+            Command("schema", "Get schemas and examples. Set command to markings for written IDs and titles, " +
+                    "operations for a summary or an operation such as motif.place for details.",
+                    options: ["command": .text("Command name without canto_, operation name, operations or markings")])
         ]
     }()
 
@@ -224,16 +229,29 @@ enum Canto {
             "reverb": .number(0, 1), "mute": .bool, "solo": .bool, "instrument": .nullable(plugin),
             "effects": .array(plugin, 0)
         ]
+        let aux: Fields = [
+            "space": .nullable(.choice(ReverbSpace.allCases.filter { $0 != .custom }.map(\.rawValue))),
+            "impulse": .text("Local WAV or AIFF impulse file to embed instead of a factory space"),
+            "preDelay": .number(0, 250), "decay": .number(0.25, 2),
+            "lowCut": .number(20, 2000), "highCut": .number(2000, 20000),
+            "volume": .number(0, 2), "mute": .bool, "solo": .bool, "effects": .array(plugin, 0)
+        ]
         let note: Fields = ["pitch": .namedNumber("Scientific pitch, e.g. C#4 or Bb3", 0, 127), "start": position]
-        let expression: Fields = [
+        var expression: Fields = [
             "duration": duration, "velocity": .namedNumber("ppp, pp, p, mp, mf, f, ff or fff", 1, 127),
             "articulation": .choice(Articulation.allCases.map(\.rawValue)),
             "marks": .marks,
             "slurStart": .bool, "slurEnd": .bool, "tieToNext": .bool,
             "direction": .nullable(.choice(PlayingDirection.allCases.map(\.rawValue)))
         ]
+        let motifNotes = Field.array(.object(note, expression.merging(["id": id]) { old, _ in old }), 1)
+        let techniqueID = Field.text("Patch technique ID from sound.techniques in playback analysis")
+        expression["playbackTechnique"] = .nullable(techniqueID)
         let addNote = expression.merging(["id": id]) { old, _ in old }
         let notes = Field.array(.object(note, addNote), 1)
+        let trigger = Field.object(["kind": .choice(TriggerKind.allCases.map(\.rawValue))], [
+            "number": midi, "value": midi, "leadTicks": .integer(0, 480)
+        ])
         var fields: Fields = [:]
         func register(_ name: String, _ required: Fields, _ optional: Fields = [:]) {
             fields[name] = .object(required.merging(["op": .choice([name])]) { old, _ in old }, optional)
@@ -242,18 +260,26 @@ enum Canto {
             "title": .text(), "tempo": .number(20, 400), "bars": .integer(1, 10000),
             "numerator": .integer(1, 32), "denominator": .integer(1, 64), "key": .integer(-7, 7), "mode": mode
         ])
-        register("loop.set", [:], ["start": position, "end": position, "enabled": .bool])
+        register("loop.set", [:], ["start": position, "end": position, "enabled": .bool, "intro": .bool])
         register("track.add", [:], track.merging(["id": id]) { old, _ in old })
         register("track.set", ["id": id], track.merging(["clearPatch": .bool]) { old, _ in old })
         register("track.remove", ["id": id])
         register("track.move", ["id": id, "index": .integer(0, Int(Int32.max))])
+        register("aux.add", ["name": .text()], aux.merging(["id": id]) { old, _ in old })
+        register("aux.set", ["id": id], aux.merging(["name": .text()]) { old, _ in old })
+        register("aux.move", ["id": id, "index": .integer(0, AuxChannel.limit - 1)])
+        register("aux.remove", ["id": id])
+        register("send.set", ["track": id, "aux": id, "level": .number(0, 1)])
         register("sound.apply", ["track": id, "sound": sound], ["soundRevision": revision])
         register("sound.template", ["track": id, "template": .choice(SoundTemplate.allCases.map(\.rawValue))])
+        register("sound.technique.set", ["track": id, "id": id, "name": .text(), "trigger": trigger])
+        register("sound.technique.remove", ["track": id, "id": techniqueID])
+        register("sound.technique.reset", ["track": id])
+        register("sound.map.reset", ["track": id], ["written": .choice(Articulation.allCases.map(\.rawValue))])
         register("sound.map", ["track": id, "written": .choice(Articulation.allCases.map(\.rawValue))], [
+            "techniqueId": .nullable(techniqueID),
             "technique": .text("Played technique name"), "match": .choice(TechniqueMatch.allCases.map(\.rawValue)),
-            "trigger": .object(["kind": .choice(TriggerKind.allCases.map(\.rawValue))], [
-                "number": midi, "value": midi, "leadTicks": .integer(0, 480)
-            ]),
+            "trigger": trigger,
             "gate": .number(0.05, 2), "velocity": .integer(-126, 126), "repeatTremolo": .bool
         ])
         register("note.add", note.merging(["track": id]) { old, _ in old }, addNote)
@@ -266,7 +292,7 @@ enum Canto {
                              "from": midi, "to": midi], ["step": duration, "number": midi])
         register("marker.set", ["tick": position, "name": .text()])
         register("marker.remove", ["tick": position])
-        register("motif.define", ["name": .text(), "notes": notes], ["id": id])
+        register("motif.define", ["name": .text(), "notes": motifNotes], ["id": id])
         register("motif.remove", ["id": id])
         register("motif.place", ["id": id, "track": id, "start": position], [
             "transpose": .integer(-127, 127), "stretch": .number(0.01, 100),

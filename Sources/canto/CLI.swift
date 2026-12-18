@@ -15,14 +15,15 @@ struct CLI {
       canto analyze FILE [--track ID] [--bars A-B] [--playback]
       canto edit FILE --revision N [--project-id ID] [--dry-run] [--full]
                       [--json ARRAY | --input PATH]
-      canto schema [COMMAND | OPERATION | operations]
+      canto schema [COMMAND | OPERATION | operations | markings]
       canto instruments | plugins
       canto sounds [--program NAME] [--sound NAME_OR_ID]
       canto sound-save FILE --revision N --track ID [--project-id ID] [--patch TEXT]
                        (--name TEXT | --update ID --sound-revision N) [--default]
       canto sound-default --sound NAME_OR_ID [--program NAME] [--sound-revision N]
       canto sound-remove --sound ID --sound-revision N
-      canto render FILE OUTPUT.wav [--track ID] [--loop | --bars A-B] [--builtin | --trust-plugins]
+      canto render FILE OUTPUT.wav [--track ID] [--bus mix|dry|wet|aux:ID]
+                   [--loop | --bars A-B] [--builtin | --trust-plugins]
       canto import SOURCE FILE
       canto export FILE OUTPUT
       canto mcp [--root DIRECTORY] [--isolated-sounds | --shared-sounds]
@@ -34,22 +35,33 @@ struct CLI {
       --template reuses track IDs, patches, mix, meter, tempo, key, mode and bars.
       Notes, controls, markers, patterns, loops, mute and solo reset. Explicit
       settings override inherited values. The template stays unchanged.
-      Read with --compact to replace Audio Unit presets with hasState flags.
+      Read with --compact to omit impulse samples and Audio Unit presets.
       Set meter with --meter 6/8. The denominator must be a power of two.
       Key counts signed fifths from -7 to 7. D minor uses --key -1 --mode minor.
       Reads include track and note IDs. Bars are one-based and inclusive. Overlapping
       notes retain their original absolute start. Bar reads include the latest
       prior CC by track and number in openingControls.
-      Full WAV renders include a 2-second release. --loop or --bars renders the
+      Full WAV renders include instrument release and aux tails. --loop or --bars renders the
       exact selection with pre-roll and no extra tail. Results include start and
       end ticks, duration in seconds, samplePeak, peakDBFS and clippedSamples.
       Trust Audio Units only for known scores. --builtin previews the score in
-      General MIDI without loading any saved plug-ins or inserts.
+      General MIDI without loading any saved plug-ins or inserts. It keeps
+      convolution and silences returns that depend on active inserts alone.
+
+    Mixer
+      New scores have one Symphonic Hall return (ID hall). Set sends with send.set.
+      Use aux.set for a factory space, a local WAV or AIFF impulse, or effects.
+      Pre-delay uses ms, decay is a multiplier and filter cutoffs use Hz.
+      --bus dry omits returns, wet isolates them, aux:hall selects the hall return.
 
     Sounds
       Part name, written program and playback sound are independent. New tracks
       inherit the program default. Use sound "builtin" to opt out. Use
-      canto sounds --program Flute to find sounds, then --sound ID for mappings.
+      canto sounds --program Flute to find sounds. Read .sound.techniques
+      and .sound.mappings with canto sounds --sound ID.
+      Use sound "builtin-drums" for the drum kit. List the playable hits with
+      canto sounds --sound builtin-drums. Program 117 includes both drum banks
+      and Melodic Tom when BBCSO Untuned Percussion is installed.
       Save a track's sound with --name, or publish a new version with --update.
       Saving leaves the project unchanged. Apply versions explicitly with
       sound.apply. Use sound.map to edit a written mark on one part.
@@ -57,6 +69,15 @@ struct CLI {
       for normal and other marks together. Only the final map must be coherent.
       Analyze with --playback for local edits, effective mappings, switches,
       gate lengths and conflicts. Inspect .tracks[0].sound.mappings.
+      Choose a playable ID from .tracks[0].sound.techniques for a note's
+      playbackTechnique. Use null to follow the written marks. Use sound.map
+      with techniqueId to map a written mark across the part.
+      Set overrides on the first note of a tie. Choose the same technique for
+      simultaneous attacks in one edit. Clear or reassign uses before removal
+      or in that edit. sound.map.reset restores one written rule or all rules.
+      sound.technique.reset restores the catalog and its linked triggers.
+      Verify overrides in .tracks[0].playback with analyze --playback.
+      Each resolved override includes playbackTechnique and playbackTechniqueName.
       The app, CLI and MCP use one sound library. Set
       CANTOVELLUM_SOUND_LIBRARY to use a different library file for that process.
       MCP --root limits project access. A trusted client can change the shared
@@ -79,11 +100,15 @@ struct CLI {
       Pitches accept C4, Bb3, F#5 or MIDI 0-127. Velocity accepts ppp to fff or 1-127.
       Combine unique marks with "marks":["staccato","accent"]. Clear them with
       "marks":[] or "articulation":"normal". Supply one of these fields per note.
+      Use canto schema markings for written IDs and titles. For example, use
+      "articulation":"spiccato" or "marks":["conSordino","spiccato"].
       Use canto schema operations for summaries. Run canto schema motif.place
       or any operation name for fields, limits and an example. Available operations
       score.set   loop.set    marker.set    marker.remove
       track.add   track.set   track.move    track.remove
-      sound.apply sound.map   sound.template
+      aux.add     aux.set     aux.move      aux.remove    send.set
+      sound.apply sound.map   sound.map.reset   sound.template
+      sound.technique.set     sound.technique.remove     sound.technique.reset
       note.add    notes.add   note.set      note.remove
       cc.set      cc.ramp     cc.remove
       motif.define            motif.place   motif.remove
@@ -184,7 +209,7 @@ struct CLI {
             emit(result, to: .standardError)
             switch error["code"] as? String {
             case "conflict": exit(3)
-            case "usage", "invalid": exit(2)
+            case "usage", "invalid", "tie_continuation", "playback_conflict": exit(2)
             default: exit(1)
             }
         }

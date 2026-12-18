@@ -29,14 +29,16 @@ expect_error 2 usage mcp --isolated-sounds --shared-sounds </dev/null
 expect_error 2 usage mcp --shared-sounds --shared-sounds </dev/null
 expect_error 2 usage mcp --isolated-sounds --isolated-sounds </dev/null
 "$binary" schema edit | jq -e '.tools[0].inputSchema.properties.operations.items.oneOf | length >= 18' >/dev/null
-"$binary" schema operations | jq -e '.operations | length == 21' >/dev/null
+"$binary" schema operations | jq -e '.operations | length == 30 and has("sound.map.reset")
+    and has("aux.add") and has("aux.set") and has("aux.remove") and has("aux.move") and has("send.set")
+    and has("sound.technique.set") and has("sound.technique.remove") and has("sound.technique.reset")' >/dev/null
 "$binary" schema motif.place | jq -e '.example.op == .operation and .inputSchema.properties.count.minimum == 1' >/dev/null
 "$binary" instruments | jq -e '.instruments[40].name == "Violin"' >/dev/null
 "$binary" new minor.canto --bars 1 --tempo 120 --key -1 --mode minor |
     jq -e '.mode == "minor" and .key == -1' >/dev/null
 expect_error 2 invalid new bad.canto --mode dorian
 "$binary" render minor.canto silence.wav |
-    jq -e '.duration == 4 and .samplePeak == 0 and .peakDBFS == null and .clippedSamples == 0' >/dev/null
+    jq -e '.duration > 4 and .samplePeak == 0 and .peakDBFS == null and .clippedSamples == 0' >/dev/null
 "$binary" new canon.canto --blank | jq -e '.revision == 1 and .tracks == []' >/dev/null
 ln -s canon.canto linked.canto
 mkdir folder.canto
@@ -153,6 +155,45 @@ cmp canon.canto unchanged.canto
 "$binary" render canon.canto lead.wav --track lead --loop |
     jq -e '.duration > 8.88 and .duration < 8.90 and .samplePeak > 0 and .peakDBFS < 0 and .clippedSamples >= 0' >/dev/null
 [[ $(head -c 4 lead.wav) == RIFF && $(wc -c < lead.wav) -gt 1024 ]]
+"$binary" new aux.canto --blank --bars 1 --tempo 120 |
+    jq -e '[.auxes[] | [.id,.name,.space]] == [["hall","Symphonic Hall","symphonic"]]' >/dev/null
+"$binary" edit aux.canto --revision 1 --json '[
+  {"op":"track.add","id":"stage","program":"Harp","sound":"builtin"},
+  {"op":"note.add","track":"stage","start":0,"pitch":"C4"},
+  {"op":"aux.add","id":"echo","name":"Echo","effects":[{"name":"Delay","type":"aufx","subtype":"test","manufacturer":"demo","state":"AAEC"}]},
+  {"op":"aux.set","id":"hall","space":"grand","preDelay":45,"decay":0.75,"lowCut":150,"highCut":7800},
+  {"op":"aux.move","id":"echo","index":0},
+  {"op":"send.set","track":"stage","aux":"echo","level":0.4},
+  {"op":"send.set","track":"stage","aux":"hall","level":0.25}
+]' | jq -e '.revision == 2 and (.results[0].sends | with_entries(.value |= (. * 100 | round))) == {"hall":20}' >/dev/null
+"$binary" read aux.canto --compact | jq -e '.score |
+    .auxes[0].id == "echo" and .auxes[0].effects[0].hasState and (.auxes[0].effects[0] | has("state") | not)
+    and .auxes[1].preDelay == 45 and .auxes[1].space == "grand" and .tracks[0].reverb == 0.25' >/dev/null
+expect_error 1 trust_required render aux.canto rejected.wav
+expect_error 2 invalid render aux.canto rejected.wav --bus hall
+expect_error 1 not_found render aux.canto rejected.wav --bus aux:missing
+"$binary" render aux.canto stripped.wav --builtin --bus aux:echo |
+    jq -e '.bus == "aux:echo" and .samplePeak == 0 and .peakDBFS == null' >/dev/null
+"$binary" render aux.canto isolated.wav --builtin --bus aux:hall |
+    jq -e '.bus == "aux:hall" and .duration > 4 and .samplePeak > 0' >/dev/null
+"$binary" edit aux.canto --revision 2 --json '[
+  {"op":"aux.remove","id":"echo"},
+  {"op":"aux.set","id":"hall","impulse":"excerpt.wav"}
+]' | jq -e '.revision == 3 and .results[1].customImpulse.frames == 213333' >/dev/null
+"$binary" read aux.canto --compact | jq -e '.score |
+    (.tracks[0].sends | has("echo") | not) and .auxes[0].space == "custom"
+    and (.auxes[0].customImpulse | .channels == 2 and (has("samples") | not))' >/dev/null
+"$binary" render aux.canto dry.wav --bus dry --loop |
+    jq -e '.bus == "dry" and .duration == 2 and .samplePeak > 0' >/dev/null
+"$binary" render aux.canto wet.wav --bus wet --loop |
+    jq -e '.bus == "wet" and .duration == 2 and .samplePeak > 0' >/dev/null
+ln -s excerpt.wav linked.wav
+"$binary" mcp --root "$work" >aux.jsonl <<'RPC'
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"canto_edit","arguments":{"file":"aux.canto","revision":3,"operations":[{"op":"aux.set","id":"hall","impulse":"linked.wav"}]}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"canto_edit","arguments":{"file":"aux.canto","revision":3,"operations":[{"op":"aux.set","id":"hall","impulse":"../excerpt.wav"}]}}}
+RPC
+jq -se 'length == 3 and (.[1:] | all(.result.isError and .result.structuredContent.error.code == "invalid"))' aux.jsonl >/dev/null
 "$binary" edit canon.canto --revision 2 --json '[
   {"op":"track.set","id":"bass","mute":true,"pan":0.4},
   {"op":"track.move","id":"bass","index":0},
@@ -224,5 +265,19 @@ jq -se --arg old "$previous" --arg new "$current" '.[1].result.isError and
 expect_error 3 conflict edit shared.canto --project-id "$current" --revision 1 --json "$batch"
 "$binary" edit shared.canto --project-id "$current" --revision 2 --json '[{"op":"score.set","tempo":120}]' |
     jq -e --arg id "$current" '.id == $id and .revision == 3' >/dev/null
+"$binary" schema loop.set | jq -e '.inputSchema.properties.intro.type == "boolean"' >/dev/null
+"$binary" new intro.canto --blank --bars 70 --tempo 80 >/dev/null
+cycle='[{"op":"loop.set","start":"31:1:0","end":"71:1:0","enabled":true,"intro":true}]'
+"$binary" edit intro.canto --revision 1 --dry-run --json "$cycle" |
+    jq -e '.preview.loop == {"start":57600,"end":134400,"enabled":true,"intro":true}' >/dev/null
+"$binary" mcp --root "$work" >intro.jsonl <<RPC
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"canto_edit","arguments":{"file":"intro.canto","revision":1,"operations":$cycle}}}
+RPC
+jq -se '.[1].result.structuredContent.results[0] | .intro and .enabled' intro.jsonl >/dev/null
+"$binary" read intro.canto --compact | jq -e '.score.loopIntro and .score.loopEnabled' >/dev/null
+"$binary" analyze intro.canto | jq -e '.loop | .intro and .start == 57600 and .end == 134400' >/dev/null
+expect_error 2 invalid edit intro.canto --revision 2 --json '[{"op":"loop.set","intro":1}]'
 /bin/zsh "$repo/scripts/sound-smoke.zsh" "$binary"
 print 'canto smoke checks passed'

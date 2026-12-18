@@ -97,9 +97,16 @@ Expect three string parts, 26 notes and revision 2. The WAV contains bars
 
 Close plug-in editors and save changes first. Configure an
 [MCP client](docs/CLI.md) with the absolute path to `dist/canto` and
-arguments `["mcp", "--root", "/absolute/path/to/scores"]`. Give the client
-a dedicated directory of working copies. It can write files there.
-Use the original file path. Saving through a symbolic link fails.
+arguments `["mcp", "--root", "/absolute/path/to/scores"]`. Use a dedicated
+directory of working copies. Scores and exports stay within that root.
+Saving through a symbolic link fails.
+
+**MCP clients can modify the shared sound library by default.** The editor
+accepts matching instruments and presets without further confirmation.
+After updating `canto`, restart the MCP server. To keep using the previous
+library inside the root, add [`--isolated-sounds`](docs/CLI.md#mcp-over-stdio)
+before restarting. The previous library stays intact. No sounds migrate
+automatically.
 
 Try this request with a copy of *Brookwake* in that directory.
 

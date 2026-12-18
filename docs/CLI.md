@@ -81,8 +81,8 @@ filters. Edit responses omit preset data unless `--full` is set.
 ## Sounds and written marks
 
 The part name is independent of the written instrument (`program`) and playback
-sound (`sound`). The app and CLI use the same library. This example sets
-`CANTOVELLUM_SOUND_LIBRARY` to an isolated file in a subshell.
+sound (`sound`). The app, CLI and MCP share one sound library by default.
+This example sets `CANTOVELLUM_SOUND_LIBRARY` to a temporary file in a subshell.
 
 ```zsh
 (
@@ -308,14 +308,31 @@ ceiling. Loop pre-roll is excluded.
 
 Set the client command to the absolute path of the built `canto` executable and
 pass arguments `["mcp", "--root", "/absolute/path/to/scores"]`. The directory
-must exist. The default is the working directory. Supply plain file names
-directly inside that directory. Project names end in `.canto`. Hidden files,
-symbolic links and nested paths are rejected.
+must exist. The default is the working directory. Scores, imports and exports
+must use plain file names directly inside the root. Projects end in `.canto`.
+Hidden files, symbolic links and nested paths are rejected.
 
-MCP keeps its sound library in `.cantovellum-sounds.json` inside the root.
-Pass `--shared-sounds` to the server only for trusted clients that should
-have access to the app and CLI library, including preset data and writes.
-Tools use underscores in place of hyphens, e.g. `canto_sound_save`.
+**The app, CLI and MCP share saved sounds and instrument defaults** in
+`~/Library/Application Support/Cantovellum/Sounds.json`. A connected client
+can read, create, update and remove sounds and change defaults. The editor
+accepts [matching instruments and presets](Plugins.md#reviewing-shared-scores)
+saved by the client without prompting. An explicit `--shared-sounds` still
+selects this default behavior. To use another shared
+file, set `CANTOVELLUM_SOUND_LIBRARY` to the same absolute path in each
+process's environment.
+
+- Save a flute sound in the app. List it with `canto sounds --program Flute`
+  or call `canto_sounds` with `{"program":"Flute"}`.
+- Save a sound with `canto_sound_save` or `canto sound-save`. The app's
+  [Sound Library](Plugins.md#save-and-compare-versions) refreshes automatically.
+  A new default applies to future parts. Open drafts and existing parts
+  keep their copies.
+
+**After updating the binary, restart the MCP server.** To keep using an
+older root library or isolate a test client, use `--isolated-sounds` as
+the only sound mode flag. This uses `<root>/.cantovellum-sounds.json` even
+when `CANTOVELLUM_SOUND_LIBRARY` is set. The update neither imports nor
+deletes the previous library.
 
 Use `canto_new` with
 `{"file":"variation.canto","template":"cue.canto","bars":12,"meter":"6/8"}` to
@@ -324,10 +341,10 @@ reuse an ensemble, then `canto_read` with
 `.canto` file names inside the configured directory.
 
 Discover tools with `tools/list` and project names with `canto_list` and empty
-arguments. Listing stays inside the configured directory. Names match shell
-commands prefixed with `canto_`. Call `canto_read`, then `canto_edit`. Use the
-returned `id` as `projectId` and the matching `revision` in place of the example
-values.
+arguments. Listing stays inside the configured directory. Tool names prefix
+the command with `canto_` and replace hyphens with underscores.
+Call `canto_read`, then `canto_edit`. Use the returned `id` as `projectId` and
+the matching `revision` in place of the example values.
 
 ```json
 {

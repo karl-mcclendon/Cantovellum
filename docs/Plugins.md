@@ -39,10 +39,17 @@ Parts** replaces the checked parts' patches and maps, including local edits.
 **⌘Z** undoes the score update as one action. Library saves, defaults and
 removals persist independently of score undo.
 
-The app and CLI share `~/Library/Application Support/Cantovellum/Sounds.json`
-unless `CANTOVELLUM_SOUND_LIBRARY` specifies another file. Reopen the library
-after a conflicting external edit. [MCP](CLI.md#mcp-over-stdio) uses a
-separate library inside its root by default.
+By default, the app, CLI and [MCP](CLI.md#mcp-over-stdio) share sounds and
+defaults in `~/Library/Application Support/Cantovellum/Sounds.json`. To
+share another library, set `CANTOVELLUM_SOUND_LIBRARY` to the same absolute
+path in each process. An MCP server started with `--isolated-sounds` uses a
+separate library inside its root.
+
+The app checks for changes every second and when it becomes active.
+**Sound Library** and the **Sound** menu refresh automatically. Your draft
+and the versions assigned to existing parts stay intact. If another client
+saves a newer version, choose **Save As…** to keep a separate copy of your
+draft or select the latest version to review it.
 
 ## Map a patch
 

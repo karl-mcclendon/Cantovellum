@@ -13,6 +13,7 @@ struct SoundLibraryView: View {
     @State private var mark: Articulation
     @State private var search = ""
     @State private var status = ""
+    @State private var statusRevision: Int?
     @State private var problem = ""
     @State private var saveInfo: SaveInfo?
     @State private var openPatch = false
@@ -179,7 +180,7 @@ struct SoundLibraryView: View {
                         soundRow(part.currentSound, subtitle: "This score")
                     }
                     if isCustom && base != part.currentSound {
-                        soundRow(base, subtitle: "New sound")
+                        soundRow(base, subtitle: base.revision > 0 ? "Previous v\(base.revision)" : "New sound")
                     }
                     soundRow(builtIn)
                     ForEach(saved) { sound in soundRow(sound) }
@@ -310,12 +311,17 @@ struct SoundLibraryView: View {
     private var message: String {
         if !problem.isEmpty { return problem }
         if let loadError = store.problem { return loadError }
+        if base.revision > 0 && revision == nil {
+            let current = saved.first { $0.id == base.id }
+            let change = current.map { "My Library has v\($0.revision)." } ?? "This sound is no longer in My Library."
+            return change + (modified ? " Save As preserves your draft." : " This score keeps its saved sound.")
+        }
         if draft.unavailable { return "\(draft.sourceName) is missing. Use built-in temporarily from the Sound menu." }
         if draft.instrument != nil && draft.instrument?.state == nil {
             return "Load a patch to capture its settings."
         }
         if draft.instrument?.bypass == true { return "Bypassed. Edit the patch to restore playback." }
-        if !status.isEmpty { return status }
+        if !status.isEmpty && statusRevision == store.library.revision { return status }
         if draft.mapping(for: mark).trigger.kind == .unverified {
             return "Unverified trigger. Audition uses simulated articulation until configured."
         }
@@ -362,6 +368,7 @@ struct SoundLibraryView: View {
 
     private func inform(_ text: String) {
         status = text
+        statusRevision = store.library.revision
         problem = ""
     }
 

@@ -24,9 +24,22 @@ The editor can reload external changes during playback. It accepts
 from the current Sound Library without prompting. Adding or changing other
 Audio Units externally pauses automatic reload for review.
 
-Use `canto mcp --root DIRECTORY` with a dedicated folder containing working
-copies. A connected client can read and edit scores there, including
-plug-in settings. Only connect clients you trust.
+## MCP access
+
+Only connect clients you trust. Use `canto mcp --root DIRECTORY` with a
+dedicated folder of working copies. The root restricts scores, imports
+and exports. Clients can read and edit scores there, including presets.
+
+By default, a trusted MCP client can save a sound in the shared library
+and assign it in a score. The editor accepts that instrument and preset
+without further confirmation. Clients can also read, update and remove sounds
+and change defaults for future parts. Full edit previews and score reads can
+expose Audio Unit preset data. Library changes leave copies in scores intact.
+
+Use [`--isolated-sounds`](docs/CLI.md#mcp-over-stdio) to restrict library
+operations to `.cantovellum-sounds.json` in the root. This also preserves
+the previous MCP behavior. Restart the server after updating `canto` or
+changing its arguments.
 
 ## Sharing diagnostics
 

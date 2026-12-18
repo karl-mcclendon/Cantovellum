@@ -23,6 +23,11 @@ function expect_error {
 }
 
 "$binary" --help | grep 'canto edit' >/dev/null
+"$binary" --help | grep -- '--isolated-sounds' >/dev/null
+expect_error 2 usage mcp --shared-sounds --isolated-sounds </dev/null
+expect_error 2 usage mcp --isolated-sounds --shared-sounds </dev/null
+expect_error 2 usage mcp --shared-sounds --shared-sounds </dev/null
+expect_error 2 usage mcp --isolated-sounds --isolated-sounds </dev/null
 "$binary" schema edit | jq -e '.tools[0].inputSchema.properties.operations.items.oneOf | length >= 18' >/dev/null
 "$binary" schema operations | jq -e '.operations | length == 21' >/dev/null
 "$binary" schema motif.place | jq -e '.example.op == .operation and .inputSchema.properties.count.minimum == 1' >/dev/null

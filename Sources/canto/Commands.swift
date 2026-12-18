@@ -9,7 +9,7 @@ func jsonObject<T: Encodable>(_ value: T) throws -> Any {
 
 extension Canto {
     static func handle(_ name: String, arguments: JSON, root: URL? = nil, trustPlugins: Bool = false,
-                       sharedSounds: Bool = false) async -> JSON {
+                       sharedSounds: Bool = true) async -> JSON {
         do {
             guard let command = commands.first(where: { $0.name == name }) else {
                 throw Failure("Unknown command \(name). See canto --help", code: "usage")

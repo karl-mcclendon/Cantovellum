@@ -69,6 +69,7 @@ final class Workspace: ObservableObject {
     @Published var showComposition = false {
         didSet { if showComposition { setStepSource(.off) } }
     }
+    var canPresentSheet: Bool { !showSettings && !showComposition && soundEditor == nil }
     @Published var stepSource = StepSource.off
     @Published var stepOctave = 4
     var stepSession = UUID()

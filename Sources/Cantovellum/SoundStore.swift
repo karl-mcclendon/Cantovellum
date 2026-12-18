@@ -14,20 +14,46 @@ struct SoundEditor: Identifiable {
 final class SoundStore: ObservableObject {
     @Published private(set) var library = SoundLibrary()
     @Published private(set) var problem: String?
-    private let read: () throws -> SoundLibrary
+    private let read: @Sendable () throws -> SoundLibrary
     private var trusted: [Plugin] = []
+    private var fileStamp: FileStamp?
+    private var needsPostSaveRefresh = false
+    private var refreshing = false
 
-    init(read: @escaping () throws -> SoundLibrary = { try SoundLibrary.load() }) {
+    init(read: @escaping @Sendable () throws -> SoundLibrary = { try SoundLibrary.load() }) {
         self.read = read
         reload()
     }
 
     func reload() {
-        do {
-            library = try read()
+        let stamp = FileStamp(library.url)
+        publish(Result { try read() }, stamp: stamp)
+    }
+
+    func refreshIfNeeded() async {
+        guard !refreshing else { return }
+        let url = library.url
+        let stamp = FileStamp(url)
+        guard needsPostSaveRefresh || stamp != fileStamp else { return }
+        refreshing = true
+        defer { refreshing = false }
+        let result = await Task.detached(priority: .utility) { [read] in
+            Result { try read() }
+        }.value
+        guard url == library.url, needsPostSaveRefresh || stamp != fileStamp, stamp == FileStamp(url) else { return }
+        publish(result, stamp: stamp)
+    }
+
+    private func publish(_ result: Result<SoundLibrary, Error>, stamp: FileStamp?) {
+        needsPostSaveRefresh = false
+        fileStamp = stamp
+        switch result {
+        case let .success(next):
+            if next.url != library.url { fileStamp = FileStamp(next.url) }
+            library = next
             problem = nil
-        } catch {
-            library = SoundLibrary()
+        case let .failure(error):
+            library = SoundLibrary(url: library.url)
             problem = "Sound Library unavailable. " + error.localizedDescription
         }
     }
@@ -35,6 +61,7 @@ final class SoundStore: ObservableObject {
     func update<T>(_ change: (inout SoundLibrary) throws -> T) throws -> T {
         var fresh = try read()
         let value = try change(&fresh)
+        needsPostSaveRefresh = true
         library = fresh
         problem = nil
         return value

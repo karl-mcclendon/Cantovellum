@@ -25,6 +25,107 @@ final class SoundLibraryTests: XCTestCase {
     }
 
     @MainActor
+    func testConcurrentReplacementDoesNotPublishStaleSnapshotOrMissPostSaveDeletion() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = SoundStore {
+            let snapshot = try SoundLibrary.load(from: url)
+            if snapshot.revision == 2 {
+                var writer = snapshot
+                try writer.save(SoundPreset(name: "Third", program: 73), makeDefault: true)
+            }
+            return snapshot
+        }
+        _ = try store.update { try $0.save(SoundPreset(name: "First", program: 73)) }
+        var writer = try SoundLibrary.load(from: url)
+        try writer.save(SoundPreset(name: "Second", program: 73))
+        var revisions = [Int]()
+        let monitor = store.$library.sink { revisions.append($0.revision) }
+        defer { monitor.cancel() }
+        await store.refreshIfNeeded()
+        XCTAssertEqual(revisions, [1])
+        await store.refreshIfNeeded()
+        await store.refreshIfNeeded()
+        XCTAssertEqual(revisions, [1, 3])
+        XCTAssertEqual(store.library.defaultSound(for: 73).name, "Third")
+
+        let other = SoundStore { try SoundLibrary.load(from: url) }
+        try FileManager.default.removeItem(at: url)
+        await other.refreshIfNeeded()
+        _ = try other.update { try $0.save(SoundPreset(name: "Another", program: 73)) }
+        try FileManager.default.removeItem(at: url)
+        await other.refreshIfNeeded()
+        XCTAssertTrue(other.library.sounds.isEmpty)
+    }
+
+    @MainActor
+    func testExternalLibraryRefreshPreservesOpenEditorDraftAndUsesNewDefaultOnlyForNewParts() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = SoundStore { try SoundLibrary.load(from: url) }
+        var writer = SoundLibrary(url: url)
+        let flute = Instrument.lookup(73)
+        let one = try writer.save(SoundPreset(name: "Solo flute", program: 73), makeDefault: true)
+        await store.refreshIfNeeded()
+        let bob = try Track(name: "Bob", program: 73).applyingSound(one)
+        let workspace = Workspace(score: Score(tracks: [bob]), sounds: store)
+        workspace.editSound(trackID: bob.id)
+        let editor = try XCTUnwrap(workspace.soundEditor)
+        var draft = editor.track.currentSound
+        draft.setMapping(.init(written: .staccato, technique: "Local edit", gate: 0.3))
+        var revisions = [Int]()
+        let monitor = store.$library.sink { revisions.append($0.revision) }
+        defer { monitor.cancel() }
+        await store.refreshIfNeeded()
+        await store.refreshIfNeeded()
+        XCTAssertEqual(revisions, [1])
+
+        var latest = one
+        latest.setMapping(.init(written: .staccato, technique: "New version", gate: 0.6))
+        let two = try writer.save(latest)
+        let alternate = try writer.save(SoundPreset(name: "Another flute", program: 73), makeDefault: true)
+        await store.refreshIfNeeded()
+        XCTAssertEqual(revisions, [1, 3])
+        XCTAssertEqual(store.library.sounds(for: 73), [two, alternate])
+        XCTAssertEqual(store.library.defaultSound(for: 73), alternate)
+        XCTAssertEqual(workspace.soundEditor?.id, editor.id)
+        XCTAssertEqual(workspace.soundEditor?.track.currentSound, one)
+        XCTAssertEqual(workspace.selectedTrack?.currentSound, one)
+        XCTAssertFalse(workspace.isDirty)
+        XCTAssertThrowsError(try store.update { try $0.save(draft) })
+        XCTAssertEqual(draft.mapping(for: .staccato).technique, "Local edit")
+        XCTAssertEqual(workspace.makePart(flute).currentSound, alternate)
+
+        workspace.reviewPlugins = { _ in XCTFail("Unexpected review for a saved default."); return false }
+        let external = SoundPreset(name: "External flute", program: 73,
+                                   instrument: Plugin(subtype: "Fake", manufacturer: "Test", state: Data([1])))
+        var expected = try writer.save(external, makeDefault: true)
+        await store.refreshIfNeeded()
+        expected.instrument?.bypass = true
+        XCTAssertEqual(workspace.makePart(flute).currentSound, expected)
+        XCTAssertEqual(workspace.selectedTrack, bob)
+    }
+
+    @MainActor
+    func testRefreshHandlesMalformedDeletedAndRecreatedLibrary() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = SoundStore { try SoundLibrary.load(from: url) }
+        try Data("invalid".utf8).write(to: url, options: .atomic)
+        await store.refreshIfNeeded()
+        XCTAssertNotNil(store.problem)
+        XCTAssertEqual(store.library.url, url)
+        try FileManager.default.removeItem(at: url)
+        await store.refreshIfNeeded()
+        XCTAssertNil(store.problem)
+        XCTAssertTrue(store.library.sounds.isEmpty)
+        var writer = SoundLibrary(url: url)
+        let saved = try writer.save(SoundPreset(name: "Restored", program: 73))
+        await store.refreshIfNeeded()
+        XCTAssertEqual(store.library.sounds, [saved])
+    }
+
+    @MainActor
     func testPlayingDirectionCanBeChangedOrClearedOnAnyHeadOfChord() async throws {
         let first = Note(pitch: 60, direction: .pizzicato)
         let second = Note(pitch: 64)

@@ -56,11 +56,21 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
             workspace.open(URL(fileURLWithPath: NSString(string: path).expandingTildeInPath))
         }
         fileMonitor = Timer.publish(every: 1, on: .main, in: .default).autoconnect().sink { [weak self] _ in
-            guard let self, NSApp.modalWindow == nil, self.window?.attachedSheet == nil,
-                  !self.workspace.showComposition, !self.workspace.showSettings, self.workspace.soundEditor == nil,
+            guard let self else { return }
+            self.refreshSoundLibrary()
+            guard NSApp.modalWindow == nil, self.window?.attachedSheet == nil,
+                  self.workspace.canPresentSheet,
                   self.window?.isEditingText != true else { return }
             self.workspace.checkForChanges()
         }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        refreshSoundLibrary()
+    }
+
+    private func refreshSoundLibrary() {
+        Task { [workspace] in await workspace.sounds.refreshIfNeeded() }
     }
 
     func application(_ sender: NSApplication, open urls: [URL]) {

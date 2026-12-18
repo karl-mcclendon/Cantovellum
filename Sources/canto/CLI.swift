@@ -25,7 +25,7 @@ struct CLI {
       canto render FILE OUTPUT.wav [--track ID] [--loop | --bars A-B] [--builtin | --trust-plugins]
       canto import SOURCE FILE
       canto export FILE OUTPUT
-      canto mcp [--root DIRECTORY] [--shared-sounds]
+      canto mcp [--root DIRECTORY] [--isolated-sounds | --shared-sounds]
 
     Files
       FILE is a .canto project. Create, import, export and render require a new path.
@@ -57,9 +57,12 @@ struct CLI {
       for normal and other marks together. Only the final map must be coherent.
       Analyze with --playback for local edits, effective mappings, switches,
       gate lengths and conflicts. Inspect .tracks[0].sound.mappings.
-      CANTOVELLUM_SOUND_LIBRARY selects a separate absolute library file.
-      MCP uses a library inside --root. --shared-sounds grants access to the
-      same library as the app and CLI, including writes and preset data.
+      The app, CLI and MCP use one sound library. Set
+      CANTOVELLUM_SOUND_LIBRARY to use a different library file for that process.
+      MCP --root limits project access. A trusted client can change the shared
+      library and read saved presets through score reads or full previews.
+      --isolated-sounds uses .cantovellum-sounds.json under --root instead.
+      --shared-sounds explicitly selects the default behavior.
 
     Edits
       Supply a nonempty JSON array on stdin, inline with --json or from --input.
@@ -139,15 +142,18 @@ struct CLI {
         do {
             if args.first == "mcp" {
                 var path: String?
-                var shared = false
+                var shared: Bool?
                 var options = args.dropFirst().makeIterator()
                 while let option = options.next() {
                     if option == "--root", path == nil, let value = options.next(), !value.hasPrefix("--") {
                         path = value
-                    } else if option == "--shared-sounds", !shared {
-                        shared = true
+                    } else if option == "--shared-sounds" || option == "--isolated-sounds" {
+                        guard shared == nil else {
+                            throw Failure("Specify at most one sound mode, --shared-sounds or --isolated-sounds.", code: "usage")
+                        }
+                        shared = option == "--shared-sounds"
                     } else {
-                        throw Failure("Usage: canto mcp [--root DIRECTORY] [--shared-sounds]", code: "usage")
+                        throw Failure("Usage: canto mcp [--root DIRECTORY] [--isolated-sounds | --shared-sounds]", code: "usage")
                     }
                 }
                 let directoryPath = path ?? FileManager.default.currentDirectoryPath
@@ -156,7 +162,7 @@ struct CLI {
                     throw Failure("Expected an existing directory for --root", code: "usage")
                 }
                 await MCP.serve(root: URL(fileURLWithPath: directoryPath, isDirectory: true).resolvingSymlinksInPath(),
-                                sharedSounds: shared)
+                                sharedSounds: shared ?? true)
                 return
             }
             guard let command = Canto.commands.first(where: { $0.name == args[0] }) else {

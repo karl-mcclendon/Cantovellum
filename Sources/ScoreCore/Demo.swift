@@ -90,17 +90,45 @@ extension Score {
             [(47, 3), (54, 3)], [(43, 3), (50, 3)], [(45, 3), (52, 3)], [(50, 6)]
         ])
 
-        func motif(_ id: String, _ name: String, _ measure: Int) -> Motif {
-            let notes = flute.notes.filter { $0.start / bar == measure }.map { note in
+        func phrase(_ track: Track, _ measure: Int) -> [Note] {
+            track.notes.filter { $0.start / bar == measure }.map { note in
                 Note(id: "source-\(note.id)", pitch: note.pitch, start: note.start - measure * bar,
                      duration: note.duration, velocity: note.velocity, articulation: note.articulation)
             }
-            return Motif(id: id, name: name, notes: notes)
         }
+        func passage(_ track: Track, _ measure: Int, _ motif: String, at spot: String? = nil) -> Passage {
+            let notes = track.notes.filter { $0.start / bar == measure }
+            return Passage(id: "\(track.id)-bar-\(measure + 1)", motifID: motif, spotID: spot,
+                           trackID: track.id, noteIDs: notes.map(\.id))
+        }
+        let bass = phrase(cello, 8)
+        let sketches = [
+            Motif(id: "flight", name: "Flight", notes: phrase(flute, 0),
+                  text: "Two quick wingbeats between longer notes. Let the last A float."),
+            Motif(id: "turn", name: "Turn", notes: phrase(flute, 1),
+                  text: "Answer Flight with a dip and a return. Keep all four short notes connected."),
+            Motif(id: "crest", name: "Crest", notes: phrase(flute, 8) + bass,
+                  text: "Widen the first leap in Flight. Rise from B to F♯ in the left hand.",
+                  bassNoteIDs: bass.map(\.id))
+        ]
+        let spots = [
+            Spot(id: "wingbeats", name: "First wingbeats", text: "Let the flute lead over the harp.",
+                 tick: 0, motifID: "flight"),
+            Spot(id: "lift", name: "Lift off", text: "Pass both phrases to the oboe. Leave room above it for the flute.",
+                 tick: 4 * bar, endTick: 6 * bar, motifID: "flight"),
+            Spot(id: "treeline", name: "Clear the trees", text: "Let the flute and cello climb together here.",
+                 tick: 8 * bar, motifID: "crest")
+        ]
         return Score(title: "Kestrel at Dawn", tempo: 88, numerator: 6, denominator: 8, key: 2, bars: 12,
                      tracks: [flute, oboe, horn, harp, violin, cello],
                      markers: [Marker(name: "First light"), Marker(tick: 4 * bar, name: "The ascent"),
                                Marker(tick: 8 * bar, name: "Open sky")],
-                     motifs: [motif("flight", "Flight", 0), motif("turn", "Turn", 1)])
+                     motifs: sketches,
+                     brief: "Follow the kestrel from its perch into open air. Keep the harp moving beneath the woodwinds. Save the highest note for the moment the bird clears the trees.",
+                     spots: spots, passages: [
+                        passage(flute, 0, "flight", at: "wingbeats"), passage(flute, 1, "turn"),
+                        passage(oboe, 4, "flight", at: "lift"), passage(oboe, 5, "turn", at: "lift"),
+                        passage(flute, 8, "crest", at: "treeline"), passage(cello, 8, "crest", at: "treeline")
+                     ])
     }
 }

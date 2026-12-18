@@ -140,11 +140,37 @@ public struct Motif: Identifiable, Codable, Equatable, Sendable {
     public var id: String
     public var name: String
     public var notes: [Note]
+    public var text: String
+    public var length: Int?
+    public var bassNoteIDs: [String]
 
-    public init(id: String = UUID().uuidString, name: String = "Motif", notes: [Note] = []) {
+    public init(id: String = UUID().uuidString, name: String = "Motif", notes: [Note] = [],
+                text: String = "", length: Int? = nil, bassNoteIDs: [String] = []) {
         self.id = id
         self.name = name
         self.notes = notes
+        self.text = text
+        self.length = length
+        self.bassNoteIDs = bassNoteIDs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        id = try fields.decode(String.self, forKey: .id)
+        name = try fields.decode(String.self, forKey: .name)
+        notes = try fields.decode([Note].self, forKey: .notes)
+        text = try fields.decodeIfPresent(String.self, forKey: .text) ?? ""
+        length = try fields.decodeIfPresent(Int.self, forKey: .length)
+        bassNoteIDs = try fields.decodeIfPresent([String].self, forKey: .bassNoteIDs) ?? []
+    }
+
+    public var durationTicks: Int { length ?? lastNoteEnd }
+
+    package var lastNoteEnd: Int {
+        notes.reduce(0) { longest, note in
+            let (end, overflow) = note.start.addingReportingOverflow(note.duration)
+            return max(longest, overflow ? Int.max : end)
+        }
     }
 }
 
@@ -270,6 +296,9 @@ public struct Score: Identifiable, Codable, Equatable, Sendable {
     public var auxes: [AuxChannel]
     public var markers: [Marker]
     public var motifs: [Motif]
+    public var brief: String
+    public var spots: [Spot]
+    public var passages: [Passage]
     public var loopStart: Int
     public var loopEnd: Int
     public var loopEnabled: Bool
@@ -279,7 +308,8 @@ public struct Score: Identifiable, Codable, Equatable, Sendable {
                 title: String = "Untitled", tempo: Double = 100, numerator: Int = 4,
                 denominator: Int = 4, key: Int = 0, mode: Tonality = .major, bars: Int = 16, tracks: [Track] = [],
                 auxes: [AuxChannel] = AuxChannel.defaults, markers: [Marker] = [], motifs: [Motif] = [], loopStart: Int = 0,
-                loopEnd: Int? = nil, loopEnabled: Bool = false, loopIntro: Bool = false) {
+                loopEnd: Int? = nil, loopEnabled: Bool = false, loopIntro: Bool = false,
+                brief: String = "", spots: [Spot] = [], passages: [Passage] = []) {
         self.schemaVersion = schemaVersion
         self.id = id
         self.revision = revision
@@ -294,6 +324,9 @@ public struct Score: Identifiable, Codable, Equatable, Sendable {
         self.auxes = auxes
         self.markers = markers
         self.motifs = motifs
+        self.brief = brief
+        self.spots = spots
+        self.passages = passages
         self.loopStart = loopStart
         self.loopEnd = loopEnd ?? 0
         self.loopEnabled = loopEnabled
@@ -317,6 +350,9 @@ public struct Score: Identifiable, Codable, Equatable, Sendable {
         auxes = try fields.decodeIfPresent([AuxChannel].self, forKey: .auxes) ?? AuxChannel.defaults
         markers = try fields.decode([Marker].self, forKey: .markers)
         motifs = try fields.decode([Motif].self, forKey: .motifs)
+        brief = try fields.decodeIfPresent(String.self, forKey: .brief) ?? ""
+        spots = try fields.decodeIfPresent([Spot].self, forKey: .spots) ?? []
+        passages = try fields.decodeIfPresent([Passage].self, forKey: .passages) ?? []
         loopStart = try fields.decode(Int.self, forKey: .loopStart)
         loopEnd = try fields.decode(Int.self, forKey: .loopEnd)
         loopEnabled = try fields.decode(Bool.self, forKey: .loopEnabled)

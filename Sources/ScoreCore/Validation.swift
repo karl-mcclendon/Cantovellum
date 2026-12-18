@@ -26,8 +26,12 @@ private func checkID(_ id: String, kind: String, seen: inout Set<String>) throws
 }
 
 extension Score {
+    static func checkSchema(_ version: Int) throws {
+        try require((1...3).contains(version), "Unsupported project schema \(version). Expected version 1, 2 or 3.")
+    }
+
     public func validate() throws {
-        try require((1...2).contains(schemaVersion), "Unsupported project schema \(schemaVersion). Expected version 1 or 2.")
+        try Self.checkSchema(schemaVersion)
         try require(id.contains { !$0.isWhitespace }, "Score ID is blank.")
         try require(revision >= 0, "Project revision must be nonnegative.")
         try require((20...400).contains(tempo), "Tempo must be between 20 and 400 BPM.")
@@ -81,7 +85,18 @@ extension Score {
         for motif in motifs {
             try checkID(motif.id, kind: "motif", seen: &templateIDs)
             var ids = Set<String>()
-            try checkNotes(motif.notes, from: motif.name, limit: 10_000 * ticksPerBar, ids: &ids)
+            let limit = motif.length ?? 10_000 * ticksPerBar
+            try require((1...10_000 * ticksPerBar).contains(limit), "Invalid sketch length for \(motif.name).")
+            try checkNotes(motif.notes, from: motif.name, limit: limit, ids: &ids)
+            let bass = Set(motif.bassNoteIDs)
+            try require(bass.count == motif.bassNoteIDs.count && ids.isSuperset(of: bass),
+                        "Bass staff in \(motif.name) refers to a missing or repeated note.")
+            if !bass.isEmpty && motif.notes.contains(where: \.tieToNext) {
+                let lower = motif.notes.filter { bass.contains($0.id) }
+                let upper = motif.notes.filter { !bass.contains($0.id) }
+                try require(Track.brokenTies(lower).isEmpty && Track.brokenTies(upper).isEmpty,
+                            "A tie in \(motif.name) must continue on the same piano staff.")
+            }
         }
         try require(auxes.count <= AuxChannel.limit, "A score supports up to \(AuxChannel.limit) aux channels.")
         var auxIDs = Set<String>()
@@ -131,6 +146,57 @@ extension Score {
                 try sound.validate()
             }
             for effect in track.effects { try effect.validate() }
+        }
+        try validateComposition(motifIDs: templateIDs)
+    }
+
+    private func validateComposition(motifIDs: Set<String>) throws {
+        var spotIDs = Set<String>()
+        for spot in spots {
+            try checkID(spot.id, kind: "spot", seen: &spotIDs)
+            if let id = spot.motifID {
+                try require(motifIDs.contains(id), "Spot \(spot.id) refers to unknown sketch \(id).")
+            }
+            if let seconds = spot.seconds {
+                try require(seconds.isFinite && seconds >= 0 && tick(at: seconds) < Int.max,
+                            "Spot \(spot.id) needs a nonnegative time in seconds.")
+                if let end = spot.endSeconds {
+                    try require(end.isFinite && end > seconds && tick(at: end) < Int.max,
+                                "Spot \(spot.id) must end after it starts.")
+                } else {
+                    try require(spot.endTick == nil, "Use endSeconds for a fixed-time spot.")
+                }
+            } else {
+                try require(spot.endSeconds == nil, "Use endTick for a musical spot.")
+                try require((0...lengthTicks).contains(spot.tick), "Spot \(spot.id) lies outside the project.")
+                if let end = spot.endTick {
+                    try require(end > spot.tick && end <= lengthTicks,
+                                "Spot \(spot.id) must end after it starts and within the project.")
+                }
+            }
+        }
+        guard !passages.isEmpty else { return }
+        let noteIDs = passageNotesByTrack
+        var passageIDs = Set<String>()
+        for passage in passages {
+            try checkID(passage.id, kind: "passage", seen: &passageIDs)
+            try require(passage.motifID != nil || passage.spotID != nil,
+                        "Passage \(passage.id) needs a sketch or spot.")
+            if let id = passage.motifID {
+                try require(motifIDs.contains(id), "Passage \(passage.id) refers to unknown sketch \(id).")
+            }
+            if let id = passage.spotID {
+                try require(spotIDs.contains(id), "Passage \(passage.id) refers to unknown spot \(id).")
+            }
+            guard let notes = noteIDs[passage.trackID] else {
+                throw ScoreError.invalid("Passage \(passage.id) refers to unknown track \(passage.trackID).")
+            }
+            try require(!passage.noteIDs.isEmpty, "Passage \(passage.id) needs at least one note.")
+            var ids = Set<String>()
+            for id in passage.noteIDs {
+                try require(notes.contains(id), "Note \(id) is missing from track \(passage.trackID).")
+                try checkID(id, kind: "passage note", seen: &ids)
+            }
         }
     }
 }

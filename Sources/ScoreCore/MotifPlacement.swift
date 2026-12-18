@@ -38,6 +38,12 @@ public struct MotifTransform: Codable, Equatable, Sendable {
                 tieTargets.insert(Track.Attack(pitch: note.pitch, tick: note.start + note.duration))
             }
         }
+        if let span = motif.length {
+            guard span >= length && span <= Int(UInt32.max) else {
+                throw ScoreError.invalid("Invalid sketch length for \(motif.name).")
+            }
+            length = span
+        }
         func scaled(_ tick: Int) -> Int { Int((Double(tick) * stretch).rounded()) }
         return try motif.notes.map { source in
             var note = source
@@ -64,24 +70,28 @@ extension Score {
     @discardableResult
     public mutating func placeMotif(_ templateID: String, on trackID: String, at start: Int,
                                     transform: MotifTransform = .init(), count: Int = 1,
-                                    interval: Int? = nil) throws -> [Note] {
+                                    interval: Int? = nil, spotID: String? = nil) throws -> [Note] {
         guard let track = tracks.firstIndex(where: { $0.id == trackID }) else {
             throw ScoreError.invalid("Unknown track \(trackID).")
         }
         guard let motif = motifs.first(where: { $0.id == templateID }) else {
             throw ScoreError.invalid("Unknown motif \(templateID).")
         }
+        if let spotID, !spots.contains(where: { $0.id == spotID }) {
+            throw ScoreError.invalid("Unknown spot \(spotID).")
+        }
         guard (1...1024).contains(count), motif.notes.count <= 1_000_000 / count,
               (1...Int(Int32.max)).contains(interval ?? 1), start >= 0, start < lengthTicks else {
             throw ScoreError.invalid("Invalid placement start, interval, repeat count or too many generated notes.")
         }
         let relative = try transform.transformed(motif)
-        let sourceLength = motif.notes.map { $0.start + $0.duration }.max() ?? 0
-        let spacing = interval ?? max(1, Int((Double(sourceLength) * transform.stretch).rounded()))
+        let spacing = interval ?? max(1, Int((Double(motif.durationTicks) * transform.stretch).rounded()))
         var notes: [Note] = []
+        var links: [Passage] = []
         notes.reserveCapacity(relative.count * count)
         for index in 0..<count {
             let offset = start + index * spacing
+            let first = notes.count
             for source in relative {
                 guard offset < lengthTicks, source.start + source.duration <= lengthTicks - offset else {
                     throw ScoreError.invalid("Placement of \(motif.name) at tick \(offset) extends outside the score.")
@@ -91,19 +101,22 @@ extension Score {
                 note.start += offset
                 notes.append(note)
             }
+            links.append(Passage(motifID: templateID, spotID: spotID, trackID: trackID,
+                                 noteIDs: notes[first...].map(\.id)))
         }
         tracks[track].notes.append(contentsOf: notes)
+        passages.append(contentsOf: links)
         return notes
     }
 
     public mutating func defineMotif(_ motif: Motif) throws {
-        guard !motif.notes.isEmpty else { throw ScoreError.invalid("The motif is empty.") }
         var candidate = self
         if let index = motifs.firstIndex(where: { $0.id == motif.id }) {
             candidate.motifs[index] = motif
         } else {
             candidate.motifs.append(motif)
         }
+        candidate.reconcileComposition()
         try candidate.validate()
         self = candidate
     }
@@ -113,5 +126,6 @@ extension Score {
             throw ScoreError.invalid("Unknown motif \(id).")
         }
         motifs.remove(at: index)
+        reconcileComposition()
     }
 }

@@ -3,21 +3,28 @@
 `import ScoreCore` exposes the project model and local storage API. Use the
 [CLI and MCP guide](CLI.md) for JSON edit operations.
 
-## Project schemas 1 and 2
+## Project schemas 1–3
 
 A `.canto` file is UTF-8 JSON. Opening it leaves the file untouched.
-`ScoreStore.save` retains schema 1 until a project contains a pinned sound,
-playback articulation, explicit pitch spelling, multiple marks, a direction,
-a slur endpoint or an explicit tie. Saving these promotes the file to
-schema 2. This applies to notes in phrase templates as well. Subsequent
-saves retain schema 2.
-Schema 1 readers reject these files. Older schema 2 readers may drop
+`ScoreStore.save` upgrades the file when its contents require a newer schema.
+Subsequent saves retain that version even after removing the new fields.
+
+| Schema | Minimum version required by the content |
+| --- | --- |
+| 1 | Basic projects, including existing motifs with notes. |
+| 2 | Pinned sounds, playback articulations, explicit spellings, multiple marks, playing directions, slur endpoints or ties on score or sketch notes. |
+| 3 | A brief, spots, passage links, or a sketch with text, explicit length, bass staff assignments or no notes. |
+
+Schemas 1 and 2 load with an empty brief, spots and passages when those
+fields are absent. Existing motif notes and IDs survive the upgrade.
+Placing a motif now records a passage, so saving the placement requires
+schema 3. Earlier readers reject newer schemas. Older schema 2 readers may drop
 playback articulations and custom lists on save. Readers predating aux
 channels can discard the extra sends, return settings and embedded impulses.
 
-The project model values conform to `Codable`,
-`Equatable` and `Sendable`. Score, Track, Note and Motif also conform to
-`Identifiable`. Their initializers accept string IDs and default to UUIDs.
+The project model values conform to `Codable`, `Equatable` and `Sendable`.
+Score, Track, Note, Motif, Spot and Passage conform to `Identifiable`.
+Their initializers accept string IDs and default to UUIDs.
 
 ```swift
 Score(schemaVersion: Int = 1, id: String = UUID().uuidString, revision: Int = 0,
@@ -27,7 +34,8 @@ Score(schemaVersion: Int = 1, id: String = UUID().uuidString, revision: Int = 0,
       markers: [Marker] = [],
       motifs: [Motif] = [],
       loopStart: Int = 0, loopEnd: Int? = nil, loopEnabled: Bool = false,
-      loopIntro: Bool = false)
+      loopIntro: Bool = false, brief: String = "", spots: [Spot] = [],
+      passages: [Passage] = [])
 
 Track(id: String = UUID().uuidString, name: String = "Piano", program: Int = 0,
       clef: Clef = .treble, volume: Double = 0.8, pan: Double = 0,
@@ -50,7 +58,13 @@ Note(id: String = UUID().uuidString, pitch: Int = 60, start: Int = 0,
 Control(tick: Int = 0, number: Int = 11, value: Int = 100)
 Marker(tick: Int = 0, name: String = "Marker")
 Motif(id: String = UUID().uuidString, name: String = "Motif",
-      notes: [Note] = [])
+      notes: [Note] = [], text: String = "", length: Int? = nil,
+      bassNoteIDs: [String] = [])
+Spot(id: String = UUID().uuidString, name: String, text: String = "",
+     tick: Int, endTick: Int? = nil, seconds: Double? = nil,
+     endSeconds: Double? = nil, motifID: String? = nil)
+Passage(id: String = UUID().uuidString, motifID: String? = nil,
+        spotID: String? = nil, trackID: String, noteIDs: [String])
 Plugin(type: String = "aumu", subtype: String = "samp",
        manufacturer: String = "appl", name: String = "Sampler",
        state: Data? = nil, bypass: Bool = false)
@@ -63,7 +77,7 @@ Plugin(type: String = "aumu", subtype: String = "samp",
 | Bounds | Notes have positive duration and must fit within the score. Controllers precede the end tick. Markers may sit at the end tick. A cycle has positive length and excludes its end tick. An omitted initializer end defaults to the score length. |
 | Cycle | With `loopEnabled` and `loopIntro` true, playback from before the cycle plays the intro once and repeats only the cycle. An absent `loopIntro` defaults to false. |
 | Key | Signed fifths from −7 to 7. `Tonality` is `major` or `minor`. Absent or null `mode` decodes as major. Saving writes the mode. |
-| IDs | Nonblank. Track IDs are unique per score. All parts share a note ID namespace. Template IDs are unique per score. Each template has its own note ID namespace. |
+| IDs | Nonblank. Track, sketch, spot and passage IDs are unique within each collection. All score parts share a note ID namespace. Each sketch has its own note ID namespace. |
 | MIDI | Pitch, GM program, controller number and value are 0–127. Velocity is 1–127. |
 | Mix | Track volume and sends range from 0 to 1. Pan ranges from −1 to 1. Aux volume ranges from 0 to 2. Track order determines staff order. |
 | Audio Units | Component codes contain four printable ASCII bytes, including spaces. JSON encodes optional state as Base64. Use [trusted components](Plugins.md). |
@@ -78,8 +92,9 @@ part and defaults to 16 bars. `Score.demo()` returns the orchestral demo.
 `score.newFromEnsemble(title:)` returns a fresh score at revision 0.
 The title defaults to `Untitled`. It keeps track order, IDs, clefs, patches,
 effects, gain, pan, sends, auxes, tempo, meter, key, mode and bar count. It clears
-notes, controllers, markers and phrase templates, resets mute and solo, and
-disables cycling with the range set to the full score.
+notes, controllers, markers, the brief, sketches, spots and passages.
+It resets mute and solo and disables cycling with the range set to the
+full score.
 
 The app exposes this as **New Score with Current Ensemble**. The CLI uses
 `canto new next.canto --template source.canto` and saves at revision 1.
@@ -223,14 +238,74 @@ range from 0–127 with velocities 1–127. Controller rows share the Normal CC
 number (0–119) with values 0–127. Lead time is 0–480 ticks. Updating the
 track's plug-in state marks active triggers unverified.
 
-## Optional phrase templates
+## Brief, sketches and spotting
 
-`defineMotif(_:)` stores a nonempty template of relative notes.
-`placeMotif(_:on:at:transform:count:interval:)` inserts ordinary notes with
-new IDs and returns them. `MotifTransform` accepts transpose, stretch,
-retrograde, inversion pivot and velocity override. The repeat interval
-defaults to the scaled phrase length. Redefining a template or calling
-`removeMotif(_:)` leaves existing notes unchanged.
+`score.brief` holds the overall musical direction. A sketch holds a musical
+idea and a spot describes what should happen at a point or over a span.
+A passage links actual score notes to either or both. These fields stay
+in the project. MIDI and MusicXML exports include the placed music and
+keep spotting directions separate from score markers.
+
+```swift
+var score = Score(tempo: 120, tracks: [Track(id: "piano")],
+                  brief: "Leave space for dialogue.")
+let sketch = Motif(id: "home", name: "Home", notes: [
+    Note(id: "left", pitch: 48, duration: 960),
+    Note(id: "right", pitch: 67, start: 480)
+], text: "Leave the fifth open.", length: 1920, bassNoteIDs: ["left"])
+try score.defineMotif(sketch)
+let spot = Spot(id: "door", name: "Door opens", text: "Start the swell here.",
+                tick: score.tick(at: 6), seconds: 6, endSeconds: 8, motifID: sketch.id)
+score.spots.append(spot)
+try score.placeMotif(sketch.id, on: "piano", at: spot.start(in: score),
+                     spotID: spot.id)
+try score.validate()
+```
+
+### Piano sketches
+
+`score.motifs` stores the sketches. `defineMotif(_:)` adds or replaces a
+sketch by ID. A sketch can start as text alone. Its note ticks are relative
+to the sketch start. `bassNoteIDs` lists notes on the lower staff. All other
+notes use the upper staff. A tie must stay on one staff.
+
+`durationTicks` uses `length` when set, including trailing rests. An explicit
+length must cover all notes and be between one tick and 10,000 bars in the
+current meter. Without it, the duration ends at the last note release or
+is zero for an empty sketch.
+
+### Spot timing
+
+- For musical time, use `tick` and optionally `endTick` within
+  `0...score.lengthTicks`. The tick positions stay fixed when tempo changes.
+- For elapsed time, use nonnegative `seconds` and optionally `endSeconds`.
+  These take precedence over cached ticks. The time stays fixed when tempo
+  changes, even if it falls beyond the end of the score.
+
+An end must follow its start. Omit the end to mark a point. Call
+`spot.start(in: score)` and `spot.end(in: score)` for current tick positions.
+`score.seconds(at:)` and `score.tick(at:)` convert between units, rounding
+to the nearest tick. Loading and saving refresh cached ticks.
+
+### Passage links
+
+`placeMotif(_:on:at:transform:count:interval:spotID:)` requires a sketch
+with notes. It returns new score notes with fresh IDs and records a passage
+per repetition. The `at` argument sets the placement tick. An optional
+`spotID` links the passage to that spot. The spot's own `motifID` records
+the intended sketch independently of what was placed.
+
+`MotifTransform` accepts transpose, stretch, retrograde, inversion pivot
+and velocity override. The default repeat interval is the scaled sketch
+duration. Changing the source sketch, calling `removeMotif(_:)` or moving
+a spot leaves the placed notes unchanged.
+
+To link an existing variation, append a `Passage` with a `trackID`, one or
+more distinct note IDs on that track and a `motifID`, `spotID` or both.
+After deleting notes, tracks, sketches or spots directly, call
+`score.reconcileComposition()` before validation. This clears deleted
+references, retains surviving links and removes passages when the last
+note or last reference disappears. Saving rejects dangling IDs.
 
 ## Save and revise
 
@@ -254,3 +329,13 @@ A clean editor records automatic reload of the same project as one undoable
 change. Undo preserves the current revision in memory. Saving the restored
 content creates a new revision. Manual reload and a different project ID
 clear the editor’s undo history.
+
+`RevisionReview(previous:current:)` compares two snapshots. It exposes
+`summary`, `briefChanged`, `changedSketchIDs` and `changedSpotIDs`.
+`changedRanges` lists the affected score notes and controller events in
+both versions, including the original position of a moved note. Gaps of
+less than two bars in the current meter join adjacent changes. Each range
+ends at the last note release or one tick past the last controller event.
+`changedTicks` covers all ranges, or is `nil` when there are none.
+`performanceChanged` flags tempo, mix and part sound changes so callers can
+compare playback at the current position even without note edits.

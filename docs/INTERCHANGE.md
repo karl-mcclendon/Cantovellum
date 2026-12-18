@@ -71,8 +71,9 @@ Slurs and playing directions apply across a part. Nested and independent
 per-voice slurs cannot be represented. MIDI editors that discard sequencer
 metadata retain the sounding duration of tied notes.
 
-Keep the original `.canto` file for project IDs, the current revision, motif
-links, loops, mute and solo state, sound versions, articulation maps,
+Keep the original `.canto` file for project IDs, the current revision,
+the brief, piano sketches, spotting directions, passage links, loops,
+mute and solo state, sound versions, articulation maps,
 Audio Units and effects. Exports omit generated keyswitches and technique
 controllers. Explicitly written low notes and controller automation remain.
 Other applications may discard sequencer metadata and hidden directions.

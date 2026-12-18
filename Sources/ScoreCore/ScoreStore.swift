@@ -10,16 +10,17 @@ public enum ScoreStore {
         guard url.isFileURL else { throw ScoreError.invalid("Choose a local project file.") }
         let data = try Data(contentsOf: url)
         let decoder = JSONDecoder()
-        let score: Score
+        var score: Score
         do {
             score = try decoder.decode(Score.self, from: data)
         } catch let error as DecodingError {
-            if let version = try? decoder.decode(Header.self, from: data).schemaVersion, !(1...2).contains(version) {
-                throw ScoreError.invalid("Unsupported project schema \(version). Expected version 1 or 2.")
+            if let version = try? decoder.decode(Header.self, from: data).schemaVersion {
+                try Score.checkSchema(version)
             }
             throw ScoreError.invalid("Cannot read \(url.lastPathComponent). \(description(of: error))")
         }
         try score.validate()
+        score.synchronizeSpotTimes()
         return score
     }
 
@@ -53,9 +54,13 @@ public enum ScoreStore {
         guard actual != Int.max else { throw ScoreError.invalid("Revision limit reached. Save a copy.") }
 
         var committed = score
-        if score.tracks.contains(where: { $0.pin != nil || $0.notes.contains(where: \.requiresSchemaTwo) }) ||
+        committed.synchronizeSpotTimes()
+        if !score.brief.isEmpty || !score.spots.isEmpty || !score.passages.isEmpty ||
+            score.motifs.contains(where: { $0.notes.isEmpty || !$0.text.isEmpty || $0.length != nil || !$0.bassNoteIDs.isEmpty }) {
+            committed.schemaVersion = 3
+        } else if score.tracks.contains(where: { $0.pin != nil || $0.notes.contains(where: \.requiresSchemaTwo) }) ||
             score.motifs.contains(where: { $0.notes.contains(where: \.requiresSchemaTwo) }) {
-            committed.schemaVersion = 2
+            committed.schemaVersion = max(score.schemaVersion, 2)
         }
         committed.revision = (actual ?? 0) + 1
         let encoder = JSONEncoder()

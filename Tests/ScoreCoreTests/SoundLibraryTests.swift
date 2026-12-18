@@ -190,7 +190,8 @@ final class SoundLibraryTests: XCTestCase {
 
     func testLegacyUpgradeAndPerformanceResolution() throws {
         let file = try directory().appendingPathComponent("legacy.canto")
-        let legacy = try ScoreStore.save(Score.demo(), to: file, expectedRevision: nil)
+        let source = Score(key: 2, tracks: [Track(notes: [Note()])], motifs: [Motif(notes: [Note()])])
+        let legacy = try ScoreStore.save(source, to: file, expectedRevision: nil)
         XCTAssertEqual(legacy.schemaVersion, 1)
         XCTAssertEqual(try ScoreStore.load(file), legacy)
         var score = legacy

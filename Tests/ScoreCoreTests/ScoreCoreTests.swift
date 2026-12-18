@@ -35,8 +35,11 @@ final class ScoreCoreTests: XCTestCase {
         XCTAssertEqual(score.ticksPerBar, 1440)
         XCTAssertEqual(score.markers.map(\.tick), [0, 5760, 11520])
         XCTAssertTrue(score.tracks.allSatisfy { !$0.notes.isEmpty && !$0.controls.isEmpty })
-        XCTAssertEqual(score.motifs.map(\.id), ["flight", "turn"])
+        XCTAssertEqual(score.motifs.map(\.id), ["flight", "turn", "crest"])
         XCTAssertTrue(score.motifs.allSatisfy { $0.notes.first?.start == 0 })
+        let crest = try XCTUnwrap(score.motifs.last)
+        XCTAssertEqual(crest.notes.filter { crest.bassNoteIDs.contains($0.id) }.map(\.pitch), [47, 54])
+        XCTAssertEqual(score.passages.filter { $0.motifID == crest.id }.map(\.trackID), ["flute", "cello"])
     }
 
     func testCycleIntroIsOptInForLegacyScoresAndSurvivesSave() throws {
@@ -83,6 +86,9 @@ final class ScoreCoreTests: XCTestCase {
         XCTAssertFalse(score.loopIntro)
         XCTAssertTrue(score.markers.isEmpty)
         XCTAssertTrue(score.motifs.isEmpty)
+        XCTAssertTrue(score.brief.isEmpty)
+        XCTAssertTrue(score.spots.isEmpty)
+        XCTAssertTrue(score.passages.isEmpty)
         XCTAssertEqual(score.tracks.count, source.tracks.count)
         for (part, oldPart) in zip(score.tracks, source.tracks) {
             let expected = Track(id: oldPart.id, name: oldPart.name, program: oldPart.program, clef: oldPart.clef,
@@ -117,7 +123,7 @@ final class ScoreCoreTests: XCTestCase {
 
     func testInvalidProjectData() {
         let invalid: [(inout Score) -> Void] = [
-            { $0.schemaVersion = 3 }, { $0.revision = -1 }, { $0.id = "" },
+            { $0.schemaVersion = 4 }, { $0.revision = -1 }, { $0.id = "" },
             { $0.numerator = Int.max }, { $0.denominator = 0 }, { $0.bars = Int.max },
             { $0.tempo = .nan }, { $0.key = 8 }, { $0.loopEnd = 0 }, { $0.loopStart = -1 },
             { $0.tracks[0].program = 128 }, { $0.tracks[0].volume = .infinity },
@@ -177,7 +183,7 @@ final class ScoreCoreTests: XCTestCase {
 
     func testRejectsMalformedAndFutureProjectsWithoutOverwriting() throws {
         let file = try projectURL()
-        for input in ["{", #"{"schemaVersion":3}"#, #"{"schemaVersion":"1"}"#] {
+        for input in ["{", #"{"schemaVersion":4}"#, #"{"schemaVersion":"1"}"#] {
             let data = Data(input.utf8)
             try data.write(to: file)
             XCTAssertThrowsError(try ScoreStore.load(file))

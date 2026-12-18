@@ -53,8 +53,8 @@ public enum ScoreStore {
         guard actual != Int.max else { throw ScoreError.invalid("Revision limit reached. Save a copy.") }
 
         var committed = score
-        if score.tracks.contains(where: { $0.pin != nil || $0.notes.contains(where: \.usesWrittenNotation) }) ||
-            score.motifs.contains(where: { $0.notes.contains(where: \.usesWrittenNotation) }) {
+        if score.tracks.contains(where: { $0.pin != nil || $0.notes.contains(where: \.requiresSchemaTwo) }) ||
+            score.motifs.contains(where: { $0.notes.contains(where: \.requiresSchemaTwo) }) {
             committed.schemaVersion = 2
         }
         committed.revision = (actual ?? 0) + 1

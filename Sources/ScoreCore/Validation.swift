@@ -49,6 +49,14 @@ extension Score {
                 try checkID(note.id, kind: "note", seen: &ids)
                 try require((0...127).contains(note.pitch), "\(part) note \(note.id) needs a MIDI pitch from 0 to 127.")
                 try require((1...127).contains(note.velocity), "\(part) note \(note.id) needs a velocity from 1 to 127.")
+                if let technique = note.playbackTechnique {
+                    try require(PatchTechnique.validLabel(technique, limit: 128),
+                                "\(part) note \(note.id) has an invalid playback technique ID.")
+                }
+                if let name = note.playbackTechniqueName {
+                    try require(note.playbackTechnique != nil && PatchTechnique.validLabel(name),
+                                "\(part) note \(note.id) has an invalid playback technique name.")
+                }
                 try require(note.start >= 0 && note.start < limit && note.duration > 0 && note.duration <= limit - note.start,
                             "\(part) note \(note.id) needs a positive duration within ticks 0 through \(limit).")
                 if let spelling = note.spelling {

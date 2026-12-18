@@ -86,13 +86,18 @@ extension MIDI {
             conductor.append(.meta(6, Array(marker.name.utf8), tick: marker.tick))
         }
         try append(conductor, ending: score.lengthTicks, to: &data)
-        for (index, track) in score.tracks.enumerated() {
-            let channel = channel(index)
+        var drumPort = 0
+        for (index, original) in score.tracks.enumerated() {
+            let track = original.drumKitPreview ?? original
+            let drums = track.currentSound.isDrumKit
+            let channel: UInt8 = drums ? 9 : channel(index)
+            let port = drums ? drumPort : index / 15
+            if drums { drumPort += 1 }
             var events = [
                 Event.meta(3, Array(track.name.utf8)),
-                Event.meta(0x21, [UInt8(index / 15 % 128)]),
+                Event.meta(0x21, [UInt8(port % 128)]),
                 Event.meta(0x7F, signature + "part \(track.clef.rawValue) \(track.volume) \(track.pan) \(track.reverb)".utf8),
-                Event(tick: 0, payload: [0xC0 | channel, UInt8(track.program)])
+                Event(tick: 0, payload: [0xC0 | channel, UInt8(drums ? 0 : track.program)])
             ]
             let levels = mixer(volume: track.volume, pan: track.pan, reverb: track.reverb)
             for control in levels + track.controls {

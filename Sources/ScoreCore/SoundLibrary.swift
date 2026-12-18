@@ -8,7 +8,7 @@ public struct SoundLibrary: Sendable {
         var sounds: [SoundPreset] = []
         var defaults: [Int: String] = [:]
 
-        private static let reserved = Set(["builtin", "default"] + Instrument.all.map {
+        private static let reserved = Set(["builtin", "default", SoundPreset.drumKit.name.lowercased()] + Instrument.all.map {
             SoundPreset.builtIn(program: $0.program).name.lowercased()
         })
 
@@ -40,6 +40,7 @@ public struct SoundLibrary: Sendable {
                 }
             }
             for (program, id) in defaults where programs[id] != program {
+                if program == DrumKit.program && id == SoundPreset.drumKit.id { continue }
                 throw ScoreError.invalid("The default sound for program \(program) is missing or incompatible.")
             }
         }
@@ -69,6 +70,7 @@ public struct SoundLibrary: Sendable {
     }
 
     public func defaultSound(for program: Int) -> SoundPreset {
+        if program == DrumKit.program, catalog.defaults[program] == SoundPreset.drumKit.id { return .drumKit }
         guard let id = catalog.defaults[program], let sound = sounds.first(where: { $0.id == id })
         else { return .builtIn(program: program) }
         return sound
@@ -133,7 +135,7 @@ public struct SoundLibrary: Sendable {
         if sound == .builtIn(program: sound.program) {
             update.defaults[sound.program] = nil
         } else {
-            guard sounds.contains(sound) else {
+            guard sound == .drumKit || sounds.contains(sound) else {
                 throw ScoreError.invalid("Save changes to this sound before making it the default.")
             }
             update.defaults[sound.program] = sound.id

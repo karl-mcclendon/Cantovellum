@@ -8,10 +8,6 @@ public enum Tonality: String, CaseIterable, Codable, Sendable {
     case major, minor
 }
 
-public enum Articulation: String, CaseIterable, Codable, Sendable {
-    case normal, legato, staccato, tenuto, accent, marcato, pizzicato, tremolo
-}
-
 public enum PlayingDirection: String, CaseIterable, Codable, Sendable {
     case pizzicato, arco
 }
@@ -24,6 +20,18 @@ public struct Note: Identifiable, Codable, Equatable, Sendable {
     public var start: Int
     public var duration: Int
     public var velocity: Int
+    public var playbackTechnique: String? {
+        didSet {
+            if oldValue != playbackTechnique || playbackTechnique == nil { playbackTechniqueName = nil }
+        }
+    }
+    public private(set) var playbackTechniqueName: String?
+
+    public mutating func setPlaybackTechnique(_ item: PatchTechnique?) {
+        playbackTechnique = item?.id
+        playbackTechniqueName = item?.name
+    }
+
     public var articulation: Articulation {
         didSet { if oldValue != articulation { additionalMarks = nil } }
     }
@@ -47,12 +55,15 @@ public struct Note: Identifiable, Codable, Equatable, Sendable {
     public init(id: String = UUID().uuidString, pitch: Int = 60, start: Int = 0,
                 duration: Int = 480, velocity: Int = 88, articulation: Articulation = .normal,
                 spelling: String? = nil, slurStart: Bool = false, slurEnd: Bool = false,
-                tieToNext: Bool = false, direction: PlayingDirection? = nil) {
+                tieToNext: Bool = false, direction: PlayingDirection? = nil, playbackTechnique: String? = nil,
+                playbackTechniqueName: String? = nil) {
         self.id = id
         self.pitch = pitch
         self.start = start
         self.duration = duration
         self.velocity = velocity
+        self.playbackTechnique = playbackTechnique
+        self.playbackTechniqueName = playbackTechnique == nil ? nil : playbackTechniqueName
         self.articulation = articulation
         self.spelling = spelling
         self.slurStart = slurStart
@@ -68,6 +79,8 @@ public struct Note: Identifiable, Codable, Equatable, Sendable {
         start = try fields.decode(Int.self, forKey: .start)
         duration = try fields.decode(Int.self, forKey: .duration)
         velocity = try fields.decode(Int.self, forKey: .velocity)
+        playbackTechnique = try fields.decodeIfPresent(String.self, forKey: .playbackTechnique)
+        playbackTechniqueName = try fields.decodeIfPresent(String.self, forKey: .playbackTechniqueName)
         articulation = try fields.decode(Articulation.self, forKey: .articulation)
         spelling = try fields.decodeIfPresent(String.self, forKey: .spelling)
         direction = try fields.decodeIfPresent(PlayingDirection.self, forKey: .direction)
@@ -84,6 +97,8 @@ public struct Note: Identifiable, Codable, Equatable, Sendable {
         try fields.encode(start, forKey: .start)
         try fields.encode(duration, forKey: .duration)
         try fields.encode(velocity, forKey: .velocity)
+        try fields.encodeIfPresent(playbackTechnique, forKey: .playbackTechnique)
+        try fields.encodeIfPresent(playbackTechniqueName, forKey: .playbackTechniqueName)
         try fields.encode(articulation, forKey: .articulation)
         try fields.encodeIfPresent(additionalMarks, forKey: .additionalMarks)
         try fields.encodeIfPresent(spelling, forKey: .spelling)
@@ -95,7 +110,7 @@ public struct Note: Identifiable, Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, pitch, start, duration, velocity, articulation, additionalMarks, spelling, direction
-        case slurStart, slurEnd, tieToNext
+        case slurStart, slurEnd, tieToNext, playbackTechnique, playbackTechniqueName
     }
 }
 
@@ -156,6 +171,7 @@ public struct Track: Identifiable, Codable, Equatable, Sendable {
     public var id: String
     public var name: String
     public var program: Int {
+        willSet { if newValue != program { retainPlaybackTechniqueNames() } }
         didSet { if oldValue != program { pin = nil } }
     }
     public var clef: Clef
@@ -167,6 +183,7 @@ public struct Track: Identifiable, Codable, Equatable, Sendable {
     public var notes: [Note]
     public var controls: [Control]
     public var instrument: Plugin? {
+        willSet { if newValue != instrument { retainPlaybackTechniqueNames() } }
         didSet {
             guard pin != nil else { return }
             guard oldValue?.type == instrument?.type, oldValue?.subtype == instrument?.subtype,
@@ -175,7 +192,7 @@ public struct Track: Identifiable, Codable, Equatable, Sendable {
                 return
             }
             if oldValue?.state != instrument?.state {
-                pin?.patchStateChanged(from: oldValue?.state, to: instrument?.state)
+                pin?.patchStateChanged(from: oldValue, to: instrument)
             }
         }
     }

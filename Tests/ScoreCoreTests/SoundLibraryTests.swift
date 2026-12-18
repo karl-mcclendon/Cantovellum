@@ -17,6 +17,37 @@ final class SoundLibraryTests: XCTestCase {
         return sound
     }
 
+    func testDrumKitIsIndependentOfMelodicTomAndSurvivesSaving() throws {
+        let folder = try directory()
+        let url = folder.appendingPathComponent("library.json")
+        let kit = SoundPreset.drumKit
+        let tom = SoundPreset.builtIn(program: 117)
+        var library = try SoundLibrary.load(from: url)
+        XCTAssertEqual(library.defaultSound(for: 117), tom)
+        XCTAssertEqual(SoundPreset.builtIns(for: 117), [tom, kit])
+        XCTAssertFalse(tom.isDrumKit)
+        let keys = kit.auditionRange()
+        XCTAssertEqual(keys.playable, Set(35...81))
+        XCTAssertEqual(Set(keys.hitNames.keys), keys.playable)
+        XCTAssertEqual(keys.hitNames[38], "Acoustic Snare")
+        XCTAssertEqual(keys.hitNames[49], "Crash Cymbal 1")
+        XCTAssertEqual(keys.hitNames[81], "Open Triangle")
+        XCTAssertFalse(keys.canPlay(34))
+        XCTAssertFalse(keys.canPlay(82))
+        try library.setDefault(kit)
+        XCTAssertEqual(try SoundLibrary.load(from: url).defaultSound(for: 117), kit)
+        var variant = kit
+        variant.name = "Festival kit"
+        let saved = try library.save(variant)
+        var part = Track(program: 117)
+        try part.applySound(saved)
+        let file = folder.appendingPathComponent("Kit.canto")
+        _ = try ScoreStore.save(Score(tracks: [part]), to: file, expectedRevision: nil)
+        XCTAssertTrue(try ScoreStore.load(file).tracks[0].currentSound.isDrumKit)
+        try library.setDefault(tom)
+        XCTAssertEqual(try SoundLibrary.load(from: url).defaultSound(for: 117), tom)
+    }
+
     func testPinnedPlaybackAndIndependentDefault() throws {
         let folder = try directory()
         let file = folder.appendingPathComponent("catalog.json")

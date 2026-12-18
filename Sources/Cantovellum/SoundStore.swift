@@ -119,10 +119,7 @@ extension SoundLibrary {
 extension SoundPreset {
     mutating func capturePatch(_ state: Data) {
         guard var plugin = instrument else { return }
-        if plugin.state != state {
-            patchStateChanged(from: plugin.state, to: state)
-            plugin.state = state
-        }
+        plugin.state = state
         plugin.bypass = false
         instrument = plugin
     }

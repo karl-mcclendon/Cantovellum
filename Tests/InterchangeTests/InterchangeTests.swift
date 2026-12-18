@@ -10,6 +10,66 @@ final class InterchangeTests: XCTestCase {
         return url
     }
 
+    func testDrumKitUsesChannelTenAndLeavesMelodicTomPitched() throws {
+        var kit = Track(name: "Drums", program: 117, clef: .bass,
+                        notes: [Note(pitch: 38), Note(pitch: 81, start: 480)])
+        try kit.applySound(.drumKit)
+        let tom = Track(name: "Tom", program: 117, notes: [Note(pitch: 38)])
+        for suffix in ["mid", "musicxml"] {
+            let file = temporary(suffix)
+            try InterchangeIO.write(Score(tracks: [kit, tom]), to: file)
+            if suffix == "mid" {
+                let bytes = try Data(contentsOf: file)
+                XCTAssertNotNil(bytes.range(of: Data([0x99, 38, UInt8(kit.notes[0].velocity)])))
+                XCTAssertNotNil(bytes.range(of: Data([0xC9, 0])))
+            }
+            let restored = try InterchangeIO.read(file)
+            XCTAssertEqual(restored.tracks.map { $0.currentSound.isDrumKit }, [true, false])
+            XCTAssertEqual(restored.tracks[0].notes.map(\.pitch), [38, 81])
+            XCTAssertEqual(restored.tracks[0].clef, .bass)
+            XCTAssertEqual(restored.tracks[1].program, 117)
+        }
+    }
+
+    func testMIDIMixesStandardKitAndIndependentBBCDrumsWithoutChangingNotation() throws {
+        let xml = """
+        <SPITFIREAUDIO_AUNTIE><META family="Percussion" name="Core - Untuned Percussion"/>
+        <ARTICS><ARTIC>
+        <SETTING id="a_name" value="Hits"/><SETTING id="a_active" value="2"/>
+        <SETTING id="t_enabled" value="1"/><SETTING id="t_type" value="1"/>
+        <SETTING id="t_keyswitch" value="0"/><SETTING id="t_midiChannel" value="1"/>
+        <SETTING id="t_latch" value="0"/><SETTING id="t_velFrom" value="1"/><SETTING id="t_velTo" value="127"/>
+        <SETTING id="rr_neighbourMin" value="48"/><SETTING id="rr_neighbourMax" value="74"/>
+        </ARTIC></ARTICS></SPITFIREAUDIO_AUNTIE>
+        """
+        var blob = Data("VC2!".utf8)
+        withUnsafeBytes(of: UInt32(xml.utf8.count).littleEndian) { blob.append(contentsOf: $0) }
+        blob.append(contentsOf: xml.utf8)
+        blob.append(0)
+        let state = try PropertyListSerialization.data(fromPropertyList: ["jucePluginState": blob], format: .binary, options: 0)
+        let plugin = Plugin(subtype: "Sant", manufacturer: "SpFi", state: state)
+        let bass = Track(name: "Gate", program: 117, notes: [Note(pitch: 48)], instrument: plugin)
+        var triangle = Track(name: "Iron", program: 117, notes: [Note(pitch: 64)], instrument: plugin)
+        triangle.instrument?.bypass = true
+        var kit = Track(name: "Kit", program: 117, notes: [Note(pitch: 38)])
+        try kit.applySound(.drumKit)
+        let score = Score(tracks: [bass, triangle, kit])
+        let file = temporary("mid")
+        try InterchangeIO.write(score, to: file)
+        let data = try Data(contentsOf: file)
+        for port: UInt8 in 0...2 {
+            XCTAssertNotNil(data.range(of: Data([0xFF, 0x21, 1, port])))
+        }
+        let imported = try InterchangeIO.read(file)
+        XCTAssertEqual(imported.tracks.map(\.name), ["Gate", "Iron", "Kit"])
+        XCTAssertEqual(imported.tracks.map { $0.notes.first?.pitch }, [35, 81, 38])
+        XCTAssertTrue(imported.tracks.allSatisfy { $0.currentSound.isDrumKit })
+        let notation = temporary("musicxml")
+        try InterchangeIO.write(score, to: notation)
+        XCTAssertEqual(try InterchangeIO.read(notation).tracks.map { $0.notes.first?.pitch }, [48, 64, 38])
+        XCTAssertEqual(score.tracks, [bass, triangle, kit])
+    }
+
     private func roundTrip(_ score: Score, suffix: String) throws {
         let file = temporary(suffix)
         try InterchangeIO.write(score, to: file)
@@ -33,8 +93,10 @@ final class InterchangeTests: XCTestCase {
             XCTAssertEqual(after.reverb, before.reverb, accuracy: 1e-10)
             XCTAssertEqual(after.controls, before.controls)
             let fields = { (track: Track) in
-                track.notes.map { [$0.start, $0.pitch, $0.duration, $0.velocity, Articulation.allCases.firstIndex(of: $0.articulation) ?? -1] }
-                    .sorted { $0.lexicographicallyPrecedes($1) }
+                track.notes.map { note in
+                    [note.start, note.pitch, note.duration, note.velocity] +
+                        note.marks.map { Articulation.allCases.firstIndex(of: $0) ?? -1 }
+                }.sorted { $0.lexicographicallyPrecedes($1) }
             }
             XCTAssertEqual(fields(before), fields(after))
         }
@@ -53,7 +115,7 @@ final class InterchangeTests: XCTestCase {
         let track = Track(name: "A & B <viola>", program: 41, clef: .alto, notes: notes,
                           controls: [Control(tick: 0, number: 7, value: 0), Control(tick: 3110, number: 1, value: 85),
                                      Control(tick: 3110, number: 64, value: 117), Control(tick: 3300, number: 64, value: 0)])
-        var score = Score(title: "Étude <I> & 変", tempo: 94.5, numerator: 5, denominator: 8, key: -3, bars: 4,
+        var score = Score(title: "Étude <I> & 変", tempo: 94.5, numerator: 5, denominator: 8, key: -3, bars: 8,
                           tracks: [track, Track(name: "Cello", program: 42, clef: .tenor)])
         score.markers = [Marker(tick: 53, name: "A & B"), Marker(tick: score.lengthTicks, name: "Fine")]
         for suffix in ["mid", "musicxml"] { try roundTrip(score, suffix: suffix) }
@@ -63,6 +125,78 @@ final class InterchangeTests: XCTestCase {
         for tag in ["<chord/>", "<tie type=\"start\"/>", "<tie type=\"stop\"/>", "<backup>", "<rest/>", "<dynamics>"] {
             XCTAssertTrue(xml.contains(tag), "Missing \(tag)")
         }
+    }
+
+    func testCompoundMarksKeepTheirIdentityOnChordsAndTies() throws {
+        var notes = [
+            Note(pitch: 60, start: 1440, tieToNext: true),
+            Note(pitch: 64, start: 1440, duration: 960),
+            Note(pitch: 67, start: 1440, duration: 960),
+            Note(pitch: 60, start: 1920),
+            Note(pitch: 62, start: 2400),
+            Note(pitch: 63, start: 2880)
+        ]
+        notes[0].marks = [.accent, .mutedMarcato]
+        notes[1].marks = [.conSordino, .marcato]
+        notes[2].marks = [.sulPonticelloTremolo, .sforzando]
+        notes[3].marks = [.tenuto, .shortHarmonic]
+        notes[4].marks = [.legatoText, .trillMinorSecond]
+        notes[5].marks = [.bartokPizzicato, .accent]
+        let score = Score(bars: 2, tracks: [Track(notes: notes)])
+        for suffix in ["mid", "musicxml"] { try roundTrip(score, suffix: suffix) }
+
+        let file = temporary("musicxml")
+        try InterchangeIO.write(score, to: file)
+        let xml = try String(contentsOf: file, encoding: .utf8)
+        for tag in ["<strong-accent/>", "<play><mute>on</mute></play>", "<sfz/>", "<harmonic/>",
+                    "<snap-pizzicato/>", "<other-technical>legato</other-technical>", "<staccato/>"] {
+            XCTAssertTrue(xml.contains(tag), "Missing \(tag)")
+        }
+        let edited = xml.replacingOccurrences(of: "<strong-accent/>", with: "<spiccato/>")
+        try Data(edited.utf8).write(to: file)
+        let restored = try XCTUnwrap(InterchangeIO.read(file).tracks.first)
+        XCTAssertEqual(restored.notes.first?.marks, [.accent, .conSordino, .spiccato])
+    }
+
+    func testTrillAccidentalsFollowTheWrittenPitch() throws {
+        let notes = [
+            Note(pitch: 61, articulation: .trillMinorSecond, spelling: "C#4"),
+            Note(pitch: 61, start: 480, articulation: .trillMinorSecond, spelling: "Db4"),
+            Note(pitch: 64, start: 960, articulation: .trillMajorSecond),
+            Note(pitch: 67, start: 1440, articulation: .trill)
+        ]
+        let file = temporary("musicxml")
+        try InterchangeIO.write(Score(bars: 1, tracks: [Track(notes: notes)]), to: file)
+        let xml = try String(contentsOf: file, encoding: .utf8)
+        for (interval, symbol) in [("half", "natural"), ("half", "flat-flat"), ("whole", "sharp")] {
+            XCTAssertTrue(xml.contains("<trill-mark trill-step=\"\(interval)\"/><accidental-mark placement=\"above\">\(symbol)</accidental-mark>"))
+        }
+        let printed = xml.replacingOccurrences(of: " trill-step=\"half\"", with: "")
+            .replacingOccurrences(of: " trill-step=\"whole\"", with: "")
+        try Data(printed.utf8).write(to: file)
+        let restored = try XCTUnwrap(InterchangeIO.read(file).tracks.first)
+        XCTAssertEqual(restored.notes.map(\.marks), notes.map(\.marks))
+    }
+
+    func testExternalNoteMarkingsStayOnTheirOwnNote() throws {
+        let source = """
+        <score-partwise><part id="P"><measure number="1">
+        <direction><direction-type><dynamics><sfz/></dynamics></direction-type><offset>1</offset></direction>
+        <note><pitch><step>G</step><octave>4</octave></pitch><duration>1</duration>
+        <notations><articulations><staccatissimo/><scoop/></articulations>
+        <technical><other-technical>con sord.</other-technical><double-tongue/></technical></notations>
+        <notations><ornaments><trill-mark trill-step="half"/></ornaments></notations></note>
+        <note><pitch><step>A</step><octave>4</octave></pitch><duration>1</duration>
+        <notations><articulations><other-articulation>legato</other-articulation></articulations></notations></note>
+        <note><pitch><step>B</step><octave>4</octave></pitch><duration>1</duration></note>
+        </measure></part></score-partwise>
+        """
+        let file = temporary("xml")
+        try Data(source.utf8).write(to: file)
+        let track = try XCTUnwrap(InterchangeIO.read(file).tracks.first)
+        XCTAssertEqual(track.notes.map(\.marks), [
+            [.staccatissimo, .rip, .conSordino, .multipleTonguing, .trillMinorSecond], [.legato, .sforzando], []
+        ])
     }
 
     func testDMinorSignatureAndLeadingTone() throws {

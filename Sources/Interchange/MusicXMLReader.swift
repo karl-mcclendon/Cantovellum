@@ -1,7 +1,7 @@
 import Foundation
 import ScoreCore
 
-private extension XMLElement {
+extension XMLElement {
     func children(_ name: String) -> [XMLElement] { elements(forName: name) }
     func child(_ name: String) -> XMLElement? { children(name).first }
     func attribute(_ name: String) -> String? { attribute(forName: name)?.stringValue }
@@ -52,10 +52,13 @@ extension MusicXML {
             let written = definition?.child("score-instrument")?.text("instrument-name") ?? definition?.text("part-name")
             let program = midi?.int("midi-program") ?? ((written.flatMap(Instrument.find)?.program ?? 0) + 1)
             guard (1...128).contains(program) else { throw ScoreError.invalid("Invalid MIDI program in MusicXML.") }
-            let instrument = Instrument.lookup(program - 1)
-            let track = Track(name: definition?.text("part-name") ?? instrument.name, program: program - 1,
-                              clef: instrument.clef, volume: (midi?.decimal("volume") ?? 80) / 100,
+            let drums = midi?.int("midi-channel") == 10
+            let instrument = Instrument.lookup(drums ? DrumKit.program : program - 1)
+            var track = Track(name: definition?.text("part-name") ?? (drums ? "Drum Kit" : instrument.name),
+                              program: instrument.program, clef: drums ? .bass : instrument.clef,
+                              volume: (midi?.decimal("volume") ?? 80) / 100,
                               pan: max(-1, min(1, (midi?.decimal("pan") ?? 0) / 90)))
+            if drums { try track.applySound(.drumKit) }
             var part = Part(track: track, bar: score.ticksPerBar)
             for measure in measures {
                 try part.readMeasure(measure, song: &self)
@@ -72,6 +75,7 @@ extension MusicXML {
         var transpose = 0
         var start = 0
         var directions: [(tick: Int, velocity: Int?, pizzicato: Bool?)] = []
+        var sforzandoTicks = Set<Int>()
         var ties: [String: Int] = [:]
         var tiedOnsets = [Int: Set<Int>]()
         var hasClef = false
@@ -90,6 +94,7 @@ extension MusicXML {
                     index += 1
                 }
                 if track.notes[i].velocity == 0 { track.notes[i].velocity = velocity }
+                if sforzandoTicks.contains(track.notes[i].start) { track.notes[i].marks.append(.sforzando) }
                 let note = track.notes[i]
                 if tiedOnsets[note.start + note.duration]?.remove(note.pitch) != nil {
                     track.notes[i].tieToNext = true
@@ -195,9 +200,11 @@ extension MusicXML {
             return Int(min(127, max(1, (percent * 0.9).rounded())))
         }
 
-        func marking(_ node: XMLElement?) -> Int? {
-            guard let symbol = node?.child("dynamics")?.elements.first?.name else { return nil }
-            return MusicXML.dynamics.first { $0.name == symbol }?.value
+        func marking(_ node: XMLElement) -> Int? {
+            for symbol in node.children("dynamics").flatMap(\.elements) {
+                if let dynamic = MusicXML.dynamics.first(where: { $0.name == symbol.name }) { return dynamic.value }
+            }
+            return nil
         }
 
         mutating func direction(_ element: XMLElement, at tick: Int, song: inout Song) throws {
@@ -222,6 +229,7 @@ extension MusicXML {
                     if words.hasPrefix("pizz") { pizzicato = true }
                     if words.hasPrefix("arco") { pizzicato = false }
                 }
+                if type.child("dynamics")?.child("sfz") != nil { sforzandoTicks.insert(tick) }
                 if let text = type.text("other-direction"), text.hasPrefix("Cantovellum reverb "),
                    let level = Double(text.dropFirst("Cantovellum reverb ".count)) {
                     track.reverb = level
@@ -263,14 +271,14 @@ extension MusicXML {
             let pitch = 12 * (octave + 1) + pitchClass + Int(alter.rounded()) + transpose
             let voice = (element.text("staff") ?? "1") + "/" + (element.text("voice") ?? "1")
             let key = "\(voice)/\(pitch)"
-            let notations = element.child("notations")
-            let links = element.children("tie") + (notations?.children("tied") ?? [])
+            let notations = element.children("notations")
+            let links = element.children("tie") + notations.flatMap { $0.children("tied") }
             let types = links.compactMap { $0.attribute("type") }
             let stop = types.contains("stop") || types.contains("continue")
             let start = types.contains("start") || types.contains("continue")
-            let explicit = notations?.children("other-notation").contains { $0.stringValue == "Cantovellum tie" } == true
-            let slurs = notations?.children("slur") ?? []
-            let noteVelocity = velocityPercent(element.attribute("dynamics")) ?? marking(notations) ?? 0
+            let explicit = notations.contains { $0.children("other-notation").contains { $0.stringValue == "Cantovellum tie" } }
+            let slurs = notations.flatMap { $0.children("slur") }
+            let noteVelocity = velocityPercent(element.attribute("dynamics")) ?? notations.compactMap { marking($0) }.first ?? 0
             let index: Int
             if stop, !explicit, tick == self.start, let i = ties[key], track.notes[i].start + track.notes[i].duration == tick {
                 index = i
@@ -280,38 +288,16 @@ extension MusicXML {
                 index = track.notes.count
                 var note = Note(pitch: pitch, start: tick, duration: duration, velocity: noteVelocity)
                 if stop { tiedOnsets[tick, default: []].insert(pitch) }
-                note.marks = articulations(element, notations)
+                let writtenStep = ["C", "D", "E", "F", "G", "A", "B"].firstIndex(of: step).map { octave * 7 + $0 }
+                note.marks = MusicXML.marks(element, notations: notations, step: writtenStep, pitch: pitch - transpose)
                 note.slurStart = slurs.contains { $0.attribute("type") == "start" }
                 note.slurEnd = slurs.contains { $0.attribute("type") == "stop" }
-                if transpose == 0, abs(alter) <= 2, let position = ["C", "D", "E", "F", "G", "A", "B"].firstIndex(of: step) {
-                    note.spelling = Pitch.spelling(step: octave * 7 + position, alteration: Int(alter.rounded()))
+                if transpose == 0, abs(alter) <= 2, let writtenStep {
+                    note.spelling = Pitch.spelling(step: writtenStep, alteration: Int(alter.rounded()))
                 }
                 track.notes.append(note)
             }
             ties[key] = start ? index : nil
-        }
-
-        func articulations(_ element: XMLElement, _ notation: XMLElement?) -> [Articulation] {
-            var result = [Articulation]()
-            for group in notation?.elements ?? [] {
-                switch group.name {
-                case "articulations":
-                    for mark in group.elements {
-                        let tag = mark.name == "other-articulation" ? mark.stringValue : mark.name
-                        switch tag {
-                        case "strong-accent": result.append(.marcato)
-                        case "staccatissimo": result.append(.staccato)
-                        default:
-                            if let tag, let value = Articulation(rawValue: tag) { result.append(value) }
-                        }
-                    }
-                case "ornaments" where group.child("tremolo") != nil: result.append(.tremolo)
-                case "technical" where group.text("other-technical") == "pizz.": result.append(.pizzicato)
-                default: break
-                }
-            }
-            if element.attribute("pizzicato") == "yes" { result.append(.pizzicato) }
-            return result
         }
     }
 }

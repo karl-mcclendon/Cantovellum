@@ -18,11 +18,13 @@ extension MusicXML {
         """
         for (index, track) in score.tracks.enumerated() {
             let id = "P\(index + 1)"
+            let drums = track.currentSound.isDrumKit
+            let name = drums ? "Drum Kit" : Instrument.lookup(track.program).name
             xml += """
             <score-part id="\(id)">
             <part-name>\(escape(track.name))</part-name>
-            <score-instrument id="\(id)-I"><instrument-name>\(escape(Instrument.lookup(track.program).name))</instrument-name></score-instrument>
-            <midi-instrument id="\(id)-I"><midi-channel>\(MIDI.channel(index) + 1)</midi-channel><midi-program>\(track.program + 1)</midi-program><volume>\(track.volume * 100)</volume><pan>\(track.pan * 90)</pan></midi-instrument>
+            <score-instrument id="\(id)-I"><instrument-name>\(escape(name))</instrument-name></score-instrument>
+            <midi-instrument id="\(id)-I"><midi-channel>\(drums ? 10 : MIDI.channel(index) + 1)</midi-channel><midi-program>\(drums ? 1 : track.program + 1)</midi-program><volume>\(track.volume * 100)</volume><pan>\(track.pan * 90)</pan></midi-instrument>
             </score-part>
 
             """
@@ -38,7 +40,7 @@ extension MusicXML {
         return Data(xml.utf8)
     }
 
-    private static func escape(_ text: String) -> String {
+    static func escape(_ text: String) -> String {
         String(text.unicodeScalars.filter { $0.value >= 32 || [9, 10, 13].contains($0.value) })
             .replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
@@ -172,7 +174,9 @@ extension MusicXML {
         mutating func noteXML(_ note: Note, duration: Int, chord: Bool, voice: Int, stop: Bool, start: Bool) -> String {
             let spelling = score.keySignature.spelling(note)
             let alteration = spelling.alteration == 0 ? "" : "<alter>\(spelling.alteration)</alter>"
-            let pizzicato = note.marks.contains(.pizzicato) ? " pizzicato=\"yes\"" : ""
+            let marks = note.marks
+            let symbols = MusicXML.printedMarks(marks)
+            let pizzicato = marks.contains(where: \.isPizzicato) ? " pizzicato=\"yes\"" : ""
             var xml = "<note dynamics=\"\(Double(note.velocity) * 100 / 90)\"\(pizzicato)>"
             if chord { xml += "<chord/>" }
             xml += "<pitch><step>\(spelling.letter)</step>\(alteration)<octave>\(spelling.octave)</octave></pitch>"
@@ -190,22 +194,8 @@ extension MusicXML {
                 }
                 if note.slurEnd { notations += "<slur type=\"stop\" number=\"1\"/>" }
                 if note.slurStart { notations += "<slur type=\"start\" number=\"1\"/>" }
-                for mark in note.marks {
-                    switch mark {
-                    case .accent, .staccato, .tenuto:
-                        notations += "<articulations><\(mark.rawValue)/></articulations>"
-                    case .marcato:
-                        notations += "<articulations><strong-accent/></articulations>"
-                    case .legato:
-                        notations += "<articulations><other-articulation>legato</other-articulation></articulations>"
-                    case .tremolo:
-                        notations += "<ornaments><tremolo type=\"single\">3</tremolo></ornaments>"
-                    case .pizzicato:
-                        notations += "<technical><other-technical>pizz.</other-technical></technical>"
-                    case .normal: break
-                    }
-                }
-                if voice == 1 && !chord {
+                notations += MusicXML.notationXML(symbols, for: note, in: score.keySignature)
+                if voice == 1 && !chord && !marks.contains(.sforzando) {
                     let symbol = MusicXML.dynamics.min { abs($0.value - note.velocity) < abs($1.value - note.velocity) }?.name ?? "mf"
                     if symbol != dynamic {
                         notations += "<dynamics><\(symbol)/></dynamics>"
@@ -214,6 +204,9 @@ extension MusicXML {
                 }
             }
             if !notations.isEmpty { xml += "<notations>\(notations)</notations>" }
+            if symbols.contains(.conSordino) {
+                xml += "<play><mute>on</mute></play>"
+            }
             return xml + "</note>\n"
         }
     }

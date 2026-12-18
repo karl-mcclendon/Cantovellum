@@ -4,6 +4,10 @@ public enum Pitch {
     private static let sharpNames = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
     private static let flatNames = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"]
 
+    package static func isBlackKey(_ pitch: Int) -> Bool {
+        [1, 3, 6, 8, 10].contains(pitch % 12)
+    }
+
     public static func name(_ midi: Int, flats: Bool = false) -> String {
         guard (0...127).contains(midi) else { return "?" }
         return (flats ? flatNames : sharpNames)[midi % 12] + String(midi / 12 - 1)
@@ -108,6 +112,15 @@ public struct Instrument: Codable, Equatable, Sendable, Identifiable {
     public static func lookup(_ program: Int) -> Instrument {
         all.indices.contains(program) ? all[program] : all[0]
     }
+
+    private static let suggestedRanges: [Int: ClosedRange<Int>] = [
+        40: 55...103, 41: 48...91, 42: 36...84, 43: 28...67, 46: 24...103, 47: 38...57,
+        56: 52...82, 57: 40...72, 58: 28...65, 59: 52...82, 60: 34...77,
+        64: 56...88, 65: 49...81, 66: 44...76, 67: 36...69, 68: 58...91, 69: 52...81,
+        70: 34...75, 71: 50...94, 72: 74...108, 73: 60...96
+    ]
+
+    public var suggestedRange: ClosedRange<Int>? { Self.suggestedRanges[program] }
 
     public static func find(_ query: String) -> Instrument? {
         let text = query.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)

@@ -31,17 +31,7 @@ public struct NotePlayback: Codable, Equatable, Sendable {
     }
 }
 
-extension SoundPreset {
-    public func effectiveMapping(for mark: Articulation) -> ArticulationMapping {
-        let row = mapping(for: mark)
-        guard row.trigger.kind == .unverified || instrument?.bypass == true else { return row }
-        return SoundPreset.builtIn(program: program).mapping(for: mark)
-    }
-}
-
 extension SoundTrigger {
-    var active: Self? { sendsMIDI ? self : nil }
-
     func selectsSameTechnique(as other: Self) -> Bool {
         kind == other.kind && number == other.number && value == other.value
     }

@@ -249,7 +249,13 @@ extension MIDI {
             end = max(end, tick)
             for (channel, part) in parts.sorted(by: { $0.key < $1.key }) {
                 let label = parts.count == 1 ? name : name.map { "\($0) \(channel + 1)" }
-                let track = part.finish(at: tick, name: label, settings: settings)
+                var track = part.finish(at: tick, name: label, settings: settings)
+                if channel == 9 {
+                    track.program = DrumKit.program
+                    if label == nil { track.name = "Drum Kit" }
+                    if settings == nil { track.clef = .bass }
+                    try track.applySound(.drumKit)
+                }
                 end = max(end, track.notes.map { $0.start + $0.duration }.max() ?? 0,
                           (track.controls.last?.tick ?? -1) + 1)
                 score.tracks.append(track)

@@ -1,8 +1,9 @@
 import Foundation
 
 extension Note {
-    var usesWrittenNotation: Bool {
-        spelling != nil || direction != nil || slurStart || slurEnd || tieToNext || marks.count > 1
+    var requiresSchemaTwo: Bool {
+        playbackTechnique != nil || spelling != nil || direction != nil || slurStart || slurEnd ||
+            tieToNext || !articulation.isLegacy || marks.count > 1
     }
 }
 
@@ -27,11 +28,30 @@ extension Track {
         for i in Self.brokenTies(notes) { notes[i].tieToNext = false }
     }
 
-    public var performanceNotes: [Note] {
+    package func articulationTargets(_ selected: [Note]) -> [Note] {
+        let owners = articulationControllerIDs
+        return owners.isEmpty ? selected : selected.filter { owners[$0.id] == nil }
+    }
+
+    public var articulationControllerIDs: [String: String] {
+        guard notes.contains(where: \.tieToNext) else { return [:] }
+        return resolvePerformance(collectControllers: true).controllers
+    }
+
+    public var performanceNotes: [Note] { resolvePerformance().notes }
+
+    package func performanceNote(for note: Note) -> Note {
+        resolvePerformance(targetID: note.id).target ?? note
+    }
+
+    private func resolvePerformance(targetID: String? = nil, collectControllers: Bool = false)
+        -> (notes: [Note], target: Note?, controllers: [String: String]) {
         let ordered = notes.sorted { $0.start < $1.start }
         let lastSlurEnd = ordered.last(where: \.slurEnd)?.start
         var result = [Note]()
         result.reserveCapacity(ordered.count)
+        var target: Int?
+        var controllers = [String: String]()
         var ties = [Attack: Int]()
         var pizzicato = false
         var slurred = false
@@ -53,12 +73,14 @@ extension Track {
                 let index: Int
                 if let tied = ties.removeValue(forKey: attack) {
                     index = tied
+                    if collectControllers { controllers[note.id] = result[index].id }
                     result[index].duration += note.duration
                 } else {
                     index = result.count
                     result.append(note)
                     result[index].tieToNext = false
                 }
+                if let targetID, note.id == targetID { target = index }
                 if note.tieToNext {
                     ties[Attack(pitch: note.pitch, tick: tick + note.duration)] = index
                 }
@@ -66,6 +88,6 @@ extension Track {
             slurred = begins || (slurred && !closes)
             first = end
         }
-        return result
+        return (result, target.map { result[$0] }, controllers)
     }
 }

@@ -48,6 +48,26 @@ final class PlaybackPlanTests: XCTestCase {
         XCTAssertEqual(events.filter { !$0.generated && $0.status == 0x90 }.map(\.frame), [0])
     }
 
+    func testIntroArmsTheFirstRepeatAndRestoresControllersAtTheCycleStart() throws {
+        var track = try keys([Note(articulation: .tremolo), Note(start: 480, articulation: .staccato),
+                              Note(start: 960)], delay: 20)
+        track.controls = [Control(tick: 240, number: 11, value: 74),
+                          Control(tick: 960, number: 11, value: 42),
+                          Control(tick: 1200, number: 64, value: 127)]
+        let score = Score(tempo: 120, bars: 1, tracks: [track], loopStart: 480, loopEnd: 1440,
+                          loopEnabled: true, loopIntro: true)
+        let time = MusicalTime(score, cycling: true)
+        let first = try Performance([track], range: 0..<1440, time: time)
+        let loop = try Performance([track], range: 480..<1440, time: time)
+        let switches = first.preparing(loop).events.filter { $0.generated && $0.status == 0x90 }
+        XCTAssertEqual(switches.map(\.key), [3, 2, 1, 2])
+        XCTAssertEqual(switches.map(\.frame), [-1000, 23_000, 47_000, 71_000])
+        let repeated = loop.preparing(loop).events
+        XCTAssertEqual(repeated.filter { $0.generated && $0.status == 0x90 }.map(\.frame), [-1000, 23_000, 47_000])
+        XCTAssertEqual(repeated.filter { $0.status == 0xb0 && $0.key == 11 }.map(\.value), [74, 42])
+        XCTAssertEqual(repeated.filter { $0.status == 0xb0 && $0.key == 64 }.map(\.value), [0, 127, 0])
+    }
+
     func testChasedZeroDynamicsArePrimedOnlyOnTheBBCInstrumentBeforePlayback() throws {
         var track = try keys([Note(duration: 960)], delay: 24)
         var sound = track.currentSound
@@ -218,6 +238,55 @@ final class PlaybackPlanTests: XCTestCase {
             ArticulationMapping(written: .normal, technique: "Open", trigger: on),
             ArticulationMapping(written: .staccato, technique: "Silent", trigger: off)
         ])
+    }
+
+    func testWindowIgnoresLaterControllerAutomationButChasesEarlierValues() throws {
+        var part = Track(notes: [Note(start: 480)], controls: [Control(tick: 960, number: 11, value: 0)])
+        try part.applySound(pressure(Plugin()))
+        XCTAssertNoThrow(try performance(part, from: 480, end: 960))
+        XCTAssertEqual(AUHost.preparationNotes(for: part, in: 480..<960).count, 1)
+        part.controls.append(Control(tick: 240, number: 11, value: 0))
+        XCTAssertTrue(AUHost.preparationNotes(for: part, in: 480..<960).isEmpty)
+        XCTAssertThrowsError(try performance(part, from: 480, end: 960)) { error in
+            let issue = error as? PlaybackIssue
+            XCTAssertEqual(issue?.controller, 11)
+            XCTAssertEqual(issue?.tick, 480)
+        }
+    }
+
+    @MainActor
+    func testSamplerCanRenderBarOneDespiteAConflictInBarTwo() async throws {
+        let sampler = AVAudioUnitSampler()
+        let bank = URL(fileURLWithPath: "/System/Library/Components/CoreAudio.component/Contents/Resources/gs_instruments.dls")
+        try sampler.loadSoundBankInstrument(at: bank, program: 0, bankMSB: UInt8(kAUSampler_DefaultMelodicBankMSB), bankLSB: 0)
+        let sound = pressure(Plugin(state: try AUHost.snapshot(sampler)))
+        let short = try XCTUnwrap(sound.technique(for: .staccato))
+        var part = Track(notes: [
+            Note(duration: 960),
+            Note(id: "C", pitch: 60, start: 2400),
+            Note(id: "E", pitch: 64, start: 2400, playbackTechnique: short.id)
+        ])
+        try part.applySound(sound)
+        var score = Score(tempo: 120, bars: 2, tracks: [part], loopEnd: 1920)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let stats = try await Mixdown.render(score, to: url, loop: true)
+        XCTAssertEqual(stats.duration, 2)
+        XCTAssertGreaterThan(stats.samplePeak, 0.001)
+        let original = try Data(contentsOf: url)
+        score.loopStart = 1920
+        score.loopEnd = 3840
+        do {
+            try await Mixdown.render(score, to: url, loop: true)
+            XCTFail("Bar two contains incompatible techniques.")
+        } catch let issue as PlaybackIssue {
+            XCTAssertEqual(issue.kind, "incompatible_techniques")
+            XCTAssertEqual(issue.noteIDs, ["C", "E"])
+            XCTAssertEqual(issue.tick, 2400)
+            XCTAssertEqual(issue.bar(in: score), 2)
+            XCTAssertEqual(issue.beat(in: score), 2)
+        }
+        XCTAssertEqual(try Data(contentsOf: url), original)
     }
 
     @MainActor

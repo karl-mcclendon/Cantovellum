@@ -273,12 +273,13 @@ public struct Score: Identifiable, Codable, Equatable, Sendable {
     public var loopStart: Int
     public var loopEnd: Int
     public var loopEnabled: Bool
+    public var loopIntro: Bool
 
     public init(schemaVersion: Int = 1, id: String = UUID().uuidString, revision: Int = 0,
                 title: String = "Untitled", tempo: Double = 100, numerator: Int = 4,
                 denominator: Int = 4, key: Int = 0, mode: Tonality = .major, bars: Int = 16, tracks: [Track] = [],
                 auxes: [AuxChannel] = AuxChannel.defaults, markers: [Marker] = [], motifs: [Motif] = [], loopStart: Int = 0,
-                loopEnd: Int? = nil, loopEnabled: Bool = false) {
+                loopEnd: Int? = nil, loopEnabled: Bool = false, loopIntro: Bool = false) {
         self.schemaVersion = schemaVersion
         self.id = id
         self.revision = revision
@@ -296,6 +297,7 @@ public struct Score: Identifiable, Codable, Equatable, Sendable {
         self.loopStart = loopStart
         self.loopEnd = loopEnd ?? 0
         self.loopEnabled = loopEnabled
+        self.loopIntro = loopIntro
         if loopEnd == nil { self.loopEnd = lengthTicks }
     }
 
@@ -318,6 +320,7 @@ public struct Score: Identifiable, Codable, Equatable, Sendable {
         loopStart = try fields.decode(Int.self, forKey: .loopStart)
         loopEnd = try fields.decode(Int.self, forKey: .loopEnd)
         loopEnabled = try fields.decode(Bool.self, forKey: .loopEnabled)
+        loopIntro = try fields.decodeIfPresent(Bool.self, forKey: .loopIntro) ?? false
     }
 
     public var ticksPerBar: Int {

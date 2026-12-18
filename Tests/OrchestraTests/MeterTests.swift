@@ -58,6 +58,93 @@ final class MeterTests: XCTestCase {
         XCTAssertNil(timeline.read(at: 1920 + 144_000).right.dbFS)
     }
 
+    @MainActor
+    func testChannelPeakHoldUsesPlayoutTimeAndClearsOnStopAndReset() throws {
+        var timeline = MeterTimeline()
+        timeline.enqueue(MasterBlock(left: .init(peak: 1)), at: 1024)
+        XCTAssertNil(timeline.read(at: 1023).left.peakDBFS)
+        let attack = timeline.read(at: 1024)
+        XCTAssertEqual(attack.left.peakDBFS, 0)
+        XCTAssertNil(attack.right.peakDBFS)
+        let held = timeline.read(at: 1024 + 24_000)
+        XCTAssertEqual(held.left.dbFS, -12)
+        XCTAssertEqual(held.left.peakDBFS, 0)
+        XCTAssertEqual(timeline.read(at: 1024 + 60_000).left.peakDBFS, -6)
+        XCTAssertNil(timeline.read(at: 1024 + 192_000).left.peakDBFS)
+
+        let conductor = Conductor()
+        conductor.channelMeters.display(["track": attack])
+        XCTAssertEqual(conductor.channelMeters.levels(for: "track"), attack)
+        XCTAssertEqual(conductor.channelMeters.levels(for: "absent"), MeterLevels())
+        conductor.stop()
+        XCTAssertEqual(conductor.channelMeters.levels(for: "track"), MeterLevels())
+        conductor.channelMeters.display(["track": held])
+        conductor.reset()
+        XCTAssertEqual(conductor.channelMeters.levels(for: "track"), MeterLevels())
+    }
+
+    func testFrozenPartAndReturnMetersFollowPanGainAndMuteWithoutChangingSamples() async throws {
+        let aux = AuxChannel(id: "parallel", name: "Parallel", volume: 0.5)
+        let part = Track(volume: 0.4, pan: -1, notes: [Note()], sends: [aux.id: 0.5])
+        let muted = Track(pan: 1, mute: true, notes: [Note()], sends: [aux.id: 1])
+        let score = Score(bars: 1, tracks: [part, muted], auxes: [aux])
+        let cache = StemCache()
+        try await cache.freeze(part, in: score)
+        let frozen = await cache.parts()
+        XCTAssertNotNil(frozen[part.id])
+        let live = try await RenderSession(score, start: 0, cycling: false, rack: UnitRack(), offline: false,
+                                           frozen: frozen, meterChannels: true)
+        let plain = try await RenderSession(score, start: 0, cycling: false, rack: UnitRack(), offline: false,
+                                            frozen: frozen)
+        let audio = try RenderSession.buffer(), reference = try RenderSession.buffer()
+        var peak: Float = 0
+        for _ in 0..<12 {
+            let frame = live.rendered
+            XCTAssertTrue(try live.next(audio))
+            live.graph.enqueueMeters(at: frame)
+            XCTAssertTrue(try plain.next(reference))
+            peak = max(peak, live.blockPeak)
+            for side in 0..<2 {
+                XCTAssertEqual(memcmp(audio.floatChannelData![side], reference.floatChannelData![side],
+                                      Int(audio.frameLength) * MemoryLayout<Float>.stride), 0)
+            }
+        }
+        XCTAssertGreaterThan(peak, 0.005)
+        XCTAssertTrue(plain.graph.channelLevels(at: plain.rendered).isEmpty)
+        let levels = live.graph.channelLevels(at: live.rendered)
+        let dry = try XCTUnwrap(levels[part.id])
+        let wet = try XCTUnwrap(levels[aux.effectTrackID])
+        XCTAssertEqual(try XCTUnwrap(dry.left.dbFS), 20 * log10(Double(peak) / 1.25), accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(wet.left.dbFS), 20 * log10(Double(peak) / 5), accuracy: 0.0001)
+        XCTAssertNil(dry.right.dbFS)
+        XCTAssertNil(wet.right.dbFS)
+        XCTAssertEqual(levels[muted.id], MeterLevels())
+    }
+
+    func testSoloedTrueStereoReturnMeterMatchesWetAudio() async throws {
+        var stage = AuxChannel.stage
+        stage.solo = true
+        let part = Track(pan: 1, notes: [Note(velocity: 112)], sends: [stage.id: 1])
+        let score = Score(bars: 1, tracks: [part], auxes: [stage])
+        let live = try await RenderSession(score, start: 0, cycling: false, rack: UnitRack(), offline: false,
+                                           meterChannels: true)
+        let audio = try RenderSession.buffer()
+        var left: Float = 0, right: Float = 0
+        for _ in 0..<20 {
+            let frame = live.rendered
+            XCTAssertTrue(try live.next(audio))
+            live.graph.enqueueMeters(at: frame)
+            left = max(left, live.block.left.peak)
+            right = max(right, live.block.right.peak)
+        }
+        let levels = live.graph.channelLevels(at: live.rendered)
+        XCTAssertNil(levels[part.id]?.left.dbFS)
+        XCTAssertNotNil(levels[part.id]?.right.dbFS)
+        let wet = try XCTUnwrap(levels[stage.effectTrackID])
+        XCTAssertEqual(try XCTUnwrap(wet.left.dbFS), 20 * log10(Double(left)), accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(wet.right.dbFS), 20 * log10(Double(right)), accuracy: 0.0001)
+    }
+
     func testRenderedPanAndWAVStatisticsReflectSameStereoOutput() async throws {
         let track = Track(pan: 1, reverb: 0, notes: [Note()])
         let score = Score(tempo: 120, numerator: 1, bars: 1, tracks: [track])

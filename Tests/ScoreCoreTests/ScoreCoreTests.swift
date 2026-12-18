@@ -39,6 +39,18 @@ final class ScoreCoreTests: XCTestCase {
         XCTAssertTrue(score.motifs.allSatisfy { $0.notes.first?.start == 0 })
     }
 
+    func testCycleIntroIsOptInForLegacyScoresAndSurvivesSave() throws {
+        let source = Score(loopStart: 480, loopEnabled: true, loopIntro: true)
+        let data = try JSONEncoder().encode(source)
+        XCTAssertEqual(try JSONDecoder().decode(Score.self, from: data), source)
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        legacy.removeValue(forKey: "loopIntro")
+        let old = try JSONDecoder().decode(Score.self, from: JSONSerialization.data(withJSONObject: legacy))
+        XCTAssertFalse(old.loopIntro)
+        XCTAssertTrue(old.loopEnabled)
+        XCTAssertEqual(old.loopStart, 480)
+    }
+
     func testNewFromEnsemblePreservesSetupAndClearsPerformance() throws {
         var source = Score.demo()
         source.revision = 9
@@ -50,6 +62,7 @@ final class ScoreCoreTests: XCTestCase {
         source.loopStart = 480
         source.loopEnd = 1440
         source.loopEnabled = true
+        source.loopIntro = true
         let original = source
 
         let score = source.newFromEnsemble(title: "Second movement")
@@ -67,6 +80,7 @@ final class ScoreCoreTests: XCTestCase {
         XCTAssertEqual(score.loopStart, 0)
         XCTAssertEqual(score.loopEnd, score.lengthTicks)
         XCTAssertFalse(score.loopEnabled)
+        XCTAssertFalse(score.loopIntro)
         XCTAssertTrue(score.markers.isEmpty)
         XCTAssertTrue(score.motifs.isEmpty)
         XCTAssertEqual(score.tracks.count, source.tracks.count)

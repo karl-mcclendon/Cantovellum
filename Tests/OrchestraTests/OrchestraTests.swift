@@ -58,7 +58,9 @@ final class OrchestraTests: XCTestCase {
         XCTAssertEqual(file.fileFormat.sampleRate, 48_000)
         XCTAssertEqual(file.fileFormat.channelCount, 2)
         XCTAssertEqual(file.fileFormat.streamDescription.pointee.mBitsPerChannel, 24)
-        XCTAssertEqual(file.length, 217_263)
+        let tail = score.auxes.map { Convolution.tailFrames($0) }.max() ?? 0
+        XCTAssertGreaterThan(tail, 2 * MusicalTime.sampleRate)
+        XCTAssertEqual(file.length, AVAudioFramePosition(217_263 + tail))
         XCTAssertGreaterThan(try peaks(url)[0], 0.01)
         try await Mixdown.render(score, to: url)
         XCTAssertEqual(try Data(contentsOf: url), original)

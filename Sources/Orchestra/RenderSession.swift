@@ -1,25 +1,41 @@
 import AVFoundation
 import ScoreCore
 
+public enum MixOutput: Equatable, Sendable {
+    case mix
+    case dry
+    case wet
+    case aux(String)
+
+    func includes(_ aux: AuxChannel, in score: Score) -> Bool {
+        switch self {
+        case .dry: return false
+        case .aux(let id): return id == aux.id
+        case .mix, .wet: return !aux.mute && (aux.solo || !score.auxes.contains(where: \.solo))
+        }
+    }
+}
+
 final class RenderSession {
     let graph: AudioGraph
     let time: MusicalTime
     let first: Performance
     let cycle: Performance?
-    let release: Int
+    private let instrumentRelease: Int
+    var release: Int { instrumentRelease + graph.tailFrames }
     private(set) var rendered = 0
     private(set) var block = MasterBlock()
     var blockPeak: Float { max(block.left.peak, block.right.peak) }
     var blockClippedSamples: Int { block.clippedSamples }
     private var frame = 0
     private var eventIndex = 0
-    private var repeating = false
+    private var iteration = 0
 
     init(_ score: Score, start: Int, cycling: Bool, rack: UnitRack, offline: Bool,
-         release: Int = MusicalTime.release, end: Int? = nil) async throws {
+         release: Int = MusicalTime.release, end: Int? = nil, frozen: FrozenParts = .init(),
+         output: MixOutput = .mix, stemReturns: Set<String> = [], meterChannels: Bool = false) async throws {
         let time = MusicalTime(score, cycling: cycling)
         self.time = time
-        self.release = release
         let range = start..<(time.loop?.upperBound ?? end ?? score.lengthTicks)
         let first = try Performance(score.tracks, range: range, time: time)
         let opening: Performance
@@ -32,7 +48,10 @@ final class RenderSession {
             opening = first
             cycle = nil
         }
-        graph = try await AudioGraph(score, time: time, rack: rack, offline: offline)
+        let preparation = cycle.flatMap { $0.range.lowerBound < start ? $0 : nil } ?? opening
+        graph = try await AudioGraph(score, performance: preparation, time: time, rack: rack, offline: offline,
+                                     frozen: frozen, output: output, stemReturns: stemReturns, meterChannels: meterChannels)
+        instrumentRelease = release
         self.first = opening.primingBBCDynamics(on: graph.bbcTracks)
         if let earliest = self.first.events.first?.frame, earliest < 0 {
             let scratch = try Self.buffer()
@@ -60,18 +79,19 @@ final class RenderSession {
         return buffer
     }
 
-    func next(_ buffer: AVAudioPCMBuffer, measure: Bool = false) throws -> Bool {
+    func next(_ buffer: AVAudioPCMBuffer, measure: Bool = false, dry: Bool = false) throws -> Bool {
         try Task.checkCancellation()
-        let performance = repeating ? cycle! : first
+        let performance = iteration > 0 ? cycle! : first
         let remaining = performance.frames + (cycle == nil ? release : 0) - frame
         let count = min(AudioGraph.block, remaining)
         guard count > 0 else { return false }
-        try graph.render(performance, from: frame, count: count, eventIndex: &eventIndex, into: buffer)
-        block = MasterBlock.process(buffer, remaining: cycle == nil ? remaining : nil, countClips: measure)
+        try graph.render(performance, from: frame, count: count, iteration: iteration, eventIndex: &eventIndex,
+                         into: buffer)
+        if !dry { block = MasterBlock.process(buffer, remaining: cycle == nil ? remaining : nil, countClips: measure) }
         frame += count
         rendered += count
         if let cycle, frame == performance.frames {
-            repeating = true
+            iteration += 1
             frame = 0
             eventIndex = cycle.events.prefix { $0.frame < 0 }.count
         }
@@ -89,9 +109,13 @@ public struct RenderStats: Codable, Equatable, Sendable {
 public enum Mixdown {
     @discardableResult
     public static func render(_ score: Score, to url: URL, trackID: String? = nil,
-                              loop: Bool = false) async throws -> RenderStats {
+                              loop: Bool = false, output: MixOutput = .mix) async throws -> RenderStats {
         try score.validate()
+        if case .aux(let id) = output, !score.auxes.contains(where: { $0.id == id }) {
+            throw AudioFailure("The selected auxiliary channel does not exist.")
+        }
         var mix = score
+        var stemReturns = Set<String>()
         if let trackID {
             guard var track = score.tracks.first(where: { $0.id == trackID }) else {
                 throw AudioFailure("The selected stem does not exist.")
@@ -99,6 +123,7 @@ public enum Mixdown {
             track.mute = false
             track.solo = true
             mix.tracks = [track]
+            stemReturns = score.activeSendIDs
         } else {
             let solo = score.tracks.contains { $0.solo }
             mix.tracks.removeAll { $0.mute || (solo && !$0.solo) }
@@ -110,7 +135,7 @@ public enum Mixdown {
         }
 
         let session = try await RenderSession(mix, start: loop ? score.loopStart : 0, cycling: loop,
-                                              rack: UnitRack(), offline: true)
+                                              rack: UnitRack(), offline: true, output: output, stemReturns: stemReturns)
         let temporary = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).wav")
         defer { try? FileManager.default.removeItem(at: temporary) }
         let stats = try write(session, to: temporary)
@@ -137,7 +162,7 @@ public enum Mixdown {
         var frames = session.first.frames + session.release
         if let cycle = session.cycle {
             frames = cycle.frames
-            let passes = min(32, max(1, (MusicalTime.release + frames - 1) / frames))
+            let passes = max(1, (session.release + frames - 1) / frames)
             while session.rendered < frames * passes {
                 _ = try session.next(buffer)
             }

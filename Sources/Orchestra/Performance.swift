@@ -56,8 +56,8 @@ struct Performance {
         var events: [Event] = []
 
         for (index, track) in tracks.enumerated() {
-            let plan = track.playbackPlan
-            if let conflict = track.playbackIssues(in: plan, from: range.lowerBound).first { throw AudioFailure(conflict.message) }
+            let plan = track.playbackPlan(in: range)
+            if let conflict = track.playbackIssues(in: plan, range: range).first { throw conflict }
 
             func event(_ frame: Int, _ status: UInt8, _ key: Int, _ value: Int,
                        pizzicato: Bool = false, generated: Bool = false) {
@@ -85,14 +85,14 @@ struct Performance {
 
             var switches: [Int: SoundTrigger] = [:]
             var next = [Int](repeating: range.upperBound, count: 128)
-            for note in plan.reversed() where note.start < range.upperBound {
+            for note in plan.reversed() {
                 let end = min(next[note.pitch], note.start + note.duration)
                 next[note.pitch] = note.start
                 guard end > max(note.start, range.lowerBound) else { continue }
 
                 let step = note.attackInterval
                 let skip = max(0, range.lowerBound - note.start) / step
-                let pizzicato = note.marks.contains(.pizzicato)
+                let pizzicato = note.plucked
                 for tick in stride(from: note.start + skip * step, to: end, by: step) {
                     let startFrame = time.frames(max(0, tick - range.lowerBound))
                     let stopFrame = min(frames - 1, time.frames(min(tick + step, end) - range.lowerBound))
@@ -125,7 +125,7 @@ struct Performance {
         self.events = events.sorted(by: Self.inOrder)
     }
 
-    private static func inOrder(_ lhs: Event, _ rhs: Event) -> Bool {
+    static func inOrder(_ lhs: Event, _ rhs: Event) -> Bool {
         if lhs.frame != rhs.frame { return lhs.frame < rhs.frame }
         return lhs.priority < rhs.priority
     }
@@ -165,9 +165,4 @@ struct Performance {
 
 extension Track {
     var builtIn: Bool { instrument?.bypass != false }
-
-    var needsPizzicato: Bool {
-        builtIn && [40, 41, 42, 43, 44, 48, 49, 50, 51].contains(program)
-            && notes.contains { $0.marks.contains(.pizzicato) || $0.direction == .pizzicato }
-    }
 }

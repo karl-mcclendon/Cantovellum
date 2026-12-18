@@ -28,6 +28,7 @@ public enum AUHost {
             query.componentType = type
             return manager.components(matching: query).compactMap { component in
                 let desc = component.audioComponentDescription
+                guard !ConvolutionUnit.matches(desc) else { return nil }
                 guard let kind = code(desc.componentType), let subtype = code(desc.componentSubType),
                       let vendor = code(desc.componentManufacturer) else { return nil }
                 return Plugin(type: kind, subtype: subtype, manufacturer: vendor, name: component.name)
@@ -48,7 +49,7 @@ public enum AUHost {
             componentType: type, componentSubType: subtype, componentManufacturer: vendor,
             componentFlags: 0, componentFlagsMask: 0
         )
-        guard AudioComponentFindNext(nil, &description) != nil else {
+        guard !ConvolutionUnit.matches(description), AudioComponentFindNext(nil, &description) != nil else {
             throw AudioFailure("\(plugin.name) is unavailable. Install or bypass this Audio Unit.")
         }
         let unit: AVAudioUnit
@@ -133,15 +134,15 @@ public enum AUHost {
         }
     }
 
-    static func preparationNotes(for track: Track) -> [NotePlayback] {
+    static func preparationNotes(for track: Track, in range: Range<Int> = 0..<Int.max) -> [NotePlayback] {
         guard !track.mute, track.volume > 0 else { return [] }
         for number in [7, 11] {
-            if track.controls.last(where: { $0.tick == 0 && $0.number == number })?.value == 0 { return [] }
+            let controls = track.controls.filter { $0.tick <= range.lowerBound && $0.number == number }
+            if let tick = controls.map(\.tick).max(), controls.last(where: { $0.tick == tick })?.value == 0 { return [] }
         }
-        let sound = track.playbackSound
+        let performance = track.playbackPlan(in: range, minimumWrittenDuration: Score.ppq / 16)
         var notes: [NotePlayback] = []
-        for note in track.performanceNotes where (24...108).contains(note.pitch) && note.duration >= Score.ppq / 16 {
-            let attack = NotePlayback(note, sound: sound)
+        for attack in performance where (24...108).contains(attack.pitch) {
             guard let key = attack.trigger, key.kind == .keyswitch else { return [attack] }
             if !notes.contains(where: { $0.trigger?.selectsSameTechnique(as: key) == true }) {
                 notes.append(attack)
@@ -171,9 +172,9 @@ public enum AUHost {
         }
     }
 
-    static func prepareSamples(in unit: AVAudioUnit, for track: Track) async throws {
+    static func prepareSamples(in unit: AVAudioUnit, for track: Track, range: Range<Int>) async throws {
         guard isBBCOrchestra(unit.audioComponentDescription) else { return }
-        let notes = preparationNotes(for: track)
+        let notes = preparationNotes(for: track, in: range)
         guard let first = notes.first else { return }
         try await waitForPatch(in: unit)
         guard unit.accessUnit({ bbcPatch($0.fullStateForDocument ?? $0.fullState) }) == .loaded,

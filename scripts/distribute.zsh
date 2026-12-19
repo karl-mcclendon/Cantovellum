@@ -92,14 +92,14 @@ fi
 [[ -d $archive && ! -L $archive ]] || fail "Run make signed-archive for this revision first."
 verify_app "$archive/$product"
 if [[ $1 == notarize ]]; then
-    options=$work/ExportOptions.plist
-    plutil -create xml1 "$options"
-    plutil -insert method -string developer-id "$options"
-    plutil -insert destination -string upload "$options"
-    plutil -insert teamID -string "$team" "$options"
-    plutil -insert signingStyle -string manual "$options"
-    plutil -insert signingCertificate -string "$identity" "$options"
-    xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$options" -exportPath "$work/export"
+    exportPlist=$work/ExportOptions.plist
+    plutil -create xml1 "$exportPlist"
+    plutil -insert method -string developer-id "$exportPlist"
+    plutil -insert destination -string upload "$exportPlist"
+    plutil -insert teamID -string "$team" "$exportPlist"
+    plutil -insert signingStyle -string manual "$exportPlist"
+    plutil -insert signingCertificate -string "$identity" "$exportPlist"
+    xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$exportPlist" -exportPath "$work/export"
     exit 0
 fi
 

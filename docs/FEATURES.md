@@ -1,6 +1,9 @@
 # Cantovellum feature matrix
 
-The [quick start](../README.md) covers the editor and agent workflows.
+The [quick start](../README.md) follows a composer and an agent as they
+revise the same passage. The [editor](GUI.md) and [agent](CLI.md) guides
+cover each side of that exchange.
+
 For this experimental source release, **P0** identifies the current scope.
 **Implemented** means the code path exists. **Partial** indicates a gap
 or unverified hardware. **Unavailable** marks a missing feature.
@@ -8,6 +11,28 @@ The last column gives acceptance criteria for each reproducible check.
 
 **P1** and **P2** group possible future work by priority. They carry no
 release commitments. See the [release guide](RELEASE.md) for build checks.
+
+## P0 · Compose with an agent
+
+| Capability | State and boundary | Acceptance gate |
+| --- | --- | --- |
+| Brief and Sketchbook | Implemented. Plain text, two piano staves, independent variations and linked uses. | Start with text. Add bass notes, duplicate the sketch, edit the copy and check the first version and score stay intact. |
+| Spotting | A full-width timeline and editable sheet link timed directions to sketches and score passages. | Capture two spots at one time. Lock one to seconds and change tempo. Check only the musical spot changes elapsed time. Follow a marker from Score and check the correct row opens. |
+| Passage links | Implemented. Placement creates notes with fresh IDs and links them to the sketch or spot. | Preview a sketch at a spot without writing notes. Insert it, move a note, follow the link and remove the sketch. The music must stay intact. |
+| Agent references | Implemented. A saved reference carries the file, project, revision and active selection. | Send the copied JSON to MCP. Confirm it returns the intended music. Save a new revision and check the old reference reports a conflict. |
+| Pending edits | The connected app reports unsaved work and open plug-in editors. Either blocks a matching agent save and prevents automatic replacement. | Make a local edit. Check that `active` omits the reference and `edit` reports a conflict. Save and check the new reference. |
+| Sketch variations | `motif.place` selects and varies notes by source ID, retaining links to the original sketch and spot. | Phrase a subset, align its modified attack to a spot and repeat. Check the two passage IDs and unchanged source. |
+| Controller curves | `cc.curve` interpolates between ordered points with an optional sampling interval for each segment. | Compare the generated events against a sequence of matching ramps. Each shared anchor appears once. |
+| Live previews | The open score shows agent milestones, draft note and controller changes and render progress. | Preview a section, inspect the proposed changes, then dismiss. The saved score, undo history and selection stay intact. |
+| Orchestration review | Dry runs and saves check patch pitches and instrument ranges. Proposed analysis also checks overlaps, solo part polyphony and playback mappings. | Give a flute a chord and a mapped drum an unavailable note. Check the warnings by part and confirm the preview leaves the file unchanged. |
+| Audition a proposal | [Compare](CLI.md#preview-the-violin-answer) renders the original and proposed music into one clip without saving. | In *Waterside*, leave the first two beats of the violin silent in bar 3. Compare bars 2–4. Verify that the second take delays the answer and the score stays at revision 1. |
+| Review the form | [Structure and arrangement](CLI.md#try-another-arrangement) support cuts, repeats and reordered sections in memory. | In the four-bar canon, skip bar 3. Check the new join from bar 2 to bar 4 and verify the saved score still has four bars. |
+| Batch operations | Implemented. Ordered edits, dry-run summary, optional full preview and atomic save. `--revision` is required. Optional `--project-id` checks both preview and commit. | Pass the wrong ID at a matching revision. Expect conflict exit 3 on preview and commit. An invalid final operation must leave the file unchanged. |
+| External revisions | Implemented. Each detected automatic reload of the same clean score adds a separate undo action. Manual reload and replacement by another project clear undo history. | Save a local edit, then load revision 2 automatically. Undo only the external edit. Check the local edit remains, disk is still at 2, and saving creates revision 3. |
+| Compare changes | Implemented. Review text and listen to the original or current score passage or piano sketch. | Move a bass entrance from 00:04 to 00:07 externally. Check the original onset on A, the later onset on B and the restored playhead after stopping. |
+| CLI inspection | Implemented. List projects, inspect operations with `schema operations` and read by track or bar. `--compact` replaces AU state with presence flags. | Check `schema note.set` returns an example and the input schema. Read the canon’s echo part in bar 3 and confirm A4 at tick 3840. |
+| Bar reads | Implemented. Within each part, notes sort by onset, pitch and ID. CC events sort by tick and controller. `openingControls` reports the last event per controller strictly before the range. | Read part `hn` in bars 24–27 of [Brookwake](../Examples/Brookwake.canto). Verify CC11 enters at 62 from tick 44138 and the first event in the range is at tick 44618. |
+| Local MCP | Implemented. Stdio tools share CLI validation. Scores, imports and exports stay inside the root in both sound modes. | Preview a score edit. Reject parent paths, symlinks, hidden project files, mismatched IDs and stale revisions. Reject an export outside the root. |
 
 ## P0 · Compose and edit
 
@@ -29,10 +54,6 @@ release commitments. See the [release guide](RELEASE.md) for build checks.
 | Piano roll | Implemented. Drag, resize, marquee, velocity, keyboard audition and fine movement. | Option-drag off grid, resize, then adjust velocity. Read back onset, duration and velocity by note ID. |
 | Selection and clipboard | Implemented. Select within one part, copy to another, paste at the playhead, duplicate, delete, undo or redo. | Paste a chord into another part. Confirm unique IDs and equal intervals. Undo once to remove the chord. |
 | Arrangement | Implemented. Overview, seek, markers, follow, zoom and cycle selection. | Select two notes, cycle them and confirm the range starts at the earliest onset and ends at the last release tick. |
-| Brief and Sketchbook | Implemented. Plain text, two piano staves, independent variations and linked uses. | Start with text. Add bass notes, duplicate the sketch, edit the copy and check the first version and score stay intact. |
-| Spotting | A full-width timeline and editable sheet link timed directions to sketches and score passages. | Capture two spots at one time. Lock one to seconds and change tempo. Check only the musical spot changes elapsed time. Follow a marker from Score and check the correct row opens. |
-| Passage links | Implemented. Placement creates notes with fresh IDs and links them to the sketch or spot. | Preview a sketch at a spot without writing notes. Insert it, move a note, follow the link and remove the sketch. The music must stay intact. |
-| Orchestration review | Dry runs and saves check patch pitches and instrument ranges. Proposed analysis also checks overlaps, solo part polyphony and playback mappings. | Give a flute a chord and a mapped drum an unavailable note. Check the warnings by part and confirm the preview leaves the file unchanged. |
 
 ## P0 · Sounds and articulation maps
 
@@ -96,7 +117,7 @@ factory rooms, controls and bounce options.
 | CLI and MCP | Inspect auxes, edit sends, apply return operations and select an output bus. Existing plug-in trust rules apply. | Change an aux from a batch, read it back, and render a single return. Check rejection of unknown buses and untrusted effects. |
 | Distribution | Bundle the adapted responses, attribution, source links and redistribution terms. | Render with a relocated package and verify all five spaces and the notices are present. |
 
-## P0 · Exchange and collaborate
+## P0 · Project files and interchange
 
 | Capability | State and boundary | Acceptance gate |
 | --- | --- | --- |
@@ -104,17 +125,6 @@ factory rooms, controls and bounce options.
 | File upgrades | Implemented. Saving a pinned sound, playback articulation, explicit spelling, multiple marks, slur endpoint, tie or direction requires schema 2. A brief, spot, passage link or extended sketch requires schema 3. | Save a title change to a schema 1 score. Check it stays at 1. Add two marks to one note, save in the editor and read with the CLI. Remove both marks via CLI. Reopen and check schema 2 persists. |
 | Safe saves | Implemented. Manual saves check revision and identity under a local lock, reject symbolic link destinations and replace files atomically. | Race two writers at the same revision. Exactly one succeeds. Try saving through a symlink and check the link and target remain unchanged. |
 | Crash recovery | Unavailable. Unsaved edits and undo history reside in memory. | Work on a disposable copy. After a forced exit, reopen the last saved revision and verify that it remains readable. |
-| External revisions | Implemented. Each detected automatic reload of the same clean score adds a separate undo action. Manual reload and replacement by another project clear undo history. | Save a local edit, then load revision 2 automatically. Undo only the external edit. Check the local edit remains, disk is still at 2, and saving creates revision 3. |
-| Compare changes | Implemented. Review text and listen to the original or current score passage or piano sketch. | Move a bass entrance from 00:04 to 00:07 externally. Check the original onset on A, the later onset on B and the restored playhead after stopping. |
-| Agent references | Implemented. A saved reference carries the file, project, revision and active selection. | Send the copied JSON to MCP. Confirm it returns the intended music. Save a new revision and check the old reference reports a conflict. |
-| Pending edits | The connected app reports unsaved work and open plug-in editors. Either blocks a matching agent save and prevents automatic replacement. | Make a local edit. Check that `active` omits the reference and `edit` reports a conflict. Save and check the new reference. |
-| Live previews | The open score shows agent milestones, draft note and controller changes and render progress. | Preview a section, inspect the proposed changes, then dismiss. The saved score, undo history and selection stay intact. |
-| Sketch variations | `motif.place` selects and varies notes by source ID, retaining links to the original sketch and spot. | Phrase a subset, align its modified attack to a spot and repeat. Check the two passage IDs and unchanged source. |
-| Controller curves | `cc.curve` interpolates between ordered points with an optional sampling interval for each segment. | Compare the generated events against a sequence of matching ramps. Each shared anchor appears once. |
-| CLI inspection | Implemented. List projects, inspect operations with `schema operations` and read by track or bar. `--compact` replaces AU state with presence flags. | Check `schema note.set` returns an example and the input schema. Read the canon’s echo part in bar 3 and confirm A4 at tick 3840. |
-| Bar reads | Implemented. Within each part, notes sort by onset, pitch and ID. CC events sort by tick and controller. `openingControls` reports the last event per controller strictly before the range. | Read part `hn` in bars 24–27 of [Brookwake](../Examples/Brookwake.canto). Verify CC11 enters at 62 from tick 44138 and the first event in the range is at tick 44618. |
-| Batch operations | Implemented. Ordered edits, dry-run summary, optional full preview and atomic save. `--revision` is required. Optional `--project-id` checks both preview and commit. | Pass the wrong ID at a matching revision. Expect conflict exit 3 on preview and commit. An invalid final operation must leave the file unchanged. |
-| Local MCP | Implemented. Stdio tools share CLI validation. Scores, imports and exports stay inside the root in both sound modes. | Preview a score edit. Reject parent paths, symlinks, hidden project files, mismatched IDs and stale revisions. Reject an export outside the root. |
 | Plug-in review | Implemented. Opening a score stops playback without a plug-in prompt. External edits that add or change an unmatched instrument or an insert effect pause automatic reload. | During playback, open a trusted score with an instrument outside the library and an insert. Verify playback stops without a prompt. Assign a saved sound externally and verify automatic reload. Change the insert preset externally. Choose **Review…** and decline. Verify the previous preset remains active. |
 | Render permissions | Implemented. Rendering Audio Units requires CLI `--trust-plugins`. MCP only supports a built-in preview of such scores. | Request an AU render from MCP and the shell without trust. Both fail without a WAV. Retry with `builtin` enabled and confirm a new WAV with no score changes. |
 | MIDI | Implemented. Import format 0 or 1 with metrical timing. Export format 1. Rescale to 480 ticks per quarter. | Split a two-channel format 0 file, export and reimport. Check pitch, velocity, CC, program, bar count and rounding. Reject SMPTE timing. |
@@ -136,7 +146,7 @@ part and bar numbers when reporting a failure.
 | CLI and MCP | After `make package`, run `/bin/zsh scripts/cli-smoke.zsh dist/canto` with `jq`. Require clean exit including [sound library checks](../scripts/sound-smoke.zsh). |
 | Audio mapping | The [playback checks](../Tests/OrchestraTests/PlaybackPlanTests.swift) use Apple’s sampler for CC switching. Verify audible outer notes, a suppressed middle note and matching frame counts in the live rendering path and offline WAV. |
 | Optional BBC verification | With [BBC Symphony Orchestra](Plugins.md) configured, run `CANTOVELLUM_TEST_BBC=1 swift test --filter AUReadinessTests`. Check separate hosting, the initial attack, a fresh render and a render from a saved patch. |
-| Human to agent to audio | Create the [canon](../Examples/canon.json) via the [quick start](../README.md). Change one velocity by hand and save. Read the ID and revision and use both for a different note edit via CLI. Observe reload and check both notes. Bounce and listen. |
+| Collaborative editing | Create the [canon](../Examples/canon.json) with the [CLI walkthrough](CLI.md#first-project). Change one velocity by hand and save. Use the saved project ID and revision for an agent edit to another note. Verify both changes after reload, then undo the agent edit and verify the manual change remains. |
 | Failed writes | Try malformed input, an existing CLI output path and an unavailable AU. Verify the existing score and output remain byte-identical. |
 | Listening | Compare live playback, a mix, a stem and three consecutive cycle repetitions. Check start attacks, release tails, loop clicks and clipping. Log the part and bar of any discrepancy. |
 

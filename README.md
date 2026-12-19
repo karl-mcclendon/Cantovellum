@@ -1,191 +1,123 @@
 # Cantovellum
 
-Cantovellum is an experimental, open-source orchestration editor for macOS.
-Write a melody on the staff, map its markings to a sound and bounce a mix
-or individual parts. An agent can read the same score, arrange a passage
-and return it as editable notes.
+Cantovellum is an **agent-first music composition system for macOS**.
+You and your AI agent compose in the same editable score. Start with
+a brief or a few notes. Audition the agent’s arrangement, rewrite a
+phrase by hand, then ask for a variation that keeps your changes.
 
-![Kestrel at Dawn in the six-part score editor](docs/images/score.png)
+[*Waterside*](Examples/README.md) started with eight notes entered by hand.
+An agent arranged them for clarinet, violin, viola and cello. The clarinet
+plays the theme in bar 1. The violin answers in bar 3. Try a different
+entrance with your agent.
 
-**Build from source** and work on copies. Save often with **⌘S**.
-There is no autosave or crash recovery.
+> What if the violin waited until beat three to answer the clarinet?
+> Keep the last four notes of bar 3 where they are. Let me hear bars
+> 2–4 both ways before we save.
+
+![Waterside with four violin notes selected in bar 3 and the agent’s proposed edit below the score](docs/images/score.png)
 
 ## Build and open
 
-The app and CLI require macOS 27 or later. Build with Xcode 27
-(Swift 6.4) and Make. From the repository root, run
+This experimental open-source release requires macOS 27 or later,
+Xcode 27 (Swift 6.4) and Make. From the repository root, build the app
+and open a working copy of *Waterside* in a temporary folder.
 
 ```zsh
-make package
-open dist/Cantovellum.app
+make package &&
+  scores=$(mktemp -d) &&
+  cp Examples/Waterside.canto "$scores/" &&
+  printf 'Command  %s\nFolder   %s\n' "$PWD/dist/canto" "$scores" &&
+  open -a "$PWD/dist/Cantovellum.app" "$scores/Waterside.canto"
 ```
 
-Run the locally signed app and CLI directly from `dist/`. Keep
-`Cantovellum_Orchestra.bundle` beside the CLI. The package has
-no external Swift dependencies. Built-in playback uses the macOS General
-MIDI bank. Agents and plug-ins are optional. Only MP3 export requires a
-local copy of LAME or FFmpeg with the LAME encoder.
+Press **Space** to listen. Playback uses the macOS General MIDI bank.
+Save often with **⌘S**. There is no autosave or crash recovery.
+Use **Save As** to keep work outside the temporary folder.
 
-The Make targets use Swift Build. CI runs on Apple silicon with Xcode 27.
+## Connect your agent
 
-## Write a phrase
+Use your own agent alongside the Mac app. It reads and edits your saved
+`.canto` file through the local Model Context Protocol (MCP) server or
+the `canto` CLI.
 
-Choose **File → Open Demo Score** and press **Space** to hear
-*Kestrel at Dawn*. Drag across the score ruler to repeat a passage.
-Press **⌘L** to toggle cycling. The [example scores](Examples/README.md)
-include three eight-bar loops and a four-minute orchestral piece.
+**For MCP**, add a stdio server to your client. Use the printed
+`Command` path as the executable and the `Folder` path in these arguments.
 
-1. Press **⌘N** for a piano score or **⇧⌘N** to reuse the current ensemble
-   and mix. Both open in **Select**. Use **⌘,** for title and length.
-2. Click a rest and choose **Write here**. The writing tools open on the
-   right. Press **3** for quarters, then type **C D E**. Each letter writes
-   a note and advances the caret. **Grid** sets where clicks snap.
-3. Press **Esc**, select D, press **⌘I** and choose **Markings → Staccato**.
-   Drag the note vertically for pitch or horizontally for time.
-   Use the blue handle for length.
-4. Press **Space** to hear the phrase. Adjust velocity in **Piano Roll**
-   (**⌘2**) or draw a swell in [Expression & Markers](docs/COMPOSITION.md)
-   (**⌘E**). Open **Mixer** with **⌘3**. Press **⌘B** to bounce a
-   [stereo mix](docs/AUDIO.md#bounce-formats) as WAV, M4A (AAC or Apple
-   Lossless) or MP3.
-
-For chromatic step entry, press **⌘K**. Hold **A D G** together for a C
-major chord. Release all keys to advance by the chosen note duration.
-See the [editor guide](docs/GUI.md) for mouse and keyboard shortcuts.
-
-## Develop a cue
-
-Use **Brief** (⌘6) to describe the scene. In **Sketchbook** (⌘4), write a
-piano phrase or start with text. Duplicate a sketch to explore a variation.
-Open **Spotting** (⌘5), play the score and press **⇧⌘M** at the cut.
-Type “Start the swell here.” Link a sketch and listen in context before
-inserting notes. The [editor guide](docs/GUI.md#sketchbook-and-spotting)
-covers timing, passage links and agent handoff.
-
-## Mix an orchestra
-
-Open **Mixer** with **⌘3**. New scores start with one shared **Symphonic Hall**
-convolution return. Adjust each part's send dial or move the return fader
-for the whole ensemble. Use **Add Aux** for additional rooms or effects.
-The [mixing guide](docs/AUDIO.md#auxiliary-channels) covers the five
-bundled spaces, custom impulses, shared Audio Units and dry and wet stems.
-
-## Reuse a sound
-
-Choose **Cantovellum → Instrument Setup…** or click **Sounds** in the
-toolbar, even with no parts in the score. Search for `Flute` and press
-Return. Choose **Built-in Flute → Written Markings**, select **Staccato**
-and set **Length %** to 30. Click **Audition** to hear the shorter middle
-note without changing the score.
-
-For a sampled instrument, **Articulations** lists the selected patch’s
-techniques. In the score, select notes, press **⌘I** and use **Articulation**
-to hear a specific technique while keeping the printed marks.
-Choose **As written** to follow the sound’s marking rules again.
-
-Choose **Save As…** to name the sound, then **Make Default** for new
-flutes across projects. The app, CLI and MCP share sounds and defaults.
-Existing parts keep their copies. To change one, select it and choose
-**Edit → Configure Part Sound…**. See [sounds and Audio Units](docs/Plugins.md)
-for patch capture, version updates and keyswitches.
-
-## Run an agent edit
-
-The editor, `canto` CLI and local Model Context Protocol (MCP) server share
-one revisioned `.canto` file. This example uses zsh and `jq` to preview and
-apply a [four-bar canon](Examples/canon.json) in a temporary directory.
-
-```zsh
-(
-  set -eu
-  canto="$PWD/dist/canto"
-  batch="$PWD/Examples/canon.json"
-  scratch=$(mktemp -d)
-  echo "$scratch"
-  export CANTOVELLUM_SOUND_LIBRARY="$scratch/Sounds.json"
-  score="$scratch/canon.canto"
-  created=$("$canto" new "$score" --blank --meter 4/4)
-  project=$(jq -er .id <<<"$created")
-  revision=$(jq -er .revision <<<"$created")
-  edit=(edit "$score" --project-id "$project" --revision "$revision")
-  "$canto" "${edit[@]}" --input "$batch" --dry-run
-  "$canto" "${edit[@]}" --input "$batch"
-  "$canto" render "$score" "$scratch/answer.wav" --bars 3-4
-  open -a "$PWD/dist/Cantovellum.app" "$score"
-)
+```json
+["mcp", "--root", "/absolute/path/to/scores", "--isolated-sounds"]
 ```
 
-The temporary library keeps personal sound defaults out of this example.
-Expect three string parts, 26 notes and revision 2. The WAV contains bars
-3–4. Use a fresh output path for each render.
+This limits the server to scores directly in that folder and keeps
+its sound library there. **Without `--isolated-sounds`, the client can
+modify your shared sound library and instrument defaults.** See
+[MCP setup](docs/CLI.md#mcp-over-stdio) and [access and audio sharing](SECURITY.md#mcp-access).
 
-### Work with an agent
+**For an agent with shell access**, give it the printed executable path
+and ask it to run `canto active` to find your score and selection.
 
-Close plug-in editors and save changes first. Configure an
-[MCP client](docs/CLI.md) with the absolute path to `dist/canto` and
-arguments `["mcp", "--root", "/absolute/path/to/scores"]`. Use a dedicated
-directory of working copies. Scores and exports stay within that root.
-Saving through a symbolic link fails.
+## Work with an agent
 
-Start with `canto_active` or `canto active` to find the open document.
-When `ready` is true, reuse `reference` for guarded operations and
-`selection` for a focused read. Use `canto_overview` or `canto overview FILE`
-to inspect the whole project.
+1. In *Waterside*, select the first four violin notes in bar 3. Press
+   **⇧⌘C** (**Copy Reference**). Paste the reference and the request
+   above into your agent conversation.
+2. Ask for an [A/B clip](docs/CLI.md#listen-and-compare) and a
+   [preview](docs/CLI.md#preview-the-violin-answer). Listen to the
+   original, then the later entrance. Click the timeline in **Agent draft**
+   to inspect the four proposed removals. The score is still unchanged.
+3. Ask the agent to save the version you prefer or try another phrasing.
+   After the app reloads the saved score, click the revision number and
+   choose **Listen to Changes**. **⌘Z** restores the previous music.
+4. In **Piano Roll** (**⌘2**), drag the velocity stems to soften the
+   violin. Save and ask the agent to build on your edit.
 
-For a [composer review](docs/CLI.md#review-a-score), run `canto skill` or
-`canto_skill` in MCP. Listen through with `canto listen` before checking
-form and thematic development with `canto structure`. Audition cuts,
-repeats and reordered sections with `canto compare --arrangement` without
-changing the score. Use `canto harmony` and `canto diagnose` for details.
+> Keep the violin phrasing I just saved. Write a quieter answer for
+> viola in bar 5 using the opening rhythm. Leave the cello alone.
 
-For longer edits, send a short `canto_progress` message when work starts.
-Preview each phrase or section against the open project as you go.
-The app shows proposed note and controller changes without saving them.
-Use `motif.place` to vary individual sketch notes and `cc.curve` for
-expression. Check the proposed playback with `canto_analyze` or
-`canto analyze FILE --revision N --input edits.json --playback`.
-[Audition the proposal](docs/CLI.md#audition-an-excerpt) before saving.
+Close plug-in editors and save local changes before an agent edit.
+Each [automatic reload](docs/GUI.md#external-edits) adds one undo step.
+Saving after undo creates a new revision. **Reload from Disk** clears history.
 
-**MCP clients can modify the shared sound library by default.** The editor
-accepts matching instruments and presets without further confirmation.
-After updating `canto`, restart the MCP server. To keep using the previous
-library inside the root, add [`--isolated-sounds`](docs/CLI.md#mcp-over-stdio)
-before restarting. The previous library stays intact. No sounds migrate
-automatically.
+## Start your own piece
 
-**Copy Reference** (⇧⌘C) copies a readable label and the JSON for a focused
-[agent read](docs/CLI.md#composing-together). Use the score's folder as the
-MCP root. After a saved edit, open the revision menu to inspect prose or
-choose a changed passage. **Listen to Changes** compares the original
-and current music. **Undo** restores the previous version in memory.
+Press **⌘N** for a piano score or **⇧⌘N** to reuse the current ensemble
+and mix. Save in your working folder. You can start collaborating before
+you write a note.
 
-Try this request with a copy of *Brookwake* in that directory.
+| Start from | In Cantovellum | Ask your agent |
+| --- | --- | --- |
+| A scene | Write the direction in **Brief** (⌘6). | “Sketch two openings on piano. In one, hold back the bass until the door opens.” |
+| A melody | Write a phrase in **Sketchbook** (⌘4). | “Keep my sketch intact. Give the last three notes to the cello and let the flute answer.” |
+| A cut | Press **⇧⌘M** during playback to add a spot. | “Make the final A land here. Start the swell two beats earlier.” |
+| A full draft | Open a [score](Examples/README.md) and save your changes. | “Where does the middle lose momentum? Let me hear the strongest cut in context.” |
 
-> In Brookwake.canto, soften the French horn in bars 24–27. Read part
-> `hn` with `compact` enabled. Check `openingControls` for the expression
-> level entering the passage. Preview with `dryRun` and apply only that
-> change. Use the same read’s `id` as `projectId` and its `revision` for
-> both calls. On conflict, reread and reconcile. Render bars 24–27 to a
-> new WAV and report clipping.
+See how to [write on the staff](docs/GUI.md#write-on-the-staff),
+[arrange a four-bar canon](docs/CLI.md#first-project) or
+[review a score by ear](docs/CLI.md#review-a-score).
 
-Each automatic reload of the same clean score adds an undo step.
-Saving the restored score creates another revision.
-**Reload from Disk** clears history. Use **Save As** to keep unsaved work.
+## Shape the sound
+
+Use [Expression & Markers](docs/COMPOSITION.md) (**⌘E**) to draw a swell.
+Set how each instrument plays written markings in
+[Instrument Setup](docs/Plugins.md). Mix the parts and shared reverb in
+[Mixer](docs/AUDIO.md#auxiliary-channels) (**⌘3**). Press **⌘B** to
+[bounce](docs/AUDIO.md#bounce-formats) a mix or stems as WAV, M4A
+(AAC or Apple Lossless) or MP3. MP3 requires LAME or FFmpeg with the
+LAME encoder.
 
 ## Compatibility and limits
 
-- Keep the `.canto` master. Saving a custom sound, playback articulation,
-  explicit spelling, combined marks, slur, tie or playing direction upgrades
-  the file to at least [schema 2](docs/API.md). Brief, spotting, passage
-  links and extended sketch data require schema 3. Keep a copy for older builds.
+- Run the locally signed app and CLI from `dist/`. Keep
+  `Cantovellum_Orchestra.bundle` beside the CLI. The package has no
+  external Swift dependencies.
+- Keep the `.canto` master. Saving new notation, sounds, sketches or
+  directions can [upgrade the file format](docs/API.md). Keep a copy for
+  older builds.
 - [MIDI and MusicXML](docs/INTERCHANGE.md) omit playback articulations, sound
   maps, plug-in state, project IDs and loops. Each score uses one tempo,
   meter and major or minor key. Staff notation is concert pitch.
-- Score entry uses the mouse and computer keyboard. MIDI files can be
-  imported or exported. Print-ready parts are outside this preview.
+- Enter notes with the mouse or computer keyboard. This preview does
+  not support print-ready parts.
 - Install [Audio Units](docs/Plugins.md) and sample libraries separately.
-  Opening a score stops playback and prepares built-in sounds and trusted
-  patches in the background. Press **Play** while loading to see progress.
   Use only trusted scores and plug-ins. [External edits](docs/Plugins.md#reviewing-shared-scores)
   that add or change an instrument outside the Sound Library or an insert
   effect pause automatic reload for review.

@@ -111,6 +111,6 @@ extension Workspace {
             showNotice("Couldn’t copy the reference. Try again.")
             return
         }
-        showNotice("Copied reference to revision \(score.revision)")
+        showNotice("Copied reference to revision \(score.revision). Paste it into your agent chat.")
     }
 }

@@ -1,5 +1,10 @@
 # Contributing to Cantovellum
 
+Cantovellum is built for composers and AI agents to write music together.
+For changes to the score, consider both sides of the
+[same session](README.md#work-with-an-agent). Can the agent read what
+the composer wrote? Can the composer hear and revise what the agent adds?
+
 Use macOS 27 or later with Xcode 27, Swift tools 6.4 and Make.
 See the [build guide](README.md#build-and-open) for setup.
 The default checks also require `jq`.
@@ -18,6 +23,11 @@ Run `make check` from the repository root for Swift tests, packaging
 checks and the CLI and MCP smoke tests. These checks use macOS audio
 components. Third-party Audio Units and physical MIDI hardware need
 separate testing.
+
+For a change that crosses the editor and agent tools, try the
+[violin example](docs/CLI.md#preview-the-violin-answer). Check the draft
+against your selection, listen to both versions and verify that a saved
+edit can be revised by hand and read back by the agent.
 
 Keep the pull request focused on one outcome. Describe what changed,
 what you tested and any gaps. For a bug fix, add a regression test

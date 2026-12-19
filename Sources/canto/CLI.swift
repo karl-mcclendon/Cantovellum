@@ -4,7 +4,11 @@ import Darwin
 @main
 struct CLI {
     static let help = """
-    canto · Cantovellum score editor
+    canto · Compose music with AI agents in Cantovellum
+
+    Start with canto active for the open score and selection. Preview changes
+    with edit --dry-run and hear both versions with compare before saving.
+
     Usage
       canto help COMMAND | OPERATION | guide
       canto skill
@@ -47,7 +51,7 @@ struct CLI {
       canto export FILE OUTPUT
       canto mcp [--root DIRECTORY] [--isolated-sounds | --shared-sounds]
 
-    Find the open project with active. Use overview for a saved score.
+    Use overview for a saved score.
     Pass --project-id ID and --revision N to guard reads, reviews, edits and renders.
     Run canto skill for a short composer review guide. Review proposed edits with --revision and --input.
     To try a new form, use --revision N --arrangement 1-2,4,3 on structure, listen, compare or render.
@@ -55,6 +59,12 @@ struct CLI {
     """
 
     static let guide = """
+    Composing together
+      The composer and agent share one .canto score. Start from the saved
+      selection, brief or sketch. Preview changes in the open editor with
+      edit --dry-run. Use compare to hear the proposal in context. Save with
+      edit against the same project ID and revision, then read the next revision.
+
     Files
       Use canto active to find the open document. Check ready before using its
       reference. For a saved, clean project, try canto active | canto read --reference - --compact.

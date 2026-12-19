@@ -1,9 +1,51 @@
-# Editor guide
+# Composing with an agent in the editor
 
-Scores open in **Select**. The writing caret marks the next insertion.
-The playhead marks where playback and paste begin. Click a rest to place
-the caret or the ruler to seek. Writing a melody leaves the playhead in
-place. Step entry moves both positions together.
+You and your agent share a saved `.canto` score. Use the editor to write
+music, mark a passage for the agent and listen to the changes. You can
+edit the agent’s notes with the same tools you use for your own.
+
+## Share a passage
+
+[Connect your agent](../README.md#connect-your-agent), close any plug-in
+editors and save with **⌘S**. Select a phrase in Score or Piano Roll,
+then press **⇧⌘C** (**Compose → Copy Reference**). Paste the reference
+into the agent conversation with a musical request.
+
+> Use this phrase as the start of a duet. Let the viola answer the
+> clarinet one bar later. Keep the clarinet as written and let me hear
+> both lines before you save.
+
+You can also share a [brief, sketch or spot](#sketchbook-and-spotting).
+**Copy Reference** follows the visible editor. In Spotting it targets the
+selected row. **Compose → Copy Selection Reference** targets the notes
+selected in Score or Piano Roll. The app prompts you to save if needed.
+
+The reference includes a readable label and a JSON line for an
+[agent read](CLI.md#composing-together). An agent can also find the
+current score and selection through [`canto active`](CLI.md#start-with-a-saved-project)
+when the score is saved and current. MCP can only access scores directly
+in the configured folder.
+
+## Review a draft and continue writing
+
+Watch the strip above the status bar for progress and proposed changes.
+Click the timeline in **Agent draft** to inspect each part. Red shows
+previous notes and blue shows proposed notes. Controller lanes show
+changes to expression and other curves. A preview leaves the score,
+selection and undo history intact. **×** hides the update while work continues.
+
+Ask the agent for an [A/B clip](CLI.md#listen-and-compare) to hear the
+proposal before saving. Ask for another version or tell it which to save.
+
+After the app [reloads the saved score](#external-edits), click the
+revision number to review the changes. The score and piano-roll rulers
+highlight affected bars. Choose a passage or changed sketch and press
+**Listen to Changes**. Switch between **A · Original** and **B · Current**
+to restart the excerpt. **Stop** restores the playhead.
+
+Use **Undo** to restore the previous version or keep editing the new one.
+Each automatic reload of the same score adds one undo step. Save your
+edits and copy a fresh reference for the next variation.
 
 ## Starting a cue
 
@@ -61,39 +103,12 @@ To work in the other direction, select notes in one part and choose
 select the passage and link it from the sketch or spot. Follow a link to
 select the actual notes. Removing a link keeps the music intact.
 
-### Hand off an idea
-
-An agent can find the saved project and your selection through
-[`canto active`](CLI.md#start-with-a-saved-project). The app shares a
-usable reference when your edits are saved and the file is current.
-The MCP server can see only scores directly in its configured folder.
-
-Watch the strip above the status bar for milestones, draft changes and
-render progress. In **Agent draft**, click the miniature timeline to
-inspect the changed parts. Red marks show previous notes. Blue marks
-show the proposal. Controller lanes show changes to expression and other
-curves. A preview leaves the score, selection and undo history intact.
-The **×** hides the update and keeps the agent running.
-
-Choose **Copy Reference** (⇧⌘C) for the visible brief, sketch, spot or
-part. In Spotting this targets the selected row. **Compose → Copy
-Selection Reference** targets the notes you selected in Score or Piano
-Roll. The app asks you to save first if necessary.
-Paste the result into the [agent conversation](CLI.md#composing-together)
-and describe the intended change. The second line is input to the MCP
-read tool. It identifies a saved revision by project ID and file name.
-Point the MCP server at the folder containing the score.
-
-For example, copy a spot and ask the agent to delay the linked bass
-entrance until the cut while keeping the piano sketch unchanged. After a
-clean reload, click the revision number to inspect the changes. The
-score and piano-roll rulers highlight affected bars. Choose a passage or
-changed sketch and press **Listen to Changes**. Switch **A · Original**
-and **B · Current** to restart that excerpt. Stop restores the playhead.
-Use **Undo** to restore the previous version or dismiss the comparison
-to keep editing. Each batch is one undo step.
-
 ## Write on the staff
+
+Scores open in **Select**. The writing caret marks the next insertion.
+The playhead marks where playback and paste begin. Click a rest to place
+the caret or the ruler to seek. Writing a melody leaves the playhead in
+place. Step entry moves both positions together.
 
 1. Choose **Write** or press **N**. Click a rest first to place the caret.
    The toolbox opens to the right of the staff in Score and Sketchbook.

@@ -465,11 +465,11 @@ private struct StatusStrip: View {
                 Text("Space to stop and return to the playhead")
             } else if w.panel == .brief {
                 Text("Scoring brief").foregroundStyle(Color.studioAccent)
-                Text("⇧⌘C  Copy Reference")
+                Text("⇧⌘C  Copy reference for agent")
             } else if w.panel == .spotting {
                 Text(w.score.spots.count == 1 ? "1 spot" : "\(w.score.spots.count) spots")
                     .foregroundStyle(Color.studioAccent)
-                Text("⇧⌘M  Add at playhead      ↑ ↓  Select      ↩  Edit      ⇧⌘C  Copy Reference")
+                Text("⇧⌘M  Add at playhead      ↑ ↓  Select      ↩  Edit      ⇧⌘C  Copy reference for agent")
             } else if w.panel == .sketchbook && w.pianoEditor == nil {
                 Button("New sketch", action: w.newSketch)
             } else if editor.panel == .score && editor.selectedTrack == nil {
@@ -507,10 +507,10 @@ private struct StatusStrip: View {
                 } else {
                     Text("\(editor.selectedNoteIDs.count) selected")
                 }
-                Text("Drag note to move    Drag blue handle to resize    ↑ ↓ Transpose    ⌫ Delete")
+                Text("Drag to move    Blue handle to resize    ↑ ↓ Transpose    ⌫ Delete    ⇧⌘C Copy reference for agent")
             } else if editor.panel == .score {
                 Text("Select").foregroundStyle(Color.studioAccent)
-                Text("N Write    1–6 Duration    ⌘K Step    V Select    E Erase    Space Play / Pause")
+                Text("N Write    1–6 Duration    ⌘K Step    V Select    E Erase    Space Play / Pause    ⇧⌘C Copy reference for agent")
             } else {
                 Text("Space  Play / Pause      ↩  Stop      ⌘L  Cycle")
                 if editor.panel != .mixer { Text("V  Select      N  Write      E  Erase") }

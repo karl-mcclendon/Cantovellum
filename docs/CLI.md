@@ -1,8 +1,14 @@
-# canto
+# Composing with agents through canto
 
-Run `make build` from the checkout for `.build/debug/canto`, or
-`make package` for `dist/canto`. The CLI and local MCP server share
-command definitions, validation and document storage with the app.
+`canto` gives an agent access to the score you’re editing in Cantovellum.
+It can read your selection, develop a sketch, show a draft in the editor
+and play the original and proposed music in one clip. When it saves,
+you can edit the new notes directly in the app.
+
+Use the [setup guide](../README.md#connect-your-agent) to connect through
+the shell or [MCP over stdio](#mcp-over-stdio). Both interfaces use the
+same commands, validation and project storage. Run `make build` from the
+checkout for `.build/debug/canto` or `make package` for `dist/canto`.
 
 ## Start with a saved project
 
@@ -49,11 +55,55 @@ rendering or exporting. If it changed, inspect the project again.
 Prefix shell commands with `canto`. Use `canto COMMAND --help` for flags
 or `canto help guide` for the full walkthrough.
 
+## Preview the violin answer
+
+In [*Waterside*](../Examples/README.md#edit-a-copy), the violin echoes
+the clarinet in bar 3. Try leaving the first two beats of that answer
+silent. Compare the full quartet in bars 2–4 so you hear the lead-in
+and the next phrase.
+
+Use the [quick start](../README.md#build-and-open) to open a fresh copy
+of the score. In the same terminal, run this zsh example with `jq`.
+It reads the eight violin notes in order and proposes removing the
+first four. The comparison and the draft use the same saved revision.
+
+```zsh
+(
+  set -eu
+  file="${scores:?Run the quick start first}/Waterside.canto"
+  violin=$(dist/canto read "$file" --track vn --bars 3 --exact)
+  project=$(jq -er .id <<<"$violin")
+  revision=$(jq -er .revision <<<"$violin")
+  edits=$(jq -ce '[{op:"notes.remove", track:"vn",
+    noteIDs:[.score.tracks[0].notes[:4][].id]}]' <<<"$violin")
+  proposal=(--project-id "$project" --revision "$revision" --json "$edits")
+  dist/canto compare "$file" "$scores/answer.wav" --bars 2-4 "${proposal[@]}"
+  dist/canto edit "$file" --dry-run "${proposal[@]}"
+  afplay "$scores/answer.wav"
+)
+```
+
+The clip plays the original first, then the later violin entrance.
+Inspect **Agent draft** in the editor. The score remains at revision 1.
+Use a new WAV name to repeat the comparison.
+
+With MCP, pass the composer's **Copy Reference** JSON to `canto_read`.
+Use the four selected `noteIDs` in a `notes.remove` operation on track
+`vn`. Pass the same `file`, `projectId`, `revision` and `operations` to
+`canto_compare` with `bars: "2-4"` and to `canto_edit` with `dryRun: true`.
+If your client cannot play inline audio, set `output` to a new WAV file
+name for the comparison. To save the chosen version, follow
+[Editing a shared score](#editing-a-shared-score). Read the new revision
+before continuing.
+
 ## First project
 
+Build a [four-bar canon](../Examples/canon.json) from a piano sketch.
+The violin introduces the subject and the viola answers at half speed.
 Run this zsh block from the repository root after `make build`. It requires
-`jq`. Each run prints a new temporary directory and writes all results
-there. A failed creation or preview stops the block before any edit.
+`jq`. Each run prints a new temporary directory and keeps the score,
+sound library and exports there. A failed creation or preview stops the
+block before any edit.
 
 ```zsh
 (
@@ -62,6 +112,7 @@ there. A failed creation or preview stops the block before any edit.
   batch="$PWD/Examples/canon.json"
   scratch=$(mktemp -d)
   echo "$scratch"
+  export CANTOVELLUM_SOUND_LIBRARY="$scratch/Sounds.json"
   cd "$scratch"
   created=$("$canto" new cue.canto --blank)
   project=$(jq -er .id <<<"$created")
@@ -79,6 +130,9 @@ there. A failed creation or preview stops the block before any edit.
   "$canto" render cue.canto lead.wav --loop --track lead
 )
 ```
+
+Expect three string parts, 26 notes and revision 2. Open `cue.canto` in
+Cantovellum to change the answer by hand or ask the agent for a variation.
 
 Use `canto list [DIRECTORY]` to find visible `.canto` files directly in a
 directory. The default is the current directory. Symbolic links are excluded.

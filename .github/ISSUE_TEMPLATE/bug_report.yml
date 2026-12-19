@@ -10,7 +10,7 @@ body:
     id: steps
     attributes:
       label: Steps to reproduce
-      description: Start with a bundled example or blank score if possible. Include the editor steps, commands or MCP calls.
+      description: Start with a bundled example or blank score if possible. Include the relevant editor steps, agent request, commands or MCP calls.
     validations:
       required: true
   - type: textarea

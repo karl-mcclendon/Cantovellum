@@ -300,18 +300,24 @@ changed value but save the original value.
 
 ## Local verification
 
-With a configured BBC Symphony Orchestra installation, run the opt-in check
-from the project directory.
+The regular test suite checks the macOS Audio Unit registry for BBC
+Symphony Orchestra (`aumu/Sant/SpFi`). To run just that check from the
+project directory, use
 
 ```sh
-CANTOVELLUM_TEST_BBC=1 swift test --filter AUReadinessTests
+swift test --filter AUReadinessTests/testBBCPlaybackAndExportOrMissingInstrument
 ```
 
-The test runs `zsh scripts/bbc-smoke.zsh`, which can also run directly from
-the project directory. The script builds a temporary native host from the same
-audio sources because XCTest can reject separate-process Audio Unit hosting.
-The host allows 30 seconds for the checks after compilation. It sends no audio
-to the device and the script removes its temporary files.
+When the plug-in is absent, the test verifies that export identifies the
+missing instrument and creates no WAV. An empty instrument registry fails
+the test.
+
+When the plug-in is registered, the test runs `scripts/bbc-smoke.zsh`.
+Run the script directly to require a working installation. It builds a
+temporary native host from the same audio sources because XCTest can
+reject separate-process Audio Unit hosting. The host allows 30 seconds
+after compilation, sends no audio to the device and leaves no exports
+behind.
 
 The check verifies process isolation for the editor and playback, the first
 note, a fresh export and an export with a saved patch and an opening rest.

@@ -21,8 +21,9 @@ MIDI device, include its name and version.
 
 Run `make check` from the repository root for Swift tests, packaging
 checks and the CLI and MCP smoke tests. These checks use macOS audio
-components. Third-party Audio Units and physical MIDI hardware need
-separate testing.
+components and automatically test [BBC Symphony Orchestra](docs/Plugins.md#local-verification)
+when registered. Other third-party Audio Units and physical MIDI hardware
+need separate testing.
 
 For a change that crosses the editor and agent tools, try the
 [violin example](docs/CLI.md#preview-the-violin-answer). Check the draft

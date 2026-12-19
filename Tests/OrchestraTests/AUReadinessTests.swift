@@ -152,9 +152,24 @@ final class AUReadinessTests: XCTestCase {
         XCTAssertEqual(calls, 5)
     }
 
-    func testBBCPlaybackAndExportWithAndWithoutSavedState() throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["CANTOVELLUM_TEST_BBC"] == "1",
-                          "Requires a configured BBC Symphony Orchestra Audio Unit.")
+    func testBBCPlaybackAndExportOrMissingInstrument() async throws {
+        let bbc = Plugin(subtype: "Sant", manufacturer: "SpFi", name: "BBC Symphony Orchestra")
+        let instruments = AUHost.available().filter { $0.type == bbc.type }
+        XCTAssertFalse(instruments.isEmpty, "macOS reported no Audio Unit instruments.")
+        guard instruments.contains(where: { $0.subtype == bbc.subtype && $0.manufacturer == bbc.manufacturer }) else {
+            let score = Score(bars: 1, tracks: [Track(notes: [Note()], instrument: bbc)])
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).wav")
+            defer { try? FileManager.default.removeItem(at: url) }
+            do {
+                try await Mixdown.render(score, to: url)
+                XCTFail("Export must report the missing BBC instrument.")
+            } catch let error as AudioFailure {
+                XCTAssertTrue(error.localizedDescription.contains("\(bbc.name) is unavailable"), error.localizedDescription)
+            }
+            XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+            return
+        }
+
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
         let runner = Process()

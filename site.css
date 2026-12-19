@@ -50,7 +50,8 @@ h1, h2 { font: 400 48px/1.1 var(--serif); letter-spacing: -.045em }
 h1 { font-size: clamp(54px, 6.3vw, 94px); line-height: 1.07; margin: 18px 0 20px }
 em { color: var(--leaf); white-space: nowrap }
 .lead, .fund p { color: var(--muted); font-size: clamp(18px, 1.4vw, 21px); line-height: 1.5; max-width: 590px; margin-inline: auto; text-wrap: balance }
-.actions { justify-content: center; gap: 12px; margin-top: 30px }
+.actions { justify-content: center; flex-wrap: wrap; gap: 12px; margin-top: 30px }
+.release { margin-top: 13px; color: var(--muted); font-size: 14px }
 .primary, .secondary { justify-content: center; gap: 10px; min-height: 49px; padding: 0 21px; border-radius: 9px; font-weight: 560; font-size: 16px }
 .primary { color: white; text-decoration: none; background: var(--leaf); box-shadow: 0 2px 3px #14251c12; width: fit-content }
 .primary:hover, #play:hover { background: #084232; color: white }
@@ -142,6 +143,8 @@ footer span { margin-right: auto }
   footer { gap: 10px 16px; font-size: 13px }
 }
 @media (max-width: 380px) {
+  .brand { font-size: 19px }
+  .brand img { width: 34px; height: 34px }
   nav { gap: 10px }
   .support svg, nav span { display: none }
   .actions a { padding: 0 10px; font-size: 14px }

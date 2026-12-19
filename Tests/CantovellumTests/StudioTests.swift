@@ -33,11 +33,22 @@ final class StudioTests: XCTestCase {
     @MainActor
     private func snapshot(_ host: NSView, _ name: String) throws {
         host.layoutSubtreeIfNeeded()
-        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds), name)
         host.cacheDisplay(in: host.bounds, to: bitmap)
-        let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-        XCTAssertGreaterThan(data.count, host.bounds.width < 400 ? 8_192 : 32_768)
+        let step = max(1, min(bitmap.pixelsWide, bitmap.pixelsHigh) / 64)
+        var darkest: CGFloat = 1
+        var lightest: CGFloat = 0
+        for y in stride(from: 0, to: bitmap.pixelsHigh, by: step) {
+            for x in stride(from: 0, to: bitmap.pixelsWide, by: step) {
+                guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceGray),
+                      color.alphaComponent > 0.5 else { continue }
+                darkest = min(darkest, color.whiteComponent)
+                lightest = max(lightest, color.whiteComponent)
+            }
+        }
+        XCTAssertGreaterThan(lightest - darkest, 0.4, "\(name) lacks foreground/background contrast")
         if let path = ProcessInfo.processInfo.environment["CANTOVELLUM_PREVIEW_DIR"] {
+            let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]), name)
             let directory = URL(fileURLWithPath: path, isDirectory: true)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try data.write(to: directory.appendingPathComponent(name + ".png"), options: .atomic)

@@ -2,9 +2,10 @@
 set -euo pipefail
 bin=${1:?Pass the SwiftPM binary directory}
 bin=${bin:A}
-cd "${0:A:h:h}"
-impulses=$PWD/Sources/Orchestra/Impulses
-work=$(mktemp -d "$PWD/.build/package-test.XXXXXXXX")
+root=${0:A:h:h}
+cd "$root"
+impulses=$root/Sources/Orchestra/Impulses
+work=$(mktemp -d "$root/.build/package-test.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/scripts" "$work/Examples"
 cp scripts/{package,stage-package}.zsh "$work/scripts/"
@@ -38,7 +39,7 @@ function verify_payload {
         [[ $(xcrun vtool -show-build "$binary" | awk '$1 == "minos" {print $2}') == "$minimum" ]] ||
             { print -u2 "Expected a macOS $minimum minimum in $binary"; exit 1; }
         nm -a "$binary" > symbols
-        if LC_ALL=C grep -aqF -e /Users/ -e "$bin/" symbols "$binary"; then
+        if LC_ALL=C grep -aqF -e /Users/ -e "$root/" -e "$bin/" symbols "$binary"; then
             print -u2 "Local build path found in $binary"
             exit 1
         fi

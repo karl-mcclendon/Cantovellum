@@ -230,12 +230,14 @@ package enum ReviewAudio {
         converter.sampleRateConverterQuality = AVAudioQuality.max.rawValue
         var provided = false
         var error: NSError?
+        #sourceLocation(file: "Orchestra/ReviewAudio.resample", line: 1)
         let status = converter.convert(to: converted, error: &error) { _, state in
             guard !provided else { state.pointee = .endOfStream; return nil }
             provided = true
             state.pointee = .haveData
             return source
         }
+        #sourceLocation()
         if let error { throw error }
         guard status != .error else { throw AudioFailure("Could not resample the review window.") }
         return converted

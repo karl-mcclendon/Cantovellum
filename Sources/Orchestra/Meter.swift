@@ -108,16 +108,12 @@ final class MixerProbe {
     }
 
     private func observe(_ enabled: Bool) -> OSStatus {
-        func update(_ unit: AUAudioUnit) -> OSStatus {
+        mixer.withAUAudioUnit { unit in
             guard let bridge = unit as? AUAudioUnitV2Bridge else { return kAudioUnitErr_InvalidProperty }
             let context = Unmanaged.passUnretained(self).toOpaque()
             return enabled ? AudioUnitAddRenderNotify(bridge.audioUnit, Self.measure, context)
                 : AudioUnitRemoveRenderNotify(bridge.audioUnit, Self.measure, context)
         }
-        #if compiler(>=6.4)
-        if #available(macOS 27, *) { return mixer.withAUAudioUnit { update($0) } }
-        #endif
-        return update(mixer.auAudioUnit)
     }
 
     private static let measure: AURenderCallback = { context, flags, _, _, count, data in

@@ -4,7 +4,7 @@
 
 Release from a reviewed checkout with no pending changes. The archive
 uses the working tree, so review the source list before packaging.
-Use a Mac with Xcode selected, Make and `jq`. The hosted
+Use macOS 27 or later with Xcode 27, Make and `jq`. The hosted
 [macOS checks](../.github/workflows/ci.yml) use a read-only token and run
 `make ci` on Xcode 27 without Developer ID credentials or artifact uploads.
 CI verifies ad hoc signed debug packages, the unsigned release payload and
@@ -43,6 +43,7 @@ Keep `Cantovellum_Orchestra.bundle` next to `canto` when moving the CLI.
 The app carries its own copy in `Contents/Resources/`. Each bundle
 contains the five impulse responses and their attribution notice.
 
+CI verifies that the app metadata and both executables require macOS 27.0.
 Packaging checks both executables for local build paths. It updates the
 app directory in place so Finder keeps opening the current build.
 The previous build is saved under `.build/package.*/previous/` with

@@ -16,6 +16,9 @@ function verify_payload {
     local folder=$1 expected=$2 file binary
     local contents=$folder/Cantovellum.app/Contents
     local plist=$contents/Info.plist
+    local minimum
+    minimum=$(plutil -extract LSMinimumSystemVersion raw "$plist")
+    [[ $minimum == 27.0 ]] || { print -u2 "Expected a macOS 27.0 minimum in $plist"; exit 1; }
     [[ $(plutil -extract CFBundleIdentifier raw "$plist") == "$expected" ]]
     [[ $(plutil -extract CFBundleDocumentTypes.0.LSItemContentTypes.0 raw "$plist") == local.cantovellum.score ]]
     [[ $(plutil -extract UTExportedTypeDeclarations.0.UTTypeIdentifier raw "$plist") == local.cantovellum.score ]]
@@ -32,6 +35,8 @@ function verify_payload {
         cmp "$impulses/$file" "$contents/Resources/Cantovellum_Orchestra.bundle/Contents/Resources/Impulses/$file"
     done
     for binary in "$folder/canto" "$contents/MacOS/Cantovellum"; do
+        [[ $(xcrun vtool -show-build "$binary" | awk '$1 == "minos" {print $2}') == "$minimum" ]] ||
+            { print -u2 "Expected a macOS $minimum minimum in $binary"; exit 1; }
         nm -a "$binary" > symbols
         if LC_ALL=C grep -aqF -e /Users/ -e "$bin/" symbols "$binary"; then
             print -u2 "Local build path found in $binary"

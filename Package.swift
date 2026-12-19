@@ -1,9 +1,9 @@
-// swift-tools-version: 5.10
+// swift-tools-version: 6.4
 import PackageDescription
 
 let package = Package(
     name: "Cantovellum",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v27)],
     products: [
         .library(name: "ScoreCore", targets: ["ScoreCore"]),
         .library(name: "Orchestra", targets: ["Orchestra"]),
@@ -22,5 +22,5 @@ let package = Package(
         .testTarget(name: "CantovellumTests", dependencies: ["Cantovellum", "ScoreCore", "Interchange", "Orchestra"]),
         .testTarget(name: "InterchangeTests", dependencies: ["Interchange", "ScoreCore"])
     ],
-    swiftLanguageVersions: [.v5]
+    swiftLanguageModes: [.v5]
 )

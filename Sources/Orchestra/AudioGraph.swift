@@ -186,17 +186,11 @@ private final class HostTime {
 
 extension AVAudioEngine {
     func route(_ source: AVAudioNode, to target: AVAudioNode) throws {
-        #if compiler(>=6.4)
-        if #available(macOS 27, *) { return try connectNode(source, to: target, format: AudioGraph.format) }
-        #endif
-        connect(source, to: target, format: AudioGraph.format)
+        try connectNode(source, to: target, format: AudioGraph.format)
     }
 
     func split(_ source: AVAudioNode, to targets: [AVAudioConnectionPoint]) throws {
-        #if compiler(>=6.4)
-        if #available(macOS 27, *) { return try connectNode(source, to: targets, fromBus: 0, format: AudioGraph.format) }
-        #endif
-        connect(source, to: targets, fromBus: 0, format: AudioGraph.format)
+        try connectNode(source, to: targets, fromBus: 0, format: AudioGraph.format)
     }
 }
 
@@ -210,12 +204,12 @@ private final class Channel {
     init(instrument: AVAudioNode, strings: AVAudioUnit?, inserts: [AVAudioUnit],
          engine: AVAudioEngine, dry: AVAudioMixerNode, returns: [AuxReturn], postPan: AVAudioMixerNode?) throws {
         let unit = instrument as? AVAudioUnit
-        self.instrument = unit?.accessUnit { $0.scheduleMIDIEventBlock }
+        self.instrument = unit?.withAUAudioUnit { $0.scheduleMIDIEventBlock }
         if let unit, self.instrument == nil {
             throw AudioFailure("\(unit.name) could not receive MIDI.")
         }
-        pizzicato = strings?.accessUnit { $0.scheduleMIDIEventBlock }
-        effects = inserts.compactMap { $0.accessUnit { $0.scheduleMIDIEventBlock } }
+        pizzicato = strings?.withAUAudioUnit { $0.scheduleMIDIEventBlock }
+        effects = inserts.compactMap { $0.withAUAudioUnit { $0.scheduleMIDIEventBlock } }
 
         let fader = AVAudioMixerNode()
         self.fader = fader
@@ -293,7 +287,7 @@ private final class AuxReturn {
     init(_ id: String) { self.id = id }
 
     static func insertTail(_ effect: AVAudioUnit) -> Int {
-        let seconds = effect.accessUnit { $0.tailTime }
+        let seconds = effect.withAUAudioUnit { $0.tailTime }
         guard seconds.isFinite && seconds > 0 else { return 0 }
         return Int((min(30, seconds) * Double(MusicalTime.sampleRate)).rounded(.up))
     }
@@ -428,7 +422,7 @@ final class AudioGraph {
               unit.audioComponentDescription.componentType == kAudioUnitType_MusicDevice || unit.numberOfInputs > 0 else {
             throw AudioFailure("\(unit.name) is busy or lacks a usable audio bus.")
         }
-        unit.accessUnit { clock.configure($0, offline: offline) }
+        unit.withAUAudioUnit { clock.configure($0, offline: offline) }
         engine.attach(unit)
         plugins.append(AudioUnitOwner(unit))
     }

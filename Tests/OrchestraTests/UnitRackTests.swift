@@ -5,7 +5,7 @@ import XCTest
 
 final class UnitRackTests: XCTestCase {
     private func mix(_ unit: AVAudioUnit) throws -> AUParameter {
-        try XCTUnwrap(unit.accessUnit { $0.parameterTree?.parameter(withAddress: AUParameterAddress(kDelayParam_WetDryMix)) })
+        try XCTUnwrap(unit.withAUAudioUnit { $0.parameterTree?.parameter(withAddress: AUParameterAddress(kDelayParam_WetDryMix)) })
     }
 
     @MainActor

@@ -64,11 +64,11 @@ import ScoreCore
             throw AudioFailure("The first 200 ms are over 10 dB louder on first playback than on replay.")
         }
         let unit = try await rack.unit(track)
-        guard !unit.accessUnit({ $0.isLoadedInProcess }) else { throw AudioFailure("Playback used an in-process unit.") }
+        guard !unit.withAUAudioUnit({ $0.isLoadedInProcess }) else { throw AudioFailure("Playback used an in-process unit.") }
         var saved = plugin
         saved.state = try AUHost.snapshot(unit)
         let editor = try await AUHost.makeUnit(saved)
-        guard !editor.accessUnit({ $0.isLoadedInProcess }) else { throw AudioFailure("Editor used an in-process unit.") }
+        guard !editor.withAUAudioUnit({ $0.isLoadedInProcess }) else { throw AudioFailure("Editor used an in-process unit.") }
         try await AUHost.waitForPatch(in: editor)
         saved.state = try AUHost.snapshot(editor)
         guard saved.state?.isEmpty == false else { throw AudioFailure("Editor state is empty.") }

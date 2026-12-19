@@ -73,7 +73,7 @@ struct SoundPatchEditor: View {
             unit = instance
             initialState = try? AUHost.snapshot(instance)
             let custom: NSViewController? = await withCheckedContinuation { continuation in
-                instance.accessUnit {
+                instance.withAUAudioUnit {
                     $0.requestViewController { result in continuation.resume(returning: result) }
                 }
             }
@@ -82,7 +82,7 @@ struct SoundPatchEditor: View {
                 controller = custom
             } else {
                 let generic = AUGenericViewController()
-                instance.accessUnit { generic.auAudioUnit = $0 }
+                instance.withAUAudioUnit { generic.auAudioUnit = $0 }
                 generic.preferredContentSize = CGSize(width: 540, height: 420)
                 controller = generic
             }

@@ -388,7 +388,7 @@ enum PlaybackOutput {
             }
             if !started {
                 try Task.checkCancellation()
-                try player.begin()
+                try player.playAudio()
                 started = true
                 lastChange = .now
             }
@@ -414,13 +414,5 @@ enum PlaybackOutput {
 private extension AVAudioPlayerNode {
     func enqueue(_ buffer: AVAudioPCMBuffer) {
         scheduleBuffer(buffer, completionHandler: nil)
-    }
-
-
-    func begin() throws {
-        #if compiler(>=6.4)
-        if #available(macOS 27, *) { return try playAudio() }
-        #endif
-        play()
     }
 }

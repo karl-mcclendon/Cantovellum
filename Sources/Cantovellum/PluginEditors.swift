@@ -127,7 +127,7 @@ private final class PluginEditors: NSObject, NSWindowDelegate {
                 guard !Task.isCancelled, let session else { return }
                 session.unit = unit
                 session.initialState = try? AUHost.snapshot(unit)
-                unit.accessUnit { audioUnit in
+                unit.withAUAudioUnit { audioUnit in
                     audioUnit.requestViewController { [weak session] controller in
                         Task { @MainActor in
                             guard let session, self.sessions[slot] === session else { return }
@@ -150,7 +150,7 @@ private final class PluginEditors: NSObject, NSWindowDelegate {
             controller = custom
         } else {
             let generic = AUGenericViewController()
-            unit.accessUnit { generic.auAudioUnit = $0 }
+            unit.withAUAudioUnit { generic.auAudioUnit = $0 }
             controller = generic
         }
         let window = session.window

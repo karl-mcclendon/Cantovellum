@@ -1,8 +1,8 @@
 # Contributing to Cantovellum
 
-The deployment target is macOS 14 and the package declares Swift tools
-5.10. See the [build guide](README.md#build-and-open) for the tested
-macOS and Xcode versions. The default checks also require `jq`.
+Use macOS 27 or later with Xcode 27, Swift tools 6.4 and Make.
+See the [build guide](README.md#build-and-open) for setup.
+The default checks also require `jq`.
 
 ## Report a problem
 

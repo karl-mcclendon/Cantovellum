@@ -9,15 +9,6 @@ struct AudioFailure: LocalizedError {
     }
 }
 
-extension AVAudioUnit {
-    public func accessUnit<T>(_ body: (AUAudioUnit) throws -> T) rethrows -> T {
-        #if compiler(>=6.4)
-        if #available(macOS 27, *) { return try withAUAudioUnit { try body($0) } }
-        #endif
-        return try body(auAudioUnit)
-    }
-}
-
 public enum AUHost {
     private static let types = [kAudioUnitType_MusicDevice, kAudioUnitType_Effect, kAudioUnitType_MusicEffect]
 
@@ -63,13 +54,13 @@ public enum AUHost {
                 throw AudioFailure("The saved state for \(plugin.name) is invalid.")
             }
             if forRendering { try await waitForPatch(in: unit) }
-            unit.accessUnit { $0.fullStateForDocument = state }
+            unit.withAUAudioUnit { $0.fullStateForDocument = state }
         }
         return unit
     }
 
     public static func snapshot(_ unit: AVAudioUnit) throws -> Data {
-        guard let state = unit.accessUnit({ $0.fullStateForDocument ?? $0.fullState }) else {
+        guard let state = unit.withAUAudioUnit({ $0.fullStateForDocument ?? $0.fullState }) else {
             throw AudioFailure("\(unit.name) does not provide a restorable state.")
         }
         if isBBCOrchestra(unit.audioComponentDescription), bbcPatch(state) == .loading { throw patchUnavailable }
@@ -94,7 +85,7 @@ public enum AUHost {
         } catch {
             throw AudioFailure("\(message) \(error.localizedDescription)")
         }
-        guard !unit.accessUnit({ $0.isLoadedInProcess }) else { throw AudioFailure(message) }
+        guard !unit.withAUAudioUnit({ $0.isLoadedInProcess }) else { throw AudioFailure(message) }
         return unit
     }
 
@@ -112,9 +103,9 @@ public enum AUHost {
     static func waitForPatch(in unit: AVAudioUnit) async throws {
         guard isBBCOrchestra(unit.audioComponentDescription) else { return }
         let loaded = try await waitForBBCPatch {
-            unit.accessUnit { $0.fullStateForDocument ?? $0.fullState }
+            unit.withAUAudioUnit { $0.fullStateForDocument ?? $0.fullState }
         }
-        if let loaded { unit.accessUnit { $0.fullStateForDocument = loaded } }
+        if let loaded { unit.withAUAudioUnit { $0.fullStateForDocument = loaded } }
     }
 
     static func waitForBBCPatch(timeout: Duration = .seconds(5),
@@ -177,8 +168,8 @@ public enum AUHost {
         let notes = preparationNotes(for: track, in: range)
         guard let first = notes.first else { return }
         try await waitForPatch(in: unit)
-        guard unit.accessUnit({ bbcPatch($0.fullStateForDocument ?? $0.fullState) }) == .loaded,
-              let midi = unit.accessUnit({ $0.scheduleMIDIEventBlock }) else { return }
+        guard unit.withAUAudioUnit({ bbcPatch($0.fullStateForDocument ?? $0.fullState) }) == .loaded,
+              let midi = unit.withAUAudioUnit({ $0.scheduleMIDIEventBlock }) else { return }
 
         let engine = AVAudioEngine()
         let buffer = try RenderSession.buffer()
@@ -190,7 +181,7 @@ public enum AUHost {
             engine.detach(unit)
         }
         try engine.route(unit, to: engine.mainMixerNode)
-        unit.accessUnit { $0.isRenderingOffline = true }
+        unit.withAUAudioUnit { $0.isRenderingOffline = true }
         try engine.start()
 
         func send(_ status: UInt8, _ key: Int, _ value: Int) {

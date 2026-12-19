@@ -122,7 +122,7 @@ factory rooms, controls and bounce options.
 | Written notation | Implemented for Cantovellum round trips. MIDI uses sequencer metadata. MusicXML distinguishes written ties from automatic barline splits. | Export and reimport Bob playing Flute with D♭, Accent and Staccato, a slur, an explicit tie and Pizzicato followed by Arco. Check the name, instrument, spelling, marks and attack count. |
 | Transfer limits | Partial. First tempo, key and meter apply throughout. Other applications may drop custom metadata. | Round-trip D minor through MIDI and MusicXML. Retain the native score for revisions, loops, sound maps and plug-in state. |
 | Accessibility | Partial. Keyboard navigation, note labels, menu shortcuts and zoom. End-to-end VoiceOver use needs verification. | Focus the staff and press ⌥→ through a chord. Expect ascending pitches at the same tick. With VoiceOver check the part, pitch, position, length and marks. |
-| Local distribution | Implemented. Build a local CLI and an ad hoc signed app for the current Mac. The deployment target is macOS 14. | Run `make package`, verify the app signature, open a saved score in Finder and query its revision with `dist/canto`. |
+| Local distribution | Implemented. Build an ad hoc signed app and CLI for macOS 27 or later. | Run `make package`, verify the app signature, open a saved score in Finder and query its revision with `dist/canto`. |
 
 ## P0 · Verification
 

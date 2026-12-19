@@ -12,8 +12,8 @@ There is no autosave or crash recovery.
 
 ## Build and open
 
-Use a Mac with Make and Xcode. The Make targets use Swift Build.
-Select Xcode 27 to match CI. From the repository root, run
+The app and CLI require macOS 27 or later. Build with Xcode 27
+(Swift 6.4) and Make. From the repository root, run
 
 ```zsh
 make package
@@ -26,8 +26,7 @@ no external Swift dependencies. Built-in playback uses the macOS General
 MIDI bank. Agents and plug-ins are optional. Only MP3 export requires a
 local copy of LAME or FFmpeg with the LAME encoder.
 
-The deployment target is macOS 14. The package declares Swift tools 5.10.
-Local checks used Apple silicon, macOS 27.2.1, Xcode 27.3 and Swift 6.4.4.
+The Make targets use Swift Build. CI runs on Apple silicon with Xcode 27.
 
 ## Write a phrase
 

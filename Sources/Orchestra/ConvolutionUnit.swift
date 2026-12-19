@@ -18,7 +18,7 @@ final class ConvolutionUnit: AUAudioUnit {
     static func make(_ processor: Convolution) async throws -> AVAudioUnit {
         _ = registration
         let node = try await AVAudioUnit.instantiate(with: component, options: .loadInProcess)
-        try node.accessUnit { unit in
+        try node.withAUAudioUnit { unit in
             guard let effect = unit as? ConvolutionUnit else {
                 throw AudioFailure("Could not load the convolution processor.")
             }

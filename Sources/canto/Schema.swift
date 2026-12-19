@@ -381,6 +381,8 @@ enum Canto {
         register("cc.remove", ["track": id, "tick": position, "number": midi])
         register("cc.ramp", ["track": id, "start": position, "end": position,
                              "from": midi, "to": midi], ["step": duration, "number": midi])
+        let point = Field.object(["tick": position, "value": midi], ["step": duration])
+        register("cc.curve", ["track": id, "points": .array(point, 2)], ["number": midi, "step": duration])
         register("marker.set", ["tick": position, "name": .text()])
         register("marker.remove", ["tick": position])
         let prose = Field.nullable(.text("Free-form musical intent. Null clears it."))

@@ -122,6 +122,8 @@ struct CLI {
       meter). Durations and repeat intervals use ticks. A quarter lasts 480 ticks.
       Omitted durations default to 480 ticks, even in 7/8. For the last eighth
       note use 240. CC ramps ending at the project boundary finish one tick earlier.
+      Use cc.curve for a series of ramps. Each point can set the step for
+      its outgoing segment. See canto help cc.curve.
       Pitches accept C4, Bb3, F#5 or MIDI 0-127. Velocity accepts ppp to fff or 1-127.
       Combine unique marks with "marks":["staccato","accent"]. Clear them with
       "marks":[] or "articulation":"normal". Supply one of these fields per note.
@@ -136,7 +138,7 @@ struct CLI {
       sound.apply sound.map   sound.map.reset   sound.template
       sound.technique.set     sound.technique.remove     sound.technique.reset
       note.add    notes.add   note.set      note.remove     notes.set    notes.remove    notes.duplicate
-      cc.set      cc.ramp     cc.remove
+      cc.set      cc.ramp     cc.curve      cc.remove
       motif.define            motif.set     motif.place    motif.remove
       motif.capture           motif.duplicate
       motif.note.add          motif.note.set              motif.note.remove

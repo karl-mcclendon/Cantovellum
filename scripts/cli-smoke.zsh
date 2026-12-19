@@ -37,7 +37,7 @@ expect_error 2 usage mcp --isolated-sounds --isolated-sounds </dev/null
 jq 'keys' strict.json >operations.json
 "$binary" schema operations >summaries.json
 jq -e --slurpfile names operations.json '.operations | keys == $names[0] and has("sound.map.reset")
-    and has("spot.add") and has("motif.note.set") and has("passage.add")
+    and has("spot.add") and has("motif.note.set") and has("passage.add") and has("cc.curve")
     and has("notes.set") and has("notes.remove") and has("motif.capture") and has("notes.duplicate") and has("loop.selection")
     and has("aux.add") and has("aux.set") and has("aux.remove") and has("aux.move") and has("send.set")
     and has("sound.technique.set") and has("sound.technique.remove") and has("sound.technique.reset")' summaries.json >/dev/null

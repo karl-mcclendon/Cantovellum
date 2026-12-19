@@ -397,8 +397,8 @@ struct Editor {
             }
             guard let label = labels.first else { throw Failure("No marker at \(tick)", code: "not_found") }
             return labels.count == 1 ? ["tick": tick, "name": label] : ["tick": tick, "names": labels]
-        case "cc.set", "cc.remove", "cc.ramp":
-            return try control(data, ramp: name == "cc.ramp")
+        case "cc.set", "cc.remove", "cc.ramp", "cc.curve":
+            return try control(data, operation: name)
         case "motif.duplicate":
             let source: String = try data.required("source")
             guard let sketch = score.motifs.first(where: { $0.id == source }) else {
@@ -641,53 +641,66 @@ struct Editor {
         generated += count
     }
 
-    private mutating func control(_ data: JSON, ramp: Bool) throws -> JSON {
+    private mutating func control(_ data: JSON, operation: String) throws -> JSON {
         let index = try trackIndex(data, key: "track")
         let number = data["number"] as? Int ?? 11
-        let start = try data.position(ramp ? "start" : "tick", in: score)
-        let requested = ramp ? try data.position("end", in: score) : start
-        guard start < score.lengthTicks else {
-            throw Failure("Controller events must precede tick \(score.lengthTicks).").located(at: ramp ? "start" : "tick")
-        }
-        guard requested <= score.lengthTicks else {
-            throw Failure("Ramp end exceeds tick \(score.lengthTicks).").located(at: "end")
-        }
-        let end = min(requested, score.lengthTicks - 1)
-        var values: [Control] = []
-        if ramp {
-            guard end > start else {
-                throw Failure("CC ramp needs two distinct ticks inside the project.").located(at: "end")
+        var result: JSON = ["track": score.tracks[index].id, "number": number]
+        if operation == "cc.set" || operation == "cc.remove" {
+            let tick = try data.position("tick", in: score)
+            guard tick < score.lengthTicks else {
+                throw Failure("Controller events must precede tick \(score.lengthTicks).").located(at: "tick")
             }
-            let step = data["step"] as? Int ?? 120
-            try reserve((end - start + step - 1) / step + 1)
-            let from: Int = try data.required("from")
-            let to: Int = try data.required("to")
-            for tick in stride(from: start, to: end, by: step) {
-                let fraction = Double(tick - start) / Double(end - start)
-                let value = Int((Double(from) + Double(to - from) * fraction).rounded())
-                values.append(Control(tick: tick, number: number, value: value))
+            let count = score.tracks[index].controls.count
+            score.tracks[index].controls.removeAll { $0.number == number && $0.tick == tick }
+            let replaced = count - score.tracks[index].controls.count
+            let value = data["value"] as? Int
+            if let value {
+                score.tracks[index].controls.append(Control(tick: tick, number: number, value: value))
+            } else if replaced == 0 {
+                throw Failure("No CC \(number) at \(tick)", code: "not_found")
             }
-            values.append(Control(tick: end, number: number, value: to))
-        } else if let value = data["value"] as? Int {
-            values = [Control(tick: start, number: number, value: value)]
+            score.tracks[index].controls.sort { ($0.tick, $0.number) < ($1.tick, $1.number) }
+            result["points"] = value == nil ? 0 : 1
+            result["replacedPoints"] = replaced
+            result["start"] = tick
+            result["end"] = tick
+            result["value"] = value
+            return result
         }
-        let count = score.tracks[index].controls.count
-        score.tracks[index].controls.removeAll { $0.number == number && (start...end).contains($0.tick) }
-        if values.isEmpty && count == score.tracks[index].controls.count {
-            throw Failure("No CC \(number) at \(start)", code: "not_found")
-        }
-        let replaced = count - score.tracks[index].controls.count
-        score.tracks[index].controls.append(contentsOf: values)
-        score.tracks[index].controls.sort { ($0.tick, $0.number) < ($1.tick, $1.number) }
-        var result: JSON = ["track": score.tracks[index].id, "number": number, "points": values.count,
-                            "replacedPoints": replaced, "start": start, "end": end]
-        if ramp {
-            result["from"] = values.first?.value
-            result["to"] = values.last?.value
-            result["step"] = data["step"] as? Int ?? 120
+        let step = data["step"] as? Int ?? 120
+        let points: [ControlCurve.Point]
+        if operation == "cc.curve" {
+            let anchors: [JSON] = try data.required("points")
+            points = try anchors.enumerated().map { offset, point in
+                do {
+                    return try ControlCurve.Point(tick: point.position("tick", in: score),
+                                                  value: point.required("value"), step: point["step"] as? Int)
+                } catch let failure as Failure {
+                    throw failure.located(at: "points[\(offset)]")
+                }
+            }
+            result["anchors"] = points.count
         } else {
-            result["value"] = values.first?.value
+            points = try [
+                .init(tick: data.position("start", in: score), value: data.required("from")),
+                .init(tick: data.position("end", in: score), value: data.required("to"))
+            ]
         }
+        let curve: ControlCurve
+        do {
+            curve = try ControlCurve(number: number, step: step, points: points, lengthTicks: score.lengthTicks)
+        } catch let issue as ControlCurve.InvalidPoint {
+            let key = operation == "cc.curve" ? "points[\(issue.index)].\(issue.field)" : (issue.index == 0 ? "start" : "end")
+            throw Failure(issue.message).located(at: key)
+        }
+        try reserve(curve.eventCount)
+        result["replacedPoints"] = curve.replace(in: &score.tracks[index].controls)
+        result["points"] = curve.eventCount
+        result["start"] = curve.first.tick
+        result["end"] = curve.last.tick
+        result["from"] = curve.first.value
+        result["to"] = curve.last.value
+        result["step"] = step
         return result
     }
 

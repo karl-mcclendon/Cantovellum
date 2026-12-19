@@ -93,6 +93,13 @@ extension Canto {
         "cc.ramp": ("Replace points on the chosen controller across an inclusive range, interpolating from and to. " +
                     "Defaults to CC11 every 120 ticks. At the project boundary the final point moves to the last valid tick.",
                     ["track": "vln", "start": "1:1:0", "end": "2:1:0", "from": 48, "to": 110]),
+        "cc.curve": ("Replace one controller lane between two or more points in strictly increasing tick order. " +
+                     "Interpolate linearly, including each anchor once. Defaults to CC11 every 120 ticks. " +
+                     "A point's step controls the segment to the next point. Omit step on the final point. " +
+                     "A project-end anchor moves to the last valid tick.",
+                     ["track": "vln", "number": 11, "step": 120, "points": [
+                        ["tick": "1:1:0", "value": 48], ["tick": "2:1:0", "value": 110, "step": 240],
+                        ["tick": "3:1:0", "value": 64]]]),
         "marker.set": ("Replace markers at a tick with the specified label.", ["tick": "3:1:0", "name": "Answer"]),
         "marker.remove": ("Remove all markers at a tick.", ["tick": "3:1:0"]),
         "motif.define": ("Create a named piano sketch. Text alone is enough. For an existing ID, notes replaces all sketch notes when supplied. " +

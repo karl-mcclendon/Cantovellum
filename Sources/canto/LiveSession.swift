@@ -1,6 +1,13 @@
 import Foundation
 import ScoreCore
 
+private extension AgentReply {
+    var delivered: Bool {
+        if case .received = self { return true }
+        return false
+    }
+}
+
 final class LiveSession {
     private let original: Score
     private let target: AgentTarget
@@ -62,20 +69,19 @@ final class LiveSession {
         } else {
             throw Failure("Supply a single-line message of 1 to 160 characters or done=true.")
         }
-        let delivered: Bool
-        if case .received = response { delivered = true } else { delivered = false }
-        return ["id": target.projectId, "revision": target.revision, "delivered": delivered]
+        return ["id": target.projectId, "revision": target.revision, "delivered": response.delivered]
     }
 
     func begin() {
-        if case .received = send(.checking) { checking = true }
+        checking = send(.checking).delivered
     }
 
-    func preview(_ candidate: Score, warnings: Int, rendering: Bool = false) {
-        guard checking else { return }
+    func preview(_ candidate: Score, warnings: Int, rendering: Bool = false) -> Bool {
+        guard checking else { return false }
         let draft = AgentDraft(from: original, to: candidate)
-        _ = send(rendering ? .rendering : .draft, draft: draft, warnings: warnings)
-        checking = rendering
+        let delivered = send(rendering ? .rendering : .draft, draft: draft, warnings: warnings).delivered
+        checking = rendering && delivered
+        return delivered
     }
 
     func saving() throws {
@@ -89,13 +95,11 @@ final class LiveSession {
     }
 
     func rendering() {
-        if case .received = send(.rendering) { checking = true }
+        checking = send(.rendering).delivered
     }
 
     func renderProgress(_ percent: Int) {
-        guard checking else { return }
-        if case .received = send(.renderProgress, message: "\(percent)%") { return }
-        checking = false
+        if checking { checking = send(.renderProgress, message: "\(percent)%").delivered }
     }
 
     func saved() { checking = false }

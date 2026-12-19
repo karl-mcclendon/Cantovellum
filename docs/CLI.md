@@ -84,8 +84,9 @@ first four. The comparison and the draft use the same saved revision.
 ```
 
 The clip plays the original first, then the later violin entrance.
-Inspect **Agent draft** in the editor. The score remains at revision 1.
-Use a new WAV name to repeat the comparison.
+When the dry run returns `delivered: true`, inspect **Agent draft** in the
+editor. If it returns `false`, [check the connection](#keep-work-visible-in-the-editor).
+The score remains at revision 1. Use a new WAV name to repeat the comparison.
 
 With MCP, pass the composer's **Copy Reference** JSON to `canto_read`.
 Use the four selected `noteIDs` in a `notes.remove` operation on track
@@ -665,7 +666,14 @@ At the start of multi-step work and between drafts, send a short update.
 canto progress FILE --project-id ID --revision N --message "Voicing bars 9–16"
 ```
 
-Check `delivered` even when `ok` is true. If delivery fails, recheck
+Check the top-level `delivered` field on each progress update and preview.
+Both CLI and MCP return `delivered: true` for a preview only when the
+matching editor acknowledges the draft itself. A successful preview can
+return `ok: true` and `delivered: false` when the editor is offline, busy
+or displaying another project. The preview and any generated audio remain
+usable.
+
+If delivery fails, recheck
 `canto active`, the file path, project ID and revision. A sandbox can allow
 file reads while blocking access to the running app. MCP also requires
 the file to be directly inside its root. Report any persistent delivery
@@ -674,9 +682,8 @@ failure to the composer. Clear the message with `--done`. In MCP, use
 `done: true`.
 
 Preview each sketch or section on the open file as it takes shape.
-`edit --dry-run` and `analyze` with proposed edits show notes in the
-**Agent draft** strip. A temporary copy cannot update that window. Local
-edits, reloads and inactivity clear the draft.
+The **Agent draft** strip shows proposed notes. A temporary copy cannot
+update that window. Local edits, reloads and inactivity clear the draft.
 
 The composer can audition a new sketch in **Sketchbook** after it is saved.
 When adding independent sketches, save each verified sketch before starting
@@ -686,6 +693,12 @@ For preview-only work or a requested single save, preview the accumulated
 changes as each sketch is ready.
 
 ### Read the results
+
+Preview responses include `.delivered` for `edit --dry-run` (including
+`--full`) and for `analyze`, `structure`, `harmony`, `diagnose`, `listen`,
+`compare` and `render` with proposed operations or a supported arrangement.
+For audio previews it records acceptance of the initial draft, independent
+of subsequent render progress. Saves and ordinary reads omit the field.
 
 | Command | JSON path |
 | --- | --- |

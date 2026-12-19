@@ -57,13 +57,13 @@ jq -e '.frames[0] as $frame |
     jq -e '.frames[0] | .tick == 2400 and (.releases | sort) == ["low","mid","top"] and .holds == []' >/dev/null
 "$binary" diagnose study.canto | jq -e '.total == 0' >/dev/null
 "$binary" diagnose study.canto "$guard[@]" --input changes.json >diagnosis.json
-jq -e '.revision == 2 and .resultCount == 2 and .total == 1 and
+jq -e '.revision == 2 and .delivered == false and .resultCount == 2 and .total == 1 and
     (.findings[0] | .kind == "quietAttack" and .noteIDs == ["top"] and .velocity == 15 and .medianVelocity == 80)' diagnosis.json >/dev/null
 "$binary" harmony study.canto "$guard[@]" --tick 1920 --json "$ops" |
-    jq -e '.revision == 2 and .resultCount == 2 and .notes.top.pitch == 66' >/dev/null
+    jq -e '.revision == 2 and .delivered == false and .resultCount == 2 and .notes.top.pitch == 66' >/dev/null
 
 "$binary" listen study.canto mix.wav --builtin >mix.json
-jq -e '.start == 0 and .end == 34560 and .output == "mix.wav" and .audio == null
+jq -e '(has("delivered") | not) and .start == 0 and .end == 34560 and .output == "mix.wav" and .audio == null
     and (.stats | .sampleRate == 48000 and .channels == 2 and .frames == 1728000 and .samplePeak > 0)' mix.json >/dev/null
 "$binary" listen study.canto --source mix.wav --spot hit >slice.json
 jq -e '.source == "mix.wav" and .focusStart == 1920 and .focusEnd == 3840 and .context == 1
@@ -155,7 +155,7 @@ jq -cn --arg id "$project" --argjson ops "$ops" '
 ]' | review_client 2025-11-25 >responses.jsonl
 jq -se --slurpfile point point.json --slurpfile diagnosis diagnosis.json --slurpfile slice slice.json '
     map(.result) | .[1].structuredContent.frames == $point[0].frames and .[1].structuredContent.notes == $point[0].notes
-    and .[2].structuredContent == $diagnosis[0]
+    and .[2].structuredContent == $diagnosis[0] and .[4].structuredContent.delivered == false
     and .[3].structuredContent == ($slice[0] | del(.audio)) and .[3].content[1].data == $slice[0].audio
     and all(.[3:5][]; .isError == false and (.structuredContent | has("audio") | not)
         and (.content[0].text | fromjson) == .structuredContent

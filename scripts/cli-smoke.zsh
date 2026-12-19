@@ -110,10 +110,10 @@ jq -e '.error.path == "operations[2].notes[1].duration" and .error.maxDuration =
 expect_error 3 conflict new canon.canto
 expect_error 2 usage edit canon.canto --input "$fixture"
 "$binary" edit canon.canto --revision 1 --dry-run --input "$fixture" |
-    jq -e '.dryRun and .revision == 1 and .preview.noteChanges.added == 26 and .preview.mode == "minor"
+    jq -e '.dryRun and .delivered == false and .revision == 1 and .preview.noteChanges.added == 26 and .preview.mode == "minor"
            and (.preview.tracks | length == 3) and (.preview.notes | length == 16)' >/dev/null
 "$binary" edit canon.canto --revision 1 --dry-run --full --input "$fixture" |
-    jq -e '.full and ([.preview.tracks[].notes[]] | length == 26)' >/dev/null
+    jq -e '.full and .delivered == false and ([.preview.tracks[].notes[]] | length == 26)' >/dev/null
 "$binary" validate canon.canto | jq -e '.revision == 1 and .tracks == []' >/dev/null
 "$binary" edit canon.canto --revision 1 <"$fixture" | jq -e '.revision == 2' >/dev/null
 "$binary" read canon.canto --track lead | jq -e '[.score.tracks[0].notes[].start] | . == sort' >/dev/null
@@ -611,7 +611,8 @@ expect_error 3 conflict analyze proposal.canto --revision 2 --input proposal.jso
 "$binary" analyze proposal.canto --revision 1 --input proposal.json --track ti --playback >proposed.json
 "$binary" edit proposal.canto --revision 1 --input proposal.json --dry-run >preflight.json
 jq -e --slurpfile preview preflight.json '
-    .revision == 1 and .preview == $preview[0].preview and .resultCount == 7 and .tracks[0].notes == 30 and .editWarnings == []
+    .ok and .delivered == false and .revision == 1 and .preview == $preview[0].preview
+    and .resultCount == 7 and .tracks[0].notes == 30 and .editWarnings == []
     and (.warnings | map(select(.code == "range")) | . == $preview[0].warnings and length == 29
         and all(.[]; .source == "patch" and .track == "ti" and .playablePitches == [range(36;56)])
         and map(.note) == [range(29) | "hit-\(.)"])
@@ -625,7 +626,7 @@ jq -e --slurpfile preview preflight.json '
 {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"canto_analyze","arguments":{"file":"proposal.canto","revision":1,"track":"ti","bars":"2","operations":$(jq -c . proposal.json)}}}
 RPC
 jq -se 'map(.result.structuredContent) | (.[1] | .active == false and .ready == false and .status == "unavailable")
-    and .[2].delivered == false and (.[3] | .revision == 1 and .tracks[0].notes == 14
+    and .[2].delivered == false and (.[3] | .ok and .delivered == false and .revision == 1 and .tracks[0].notes == 14
         and [.editWarnings[] | select(.code == "range") | .note] == [range(16) | "hit-\(.)"]
         and [.warnings[] | select(.code == "range") | .note] == [range(16;29) | "hit-\(.)"])' proposal.jsonl >/dev/null
 cmp proposal.canto before-proposal

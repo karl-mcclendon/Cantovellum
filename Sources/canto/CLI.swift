@@ -7,8 +7,8 @@ struct CLI {
     canto · Compose music with AI agents in Cantovellum
 
     Start with canto active for the open score and selection. Send updates
-    with canto progress and check delivered. Preview each sketch or section
-    on the open file with edit --dry-run. Use compare to hear both versions.
+    with canto progress. Preview each sketch or section on the open file with
+    edit --dry-run. Check delivered on both. Use compare to hear both versions.
     When adding independent sketches, save each as soon as it is ready.
 
     Usage
@@ -185,7 +185,8 @@ struct CLI {
       to inspect the proposed music, including new tracks.
       At the start of multi-step work and between drafts, run
       canto progress FILE --project-id ID --revision N --message "Shaping the brass entrance".
-      Check delivered. If false, recheck canto active and access to the app.
+      Check delivered on progress messages and previews. A preview can succeed
+      offline with delivered=false. Recheck canto active and access to the app.
       Report persistent delivery failures. Clear the message with --done.
       For shared projects, pass --project-id and --revision using id and revision
       from the same read. This detects file replacement at the same revision.

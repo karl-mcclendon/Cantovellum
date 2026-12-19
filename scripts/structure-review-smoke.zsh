@@ -41,7 +41,8 @@ sections='[{"bars":"1-2","name":"A"},{"bars":"3-6","name":"B"},{"bars":"7-10","n
 jq -e '.mode == "inferred" and .sections[0].firstBar == 1 and .sections[-1].lastBar == 8
     and (.linkedThemes | length > 0) and (tostring | contains("Private note.") | not)' form.json >/dev/null
 "$binary" structure study.canto "$guard[@]" --arrangement 1-2,3-8 |
-    jq -e --slurpfile form form.json '.arrangement.firstChange == null and del(.arrangement) == $form[0]' >/dev/null
+    jq -e --slurpfile form form.json '.arrangement.firstChange == null and .delivered == false
+        and del(.arrangement, .delivered) == $form[0]' >/dev/null
 "$binary" structure study.canto "$guard[@]" --arrangement "$plan" --sections "$sections" >draft.json
 jq -e '.revision == 2 and .mode == "explicit" and [.sections[] | [.firstBar,.lastBar]] == [[1,2],[3,6],[7,10]]
     and (.arrangement | .sourceBars == 8 and .bars == 10 and .duration == 20 and .firstChange.bar == 3
@@ -111,7 +112,8 @@ jq -cn --arg id "$project" --arg plan "$plan" --argjson sections "$sections" '
 ' | "$binary" mcp --root "$PWD" --isolated-sounds >messages.jsonl
 jq -se --slurpfile skill skill.json --slurpfile form form.json --slurpfile draft draft.json --slurpfile pair pair.json '
     map(.result) | .[1].structuredContent == $skill[0] and .[2].structuredContent == $form[0]
-    and .[3].structuredContent.sections == $draft[0].sections and all(.[3:7][]; .structuredContent.arrangement == $draft[0].arrangement)
+    and .[3].structuredContent.sections == $draft[0].sections
+    and all(.[3:8][]; .structuredContent.arrangement == $draft[0].arrangement and .structuredContent.delivered == false)
     and all(.[4:6][]; .content[1].type == "audio" and .structuredContent.audio == null)
     and .[4].structuredContent.stats.samplePeak > 0 and .[5].structuredContent.originalWindow == $pair[0].originalWindow
     and .[6].structuredContent.end == 19200

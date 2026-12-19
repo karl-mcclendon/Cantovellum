@@ -103,6 +103,7 @@ final class AgentSessionTests: XCTestCase {
         proposal["operations"] = operations
         let review = try await mcp(session, root: root, tool: "canto_analyze", arguments: proposal)
         XCTAssertEqual(review["ok"] as? Bool, true)
+        XCTAssertEqual(review["delivered"] as? Bool, true)
         let draft = try XCTUnwrap(workspace.agentActivity?.draft)
         XCTAssertEqual(draft.lanes.count, 2)
         XCTAssertEqual(draft.updated, 1)
@@ -117,6 +118,7 @@ final class AgentSessionTests: XCTestCase {
         let command = ["edit", url.path, "--project-id", original.id, "--revision", "1", "--json", batch]
         let preview = try await run(session, command + ["--dry-run"])
         XCTAssertEqual(preview["ok"] as? Bool, true)
+        XCTAssertEqual(preview["delivered"] as? Bool, true)
         XCTAssertEqual(workspace.agentActivity?.phase, .draft)
         XCTAssertEqual(workspace.score, original)
         XCTAssertEqual(workspace.selectedNoteIDs, ["first"])
@@ -126,6 +128,7 @@ final class AgentSessionTests: XCTestCase {
         let render = try await run(session, ["render", url.path, root.appendingPathComponent("draft.wav").path,
                                              "--builtin", "--bars", "1-2", "--revision", "1", "--json", batch])
         XCTAssertEqual(render["ok"] as? Bool, true)
+        XCTAssertEqual(render["delivered"] as? Bool, true)
         XCTAssertEqual(workspace.agentActivity?.phase, .rendered)
         XCTAssertEqual(workspace.agentActivity?.draft?.added, 1)
         let outOfRange = (0..<300).map { ["pitch": 35, "start": $0 * 40, "duration": 40] }
@@ -133,6 +136,12 @@ final class AgentSessionTests: XCTestCase {
         proposal["dryRun"] = true
         let warnings = try await mcp(session, root: root, tool: "canto_edit", arguments: proposal)
         XCTAssertEqual(warnings["ok"] as? Bool, true)
+        XCTAssertEqual(warnings["delivered"] as? Bool, true)
+        XCTAssertEqual(workspace.agentActivity?.warnings, 300)
+        proposal["file"] = copy.lastPathComponent
+        let other = try await mcp(session, root: root, tool: "canto_edit", arguments: proposal)
+        XCTAssertEqual(other["ok"] as? Bool, true)
+        XCTAssertEqual(other["delivered"] as? Bool, false)
         XCTAssertEqual(workspace.agentActivity?.warnings, 300)
         XCTAssertEqual(try Data(contentsOf: url), bytes)
         _ = try await run(session, ["progress", url.path, "--revision", "1", "--done"])
@@ -146,18 +155,53 @@ final class AgentSessionTests: XCTestCase {
         let dirty = try await run(session, ["active"])
         XCTAssertEqual(dirty["dirty"] as? Bool, true)
         XCTAssertNil(dirty["reference"])
+        let offline = try await run(session, command + ["--dry-run"])
+        XCTAssertEqual(offline["ok"] as? Bool, true)
+        XCTAssertEqual(offline["delivered"] as? Bool, false)
+        XCTAssertNil(workspace.agentActivity)
         let conflict = try await run(session, command)
         XCTAssertEqual((conflict["error"] as? Object)?["code"] as? String, "conflict")
         XCTAssertEqual(try Data(contentsOf: url), bytes)
         workspace.undo()
         let commit = try await run(session, command)
         XCTAssertEqual(commit["revision"] as? Int, 2)
+        XCTAssertNil(commit["delivered"])
         workspace.checkForChanges()
         XCTAssertNil(workspace.agentActivity)
         XCTAssertEqual(workspace.score.tracks[0].notes.count, 2)
         XCTAssertNotNil(workspace.visibleReview)
         workspace.undo()
         XCTAssertEqual(workspace.score.tracks, original.tracks)
+    }
+
+    @MainActor
+    func testPreviewRequiresAcknowledgementOfTheDraft() async throws {
+        let session = UUID().uuidString
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(session, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("Preview.canto")
+        _ = try ScoreStore.save(.empty(), to: url, expectedRevision: nil)
+        var phases: [AgentActivity.Phase] = []
+        let listener = try XCTUnwrap(AgentListener(name: AgentSession.name(for: session)) { request in
+            guard case .update(_, let activity) = request else { return .ignored }
+            phases.append(activity.phase)
+            return activity.phase == .checking ? .received : .ignored
+        })
+        defer { withExtendedLifetime(listener) {} }
+        let edits = #"[{"op":"score.set","tempo":95}]"#
+        let preview = try await run(session, ["edit", url.path, "--revision", "1", "--dry-run", "--json", edits])
+        XCTAssertEqual(preview["ok"] as? Bool, true)
+        XCTAssertEqual(preview["delivered"] as? Bool, false)
+        XCTAssertEqual(phases, [.checking, .draft])
+
+        phases.removeAll()
+        let render = try await mcp(session, root: root, tool: "canto_render", arguments: [
+            "file": url.lastPathComponent, "revision": 1, "arrangement": ["1"], "output": "preview.wav", "builtin": true
+        ])
+        XCTAssertEqual(render["ok"] as? Bool, true)
+        XCTAssertEqual(render["delivered"] as? Bool, false)
+        XCTAssertEqual(phases, [.checking, .rendering])
     }
 
     @MainActor
@@ -184,6 +228,7 @@ final class AgentSessionTests: XCTestCase {
             edit["dryRun"] = true
             let preview = try await mcp(session, root: root, tool: "canto_edit", arguments: edit)
             XCTAssertEqual(preview["ok"] as? Bool, true)
+            XCTAssertEqual(preview["delivered"] as? Bool, true)
             let draft = try XCTUnwrap(workspace.agentActivity?.draft)
             XCTAssertEqual(draft.lanes.map(\.name), [name])
             XCTAssertEqual(draft.lanes.first?.marks.first?.pitch, pitch)
@@ -192,6 +237,7 @@ final class AgentSessionTests: XCTestCase {
             edit["dryRun"] = nil
             let saved = try await mcp(session, root: root, tool: "canto_edit", arguments: edit)
             XCTAssertEqual(saved["revision"] as? Int, index + 2)
+            XCTAssertNil(saved["delivered"])
             workspace.checkForChanges()
             XCTAssertEqual(workspace.score.motifs.count, index + 1)
             workspace.openSketch(name)

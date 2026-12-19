@@ -261,8 +261,9 @@ enum Canto {
         clip["context"] = .integer(0, 8)
         clip["builtin"] = .bool
         clip["stereo"] = .bool
+        let deliveryHelp = " Previews return delivered=true only when the open editor accepts the draft."
         let proposalHelp = "For a preview, supply revision and either operations or an arrangement of source bars in playback order. " +
-            "Select bars in the resulting score."
+            "Select bars in the resulting score." + deliveryHelp
         let clipHelp = "Choose at most one of bars, spot, at, tick, seconds or start with exclusive end. " +
             "Context adds surrounding bars. For the next clip, reuse next with the same project and playback options. " +
             "Inline WAV defaults to mono. Set stereo for two channels. Audio Units require CLI trust."
@@ -300,7 +301,7 @@ enum Canto {
             Command("analyze", "Inspect notes, ranges, mix, sends, inserts and warnings. Supply operations with revision to check proposed music before saving. " +
                     "Track and bars select the proposed score. Effects are in zero-based order on each track and aux. Set playback to verify overrides and playbackTechniqueName in .tracks[0].playback, " +
                     "and inspect .tracks[0].sound.techniques, library status, " +
-                    "effective mappings, trigger conflicts and performed timing without loading Audio Units.",
+                    "effective mappings, trigger conflicts and performed timing without loading Audio Units." + deliveryHelp,
                     ["file"], options: selection.merging(["playback": .bool, "operations": .operations]) { old, _ in old }),
             Command("structure", "Map the score or a selection into sections. Check boundaries, texture, harmony.progression, linked themes and recurrences. " +
                     "Infer up to limit sections (default 12) or give sections covering the selection exactly in order. " + proposalHelp,
@@ -310,11 +311,11 @@ enum Canto {
                     ]) { old, _ in old }),
             Command("harmony", "Inspect written attacks, holds, releases, voicing, bass and chord candidates at a point or across a range. " +
                     "Choose exactly one of at, tick, seconds, bars or start with exclusive end. Look up note IDs in notes. " +
-                    "Default limit 96 frames. Continue with nextTick. Supply revision with proposed operations.",
+                    "Default limit 96 frames. Continue with nextTick. Supply revision with proposed operations." + deliveryHelp,
                     ["file"], options: review.merging(window) { old, _ in old },
                     oneOf: ["at", "tick", "seconds", "bars", "start"]),
             Command("diagnose", "Find unusually quiet or loud attacks and repeated rhythmic patterns with positions, note IDs and rule details. " +
-                    "Default limit 96 findings. Continue with offset set to nextOffset. Supply revision with proposed operations.",
+                    "Default limit 96 findings. Continue with offset set to nextOffset. Supply revision with proposed operations." + deliveryHelp,
                     ["file"], options: review.merging(["offset": .integer(0, Int(Int32.max))]) { old, _ in old }),
             Command("listen", "Hear a passage or page from the start. Use source for a full mix starting at tick zero. " + proposalHelp + " " + clipHelp,
                     ["file", "output"], options: clip.merging([
@@ -323,7 +324,7 @@ enum Canto {
                     ]) { old, _ in old }, readOnly: false),
             Command("compare", "Hear A (original) and B (proposal) in one WAV without saving. Supply revision and exactly one of operations or arrangement. " +
                     "Defaults to the first changed join for an arrangement, changed bars for local edits or the score start. Select B with a window. " +
-                    "Default order ab with RMS matching. Set unmatched for gain changes. " + clipHelp,
+                    "Default order ab with RMS matching. Set unmatched for gain changes. " + clipHelp + deliveryHelp,
                     ["file", "output"], required: ["revision": revision], options: clip.merging([
                         "originalBars": .text("Optional A range for an arrangement, e.g. 3-4. Defaults to the same position or the original ending."),
                         "order": .choice(["ab", "ba"]), "unmatched": .bool
@@ -333,7 +334,7 @@ enum Canto {
                     "Inspect warnings for patch range issues. Set full for a complete proposed preview or saved score. " +
                     "Use notes.set to change a selection, motif.capture to save it as a sketch, and motif.place to insert a variation. " +
                     "Use the first note of a tie and a shared technique for simultaneous attacks. Check warnings after a sound change. " +
-                    "480 ticks per quarter. Positions accept ticks or bar:beat:tick with one-based bars and beats.",
+                    "480 ticks per quarter. Positions accept ticks or bar:beat:tick with one-based bars and beats." + deliveryHelp,
                     ["file"], required: ["revision": .integer(1, Int.max - 1), "operations": .operations],
                     options: ["projectId": .text("Previously read project ID, recommended for shared projects"),
                               "dryRun": .bool, "full": .bool], readOnly: false),

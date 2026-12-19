@@ -203,7 +203,7 @@ extension Canto {
                                                    arguments: arguments, source: source, output: output, trustPlugins: trustPlugins,
                                                    firstChange: arrangement?.firstChange)
                 if proposal != nil || arrangement != nil {
-                    live.preview(candidate, warnings: proposal?.editor.warningCount ?? 0, rendering: true)
+                    result["delivered"] = live.preview(candidate, warnings: proposal?.editor.warningCount ?? 0, rendering: true)
                 } else {
                     live.rendering()
                 }
@@ -216,7 +216,7 @@ extension Canto {
                 default: review = try ScoreReview.diagnose(candidate, arguments: arguments)
                 }
                 if proposal != nil || arrangement != nil {
-                    live.preview(candidate, warnings: proposal?.editor.warningCount ?? 0)
+                    result["delivered"] = live.preview(candidate, warnings: proposal?.editor.warningCount ?? 0)
                 }
             }
             result.merge(review) { _, new in new }
@@ -267,7 +267,7 @@ extension Canto {
                         }
                         return remaining.contains(warningKey(warning))
                     }
-                    live.preview(proposal.editor.score, warnings: warningCount)
+                    result["delivered"] = live.preview(candidate, warnings: warningCount)
                 }
             }
             result["id"] = score.id
@@ -284,10 +284,10 @@ extension Canto {
             let full = arguments["full"] as? Bool == true
             if arguments["dryRun"] as? Bool == true {
                 let preview = full ? try document(editor.score) : try editor.preview(from: score)
-                live.preview(editor.score, warnings: editor.warningCount)
+                let delivered = live.preview(editor.score, warnings: editor.warningCount)
                 return ["id": score.id, "revision": revision, "dryRun": true, "full": full, "resultCount": results.count,
                         "results": full ? results : compact(results),
-                        "preview": preview, "warnings": editor.warnings]
+                        "preview": preview, "warnings": editor.warnings, "delivered": delivered]
             }
             let saved: Score
             try live.saving()
@@ -308,12 +308,12 @@ extension Canto {
             if let arrangement {
                 result["arrangement"] = arrangement.metadata
                 score = arrangement.score
-                live.preview(score, warnings: 0, rendering: true)
+                result["delivered"] = live.preview(score, warnings: 0, rendering: true)
             } else if arguments["operations"] != nil {
                 let proposal = try proposedEdit()
                 result.merge(try proposalFields(proposal)) { _, new in new }
                 score = proposal.editor.score
-                live.preview(score, warnings: proposal.editor.warningCount, rendering: true)
+                result["delivered"] = live.preview(score, warnings: proposal.editor.warningCount, rendering: true)
             }
             let motif = arguments["motif"] as? String
             let spot = arguments["spot"] as? String

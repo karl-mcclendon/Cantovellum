@@ -1,7 +1,7 @@
 CONFIG ?= debug
 export CLANG_MODULE_CACHE_PATH = $(CURDIR)/.build/ModuleCache
 export SWIFTPM_MODULECACHE_OVERRIDE = $(CLANG_MODULE_CACHE_PATH)
-FLAGS = --cache-path .build/cache --config-path .build/config --security-path .build/security --manifest-cache local
+FLAGS = --build-system swiftbuild --cache-path .build/cache --config-path .build/config --security-path .build/security --manifest-cache local
 BIN = "$$(swift build $(FLAGS) -c $(CONFIG) --show-bin-path)"
 
 .PHONY: build debug release test smoke check ci package run source-archive
@@ -24,7 +24,7 @@ check: test smoke
 
 ci:
 	./scripts/check-public-source.zsh
-	$(MAKE) test smoke CONFIG=debug
+	$(MAKE) check CONFIG=debug
 	$(MAKE) smoke CONFIG=release
 	./scripts/package-smoke.zsh "$$(swift build $(FLAGS) -c release --show-bin-path)" --unsigned
 	$(MAKE) source-archive

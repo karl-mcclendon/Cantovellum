@@ -6,9 +6,9 @@ Release from a reviewed checkout with no pending changes. The archive
 uses the working tree, so review the source list before packaging.
 Use a Mac with Xcode selected, Make and `jq`. The hosted
 [macOS checks](../.github/workflows/ci.yml) use a read-only token and run
-`make ci` without Developer ID credentials or artifact uploads. This
-includes generating and testing the archive. Use `make source-archive`
-to repeat only that step.
+`make ci` on Xcode 27 without Developer ID credentials or artifact uploads.
+CI verifies ad hoc signed debug packages, the unsigned release payload and
+the source archive. Use `make source-archive` to repeat only the archive checks.
 
 ```zsh
 ./scripts/check-public-source.zsh --list

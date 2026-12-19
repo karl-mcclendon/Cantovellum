@@ -12,8 +12,8 @@ There is no autosave or crash recovery.
 
 ## Build and open
 
-Use a Mac with Xcode selected and Make available. From the repository
-root, run
+Use a Mac with Make and Xcode. The Make targets use Swift Build.
+Select Xcode 27 to match CI. From the repository root, run
 
 ```zsh
 make package

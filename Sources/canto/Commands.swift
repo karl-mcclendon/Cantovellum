@@ -61,6 +61,8 @@ extension Canto {
         }
         let name = command.name
         switch name {
+        case "active":
+            return LiveSession.active(root: root)
         case "list":
             let folder = root ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
             let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
@@ -142,9 +144,12 @@ extension Canto {
             }
             throw ScoreError.conflict(expected: expectedRevision, actual: score.revision)
         }
+        let live = LiveSession(score, at: url)
+        defer { live.finish() }
         func proposedEdit() throws -> (editor: Editor, results: [JSON]) {
             guard expectedRevision != nil else { throw Failure("Supply revision when previewing operations.") }
             let operations: [JSON] = try arguments.required("operations")
+            live.begin()
             var editor = Editor(score, libraryURL: libraryURL) { file in
                 try ImpulseLoader.load(path("impulse", value: file))
             }
@@ -152,6 +157,8 @@ extension Canto {
             return (editor, results)
         }
         switch name {
+        case "progress":
+            return try live.progress(arguments)
         case "overview":
             return try score.overview(file: arguments.required("file"))
         case "validate":
@@ -189,10 +196,13 @@ extension Canto {
                     }
                     var remaining = Set(proposal.editor.warnings.map(warningKey))
                     var rangeCounts: [String: Int] = [:]
+                    var warningCount = proposal.editor.warningCount
                     for warning in result["warnings"] as? [JSON] ?? [] {
-                        remaining.remove(warningKey(warning))
+                        let included = remaining.remove(warningKey(warning)) != nil
                         if warning["code"] as? String == "range", let track = warning["track"] as? String {
                             rangeCounts[track, default: 0] += 1
+                        } else if !included {
+                            warningCount += 1
                         }
                     }
                     result["editWarnings"] = proposal.editor.warnings.filter { warning in
@@ -202,6 +212,7 @@ extension Canto {
                         }
                         return remaining.contains(warningKey(warning))
                     }
+                    live.preview(proposal.editor.score, warnings: warningCount)
                 }
             }
             result["id"] = score.id
@@ -218,13 +229,16 @@ extension Canto {
             let full = arguments["full"] as? Bool == true
             if arguments["dryRun"] as? Bool == true {
                 let preview = full ? try document(editor.score) : try editor.preview(from: score)
+                live.preview(editor.score, warnings: editor.warningCount)
                 return ["id": score.id, "revision": revision, "dryRun": true, "full": full, "resultCount": results.count,
                         "results": full ? results : compact(results),
                         "preview": preview, "warnings": editor.warnings]
             }
             let saved: Score
+            try live.saving()
             do {
                 saved = try ScoreStore.save(editor.score, to: url, expectedRevision: revision)
+                live.saved()
             } catch {
                 if expectedID != nil, let current = try? ScoreStore.load(url) { try checkIdentity(current) }
                 throw error
@@ -243,6 +257,7 @@ extension Canto {
                 result["results"] = compact(proposal.results)
                 result["resultCount"] = proposal.results.count
                 score = proposal.editor.score
+                live.preview(score, warnings: proposal.editor.warningCount, rendering: true)
             }
             let motif = arguments["motif"] as? String
             let spot = arguments["spot"] as? String
@@ -336,12 +351,13 @@ extension Canto {
                 loop = true
             }
             var stats: RenderStats?
+            if name == "render", arguments["operations"] == nil { live.rendering() }
             try await writeNew(output) { temporary in
                 if let format {
                     do {
                         stats = try await Mixdown.render(renderScore, to: temporary,
                                                          trackID: arguments["track"] as? String, loop: loop,
-                                                         output: mixOutput, format: format)
+                                                         output: mixOutput, format: format, progress: live.renderProgress)
                     } catch let issue as PlaybackIssue {
                         throw issue.failure(in: renderScore)
                     }
@@ -350,6 +366,7 @@ extension Canto {
                 }
             }
             if let stats, let format {
+                live.rendered()
                 result["format"] = format.fileExtension
                 result["codec"] = format.codec
                 result["motif"] = motif

@@ -60,6 +60,11 @@ extension Workspace {
     }
 
     func referenceText(selection: Bool = false) -> String? {
+        guard let (title, data) = referenceData(selection: selection) else { return nil }
+        return title + "\n" + String(decoding: data, as: UTF8.self)
+    }
+
+    func referenceData(selection: Bool = false) -> (String, Data)? {
         guard let fileURL, !isDirty else { return nil }
         var fields: [String: Any] = ["file": fileURL.lastPathComponent, "projectId": score.id,
                                      "revision": score.revision, "compact": true]
@@ -90,7 +95,7 @@ extension Workspace {
         }
         guard let data = try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys, .withoutEscapingSlashes])
         else { return nil }
-        return title + "\n" + String(decoding: data, as: UTF8.self)
+        return (title, data)
     }
 
     func copyReference() { copyReference(selection: false) }

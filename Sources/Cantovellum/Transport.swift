@@ -88,6 +88,9 @@ struct StudioView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
                 Divider()
+                if let activity = workspace.agentActivity {
+                    AgentActivityStrip(activity: activity, dismiss: workspace.clearAgentActivity)
+                }
                 if let review = workspace.visibleReview {
                     RevisionStrip(review: review)
                         .id(review.current.revision)

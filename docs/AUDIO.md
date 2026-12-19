@@ -233,10 +233,15 @@ public enum Mixdown {
     public static func render(_ score: Score, to url: URL,
                               trackID: String? = nil, loop: Bool = false,
                               output: MixOutput = .mix,
-                              format: BounceFormat? = nil)
+                              format: BounceFormat? = nil,
+                              progress: ((Int) -> Void)? = nil)
         async throws -> RenderStats
 }
 ```
+
+The optional render callback reports the percentage of audio frames written
+at most once per second. Short bounces can finish without a callback. Use
+the returned statistics to confirm the export completed.
 
 Call `preload` on open and after edits while stopped. By default this can
 start every enabled plug-in. Pass `allowing` to limit background preparation

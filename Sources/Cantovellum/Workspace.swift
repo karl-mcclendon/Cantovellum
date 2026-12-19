@@ -73,6 +73,7 @@ final class Workspace: ObservableObject {
 
     @Published private(set) var score: Score {
         didSet {
+            if agentActivity != nil { clearAgentActivity() }
             if oldValue.tempo != score.tempo || oldValue.spots != score.spots {
                 orderedSpots = score.spotsByTime
             }
@@ -144,6 +145,8 @@ final class Workspace: ObservableObject {
     @Published var spotRevealID = UUID()
     @Published var pianoEditor: Workspace?
     @Published var revisionReview: RevisionReview?
+    @Published var agentActivity: AgentActivity?
+    var activityTimeout: Task<Void, Never>?
     @Published private var preview: (origin: Int, source: Score, revision: Bool)?
     var isPreviewing: Bool { preview != nil }
     var comparingRevision: Bool { preview?.revision == true }
@@ -184,7 +187,11 @@ final class Workspace: ObservableObject {
 
     @Published private(set) var fileURL: URL?
     @Published private(set) var isDirty = false
-    @Published var diskWarning: DiskWarning?
+    @Published var diskWarning: DiskWarning? {
+        didSet {
+            if diskWarning != nil, agentActivity != nil { clearAgentActivity() }
+        }
+    }
     var reviewPlugins: (PluginReview) -> Bool = { $0.confirm() }
     @Published var renderJob: String?
     var lastBounceFormat: BounceFormat = .wav

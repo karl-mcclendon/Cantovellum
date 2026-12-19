@@ -7,7 +7,9 @@ struct CLI {
     canto · Cantovellum score editor
     Usage
       canto help COMMAND | OPERATION | guide
+      canto active
       canto list [DIRECTORY]
+      canto progress FILE --revision N [--project-id ID] (--message TEXT | --done)
       canto new FILE [--blank | --template PROJECT.canto] [--title TEXT]
                      [--bars N] [--meter N/D] [--tempo BPM] [--key FIFTHS] [--mode major|minor]
       canto demo FILE
@@ -35,13 +37,17 @@ struct CLI {
       canto export FILE OUTPUT
       canto mcp [--root DIRECTORY] [--isolated-sounds | --shared-sounds]
 
-    Start with overview. Pass --project-id ID and --revision N to guard reads,
-    analysis, validation, edits, renders and exports. Use edit --dry-run before saving.
+    Find the open project with active. Use overview for a saved score.
+    Pass --project-id ID and --revision N to guard reads, analysis, validation,
+    edits, renders and exports. Check a proposed batch with analyze before saving.
     See canto help note.add for one operation or canto schema operations for the index.
     """
 
     static let guide = """
     Files
+      Use canto active to find the open document. Check ready before using its
+      reference. For a saved, clean project, try canto active | canto read --reference - --compact.
+      Use canto list [DIRECTORY] for other projects.
       FILE is a .canto project. Create, import, export and render require a new path.
       Import/export support .mid, .midi, .musicxml and .xml (uncompressed).
       New projects start at revision 1 with piano. Use --blank for zero tracks.
@@ -121,6 +127,10 @@ struct CLI {
       canto analyze FILE --revision N --input edits.json before saving. Add
       --playback for performed timing and patch details. Use --bars or --track
       to inspect the proposed music, including new tracks.
+      Preview sections on the open file as you work. To update the composer
+      at the start and between proposals, send a short milestone with
+      canto progress FILE --revision N --message "Shaping the brass entrance".
+      Clear it with --done. These messages leave the project unchanged.
       For shared projects, pass --project-id and --revision using id and revision
       from the same read. This detects file replacement at the same revision.
       On conflict, read again and reconcile before retrying. Use stable IDs
@@ -233,6 +243,7 @@ struct CLI {
         if command.name == "list" { usage += " [DIRECTORY]" }
         if command.name == "schema" { usage += " [COMMAND | OPERATION | commands | operations | markings | full]" }
         for key in command.positional { usage += " " + key.uppercased() }
+        var alternatives: [String] = []
         for fields in [command.required, command.options] {
             for key in fields.keys.sorted() where !command.positional.contains(key) && key != "command" {
                 guard let field = fields[key] else { continue }
@@ -245,17 +256,25 @@ struct CLI {
                 case .operations: option = "--json ARRAY | --input PATH"
                 default:
                     let labels = ["projectId": "ID", "track": "ID", "spot": "ID", "motif": "ID", "passage": "ID",
-                                  "bars": "A-B", "meter": "N/D", "bus": "mix|dry|wet|aux:ID", "template": "FILE"]
+                                  "bars": "A-B", "meter": "N/D", "bus": "mix|dry|wet|aux:ID", "template": "FILE",
+                                  "message": "TEXT"]
                     option += " " + (labels[key] ?? key.uppercased())
+                }
+                if command.oneOf.contains(key) {
+                    alternatives.append(option)
+                    continue
                 }
                 usage += command.options[key] == nil && key != "operations" ? " \(option)" : " [\(option)]"
             }
         }
+        if !alternatives.isEmpty { usage += " (" + alternatives.joined(separator: " | ") + ")" }
         var extra = ""
         switch command.name {
+        case "active":
+            extra = "\nRead the saved score with canto active | canto read --reference - --compact."
         case "read":
             usage += "\ncanto read [FILE] --reference JSON_OR_DASH [--exact]"
-            extra = "\nPipe Copy Reference to canto read --reference - from the project directory."
+            extra = "\nPipe canto active or Copy Reference to canto read --reference -. For a bare file name, run from the score directory."
         case "analyze":
             extra = "\nTo inspect a proposal, include --revision and --json or --input. Check warnings and editWarnings."
         case "edit":
@@ -334,10 +353,15 @@ struct CLI {
         func decode(_ text: String) -> JSON? {
             try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? JSON
         }
-        guard let object = decode(input) ?? input.split(whereSeparator: \.isNewline).last.flatMap({ decode(String($0)) }),
-              let name = object["file"] as? String, !name.contains("/"), !name.hasPrefix("."),
+        let envelope = decode(input) ?? input.split(whereSeparator: \.isNewline).last.flatMap { decode(String($0)) }
+        if envelope?["ready"] as? Bool == false {
+            throw Failure("The open project is unavailable or has unsaved changes. Check canto active before reading.")
+        }
+        guard let object = envelope?["reference"] as? JSON ?? envelope,
+              let name = object["file"] as? String, !name.utf8.contains(0),
+              name.hasPrefix("/") || !name.contains("/"), !name.hasPrefix("."),
               name.lowercased().hasSuffix(".canto"), object["projectId"] is String, object["revision"] != nil else {
-            throw Failure("Expected Copy Reference text or JSON with a .canto file name, projectId and revision.")
+            throw Failure("Expected canto active, Copy Reference or JSON with a .canto file, projectId and revision.")
         }
         return object
     }
@@ -388,7 +412,9 @@ struct CLI {
                 throw Failure("Unknown or duplicate option \(token). See canto \(command.name) --help", code: "usage")
             }
             if case .bool = field { input[key] = true; continue }
-            guard let value = tokens.next() else { throw Failure("Missing value for \(token)", code: "usage") }
+            guard let value = tokens.next(), key != "message" || !value.hasPrefix("--") else {
+                throw Failure("Missing value for \(token)", code: "usage")
+            }
             switch field {
             case .integer:
                 guard let number = Int(value) else { throw Failure("\(token) requires an integer") }
@@ -405,9 +431,13 @@ struct CLI {
             }
         }
         if var copied {
-            if let file = input["file"] as? String {
-                guard URL(fileURLWithPath: file).lastPathComponent == copied["file"] as? String else {
-                    throw Failure("The supplied file name must match Copy Reference.")
+            if let file = input["file"] as? String, let expected = copied["file"] as? String {
+                let supplied = URL(fileURLWithPath: file)
+                let matches = expected.hasPrefix("/")
+                    ? supplied.standardizedFileURL == URL(fileURLWithPath: expected).standardizedFileURL
+                    : supplied.lastPathComponent == expected
+                guard matches else {
+                    throw Failure("The supplied file must match the reference.")
                 }
                 copied["file"] = nil
             }

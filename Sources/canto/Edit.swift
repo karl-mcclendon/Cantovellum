@@ -189,6 +189,15 @@ extension Dictionary where Key == String, Value == Any {
 struct Editor {
     var score: Score
     private(set) var warnings: [JSON] = []
+    var warningCount: Int {
+        warnings.reduce(0) { count, warning in
+            if warning["code"] as? String == "range_summary",
+               let total = warning["count"] as? Int, let sample = warning["reported"] as? Int {
+                return count + total - sample
+            }
+            return count + 1
+        }
+    }
     private var assignedOverrides = Set<String>()
     private var removedTechniques: [String: [String: RemovedTechnique]] = [:]
     private var restoredMappings: [String: [Articulation: ArticulationMapping]] = [:]

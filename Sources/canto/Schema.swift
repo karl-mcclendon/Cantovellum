@@ -169,10 +169,11 @@ struct Command {
     let positional: [String]
     let required: Fields
     let options: Fields
+    let oneOf: [String]
     let readOnly: Bool
 
     init(_ name: String, _ summary: String, _ positional: [String] = [], required: Fields = [:],
-         options: Fields = [:], readOnly: Bool = true) {
+         options: Fields = [:], oneOf: [String] = [], readOnly: Bool = true) {
         self.name = name
         self.summary = summary
         self.positional = positional
@@ -180,10 +181,11 @@ struct Command {
             $0[$1] = .text($1 == "file" ? "Project file with .canto extension" : "File path")
         }
         self.options = options
+        self.oneOf = oneOf
         self.readOnly = readOnly
     }
 
-    var input: Field { .object(required, options) }
+    var input: Field { .object(required, options, oneOf: oneOf) }
     var toolName: String { "canto_" + name.replacingOccurrences(of: "-", with: "_") }
 
     func tool(discovery: Bool = false) -> JSON {
@@ -205,6 +207,13 @@ enum Canto {
             "track": .text("Track ID"), "bars": .text("One-based inclusive range, e.g. 2-5")
         ]) { old, _ in old }
         return [
+            Command("active", "Find the open Cantovellum project. Check ready before reusing reference (file, projectId and revision). " +
+                    "Unsaved changes make ready false. MCP reveals only projects directly inside its root."),
+            Command("progress", "Show a short milestone in the matching open project without editing it. " +
+                    "Supply message or done=true to clear progress. Use the current revision.",
+                    ["file"], required: ["revision": revision],
+                    options: ["projectId": .text("Expected project ID"), "message": .text("One line, up to 160 characters"), "done": .bool],
+                    oneOf: ["message", "done"], readOnly: false),
             Command("list", "List visible local .canto file names in the configured directory, excluding symbolic links."),
             Command("new", "Create a score with piano, blank for no tracks, or template for an existing ensemble. " +
                     "Template and blank are mutually exclusive. Options override the inherited project settings.",

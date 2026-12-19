@@ -63,6 +63,18 @@ select the actual notes. Removing a link keeps the music intact.
 
 ### Hand off an idea
 
+An agent can find the saved project and your selection through
+[`canto active`](CLI.md#start-with-a-saved-project). The app shares a
+usable reference when your edits are saved and the file is current.
+The MCP server can see only scores directly in its configured folder.
+
+Watch the strip above the status bar for milestones, draft changes and
+render progress. In **Agent draft**, click the miniature timeline to
+inspect the changed parts. Red marks show previous notes. Blue marks
+show the proposal. Controller lanes show changes to expression and other
+curves. A preview leaves the score, selection and undo history intact.
+The **×** hides the update and keeps the agent running.
+
 Choose **Copy Reference** (⇧⌘C) for the visible brief, sketch, spot or
 part. In Spotting this targets the selected row. **Compose → Copy
 Selection Reference** targets the notes you selected in Score or Piano

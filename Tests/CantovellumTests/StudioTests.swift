@@ -54,6 +54,43 @@ final class StudioTests: XCTestCase {
     }
 
     @MainActor
+    func testAgentPreviewKeepsScoreAndTransportInPlace() async throws {
+        let score = Score.demo()
+        let workspace = Workspace(score: score)
+        let window = studio(workspace)
+        defer { window.close() }
+        let host = try XCTUnwrap(window.contentView)
+        let initial = try XCTUnwrap(view(StaffCanvas.self, in: host))
+        var proposed = score
+        proposed.tracks[0].notes = score.tracks[0].notes.map { original in
+            var note = original
+            if note.start < score.ticksPerBar * 2 { note.pitch += 2 }
+            return note
+        }
+        let draft = AgentDraft(from: score, to: proposed)
+        XCTAssertGreaterThan(draft.updated, 0)
+        workspace.agentActivity = AgentActivity(.draft, draft: draft, warnings: 1)
+        try await snapshotAfterResize(host, "agent-draft")
+        window.setContentSize(NSSize(width: 900, height: 580))
+        try await snapshotAfterResize(host, "agent-draft-compact")
+        proposed.tracks[1].notes.removeAll { $0.start < score.ticksPerBar }
+        proposed.tracks[2].controls = (0...24).map { Control(tick: $0 * 120, value: 46 + min($0, 24 - $0) * 6) }
+        let ensemble = AgentDraft(from: score, to: proposed)
+        workspace.agentActivity = AgentActivity(.draft, draft: ensemble)
+        try await snapshotAfterResize(host, "agent-ensemble")
+        let details = NSHostingView(rootView: DraftDetails(draft: ensemble).background(Color.studioPanel))
+        details.appearance = NSAppearance(named: .darkAqua)
+        details.setFrameSize(details.fittingSize)
+        try await snapshotAfterResize(details, "agent-details")
+        XCTAssertTrue(initial === view(StaffCanvas.self, in: host))
+        XCTAssertEqual(workspace.score, score)
+        XCTAssertFalse(workspace.isDirty)
+        XCTAssertNil(workspace.visibleReview)
+        workspace.clearAgentActivity()
+        XCTAssertNil(workspace.agentActivity)
+    }
+
+    @MainActor
     func testInstrumentSetupMenuBlocksScoreCommandsUntilDismissed() async throws {
         _ = NSApplication.shared
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

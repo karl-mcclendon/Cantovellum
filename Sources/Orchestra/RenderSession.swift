@@ -110,7 +110,7 @@ public enum Mixdown {
     @discardableResult
     public static func render(_ score: Score, to url: URL, trackID: String? = nil,
                               loop: Bool = false, output: MixOutput = .mix,
-                              format: BounceFormat? = nil) async throws -> RenderStats {
+                              format: BounceFormat? = nil, progress: ((Int) -> Void)? = nil) async throws -> RenderStats {
         let format = try BounceFormat.resolve(format, for: url)
         let encoder = format == .mp3 ? try MP3Encoder.required() : nil
         try score.validate()
@@ -145,7 +145,7 @@ public enum Mixdown {
         defer { try? FileManager.default.removeItem(at: folder) }
         let temporary = folder.appendingPathComponent("bounce." + format.fileExtension)
         let recording = encoder == nil ? temporary : folder.appendingPathComponent("mix.wav")
-        let stats = try autoreleasepool { try write(session, to: recording, format: format) }
+        let stats = try autoreleasepool { try write(session, to: recording, format: format, progress: progress) }
         if let encoder { try await encoder.encode(recording, to: temporary) }
         try Task.checkCancellation()
         if FileManager.default.fileExists(atPath: url.path) {
@@ -156,7 +156,8 @@ public enum Mixdown {
         return stats
     }
 
-    private static func write(_ session: RenderSession, to url: URL, format: BounceFormat) throws -> RenderStats {
+    private static func write(_ session: RenderSession, to url: URL, format: BounceFormat,
+                              progress: ((Int) -> Void)?) throws -> RenderStats {
         let file = try AVAudioFile(forWriting: url, settings: format.recordingSettings)
         let buffer = try RenderSession.buffer()
         var frames = session.first.frames + session.release
@@ -170,11 +171,16 @@ public enum Mixdown {
         let end = session.rendered + frames
         var peak: Double = 0
         var clipped = 0
+        var nextUpdate = ContinuousClock.now + .seconds(1)
         while session.rendered < end {
             guard try session.next(buffer, measure: true) else { throw AudioFailure("Incomplete audio render.") }
             try file.write(from: buffer)
             peak = max(peak, Double(session.blockPeak))
             clipped += session.blockClippedSamples
+            if let progress, ContinuousClock.now >= nextUpdate {
+                progress((frames - (end - session.rendered)) * 100 / frames)
+                nextUpdate = .now + .seconds(1)
+            }
         }
         return RenderStats(duration: Double(frames) / Double(MusicalTime.sampleRate), samplePeak: peak,
                            peakDBFS: peak > 0 ? 20 * log10(peak) : nil, clippedSamples: clipped)

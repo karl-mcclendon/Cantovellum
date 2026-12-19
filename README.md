@@ -128,11 +128,18 @@ arguments `["mcp", "--root", "/absolute/path/to/scores"]`. Use a dedicated
 directory of working copies. Scores and exports stay within that root.
 Saving through a symbolic link fails.
 
-Start with `canto_overview` or `canto overview FILE`. Reuse the returned
-`reference` fields to guard a focused read, preview, bounce or edit.
-Use `canto help notes.set` for a selection edit and `canto schema operations`
-for the full operation index. [Audition a proposed edit](docs/CLI.md#audition-an-excerpt)
-before saving it.
+Start with `canto_active` or `canto active` to find the open document.
+When `ready` is true, reuse `reference` for guarded operations and
+`selection` for a focused read. Use `canto_overview` or `canto overview FILE`
+to inspect the whole project.
+
+For longer edits, send a short `canto_progress` message when work starts.
+Preview each phrase or section against the open project as you go.
+The app shows proposed note and controller changes without saving them.
+Use `motif.place` to vary individual sketch notes and `cc.curve` for
+expression. Check the proposed playback with `canto_analyze` or
+`canto analyze FILE --revision N --input edits.json --playback`.
+[Audition the proposal](docs/CLI.md#audition-an-excerpt) before saving.
 
 **MCP clients can modify the shared sound library by default.** The editor
 accepts matching instruments and presets without further confirmation.

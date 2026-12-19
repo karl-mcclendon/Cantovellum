@@ -9,6 +9,7 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/canto-smoke.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
 export CANTOVELLUM_SOUND_LIBRARY="$work/sounds.json"
+export CANTOVELLUM_SESSION="smoke-$$"
 
 function expect_error {
     local statusCode=$1 code=$2
@@ -579,6 +580,16 @@ cmp agent.canto before-conflicts
 
 project=$("$binary" new proposal.canto --blank --bars 2 | jq -er .id)
 cp proposal.canto before-proposal
+"$binary" active | jq -e '.ok and .active == false and .ready == false and .status == "unavailable" and .reference == null' >/dev/null
+"$binary" progress proposal.canto --revision 1 --project-id "$project" --message "Voicing timpani" |
+    jq -e '.ok and .delivered == false' >/dev/null
+expect_error 2 invalid progress proposal.canto --revision 1 --message "Done" --done
+expect_error 2 usage progress proposal.canto --revision 1 --message --done
+expect_error 3 conflict progress proposal.canto --revision 2 --message "Stale"
+active=$(jq -cn --arg file "$work/proposal.canto" --arg id "$project" '{ready:true,reference:{file:$file,projectId:$id,revision:1}}')
+"$binary" read --reference - <<<"$active" | jq -e --arg id "$project" '.score.id == $id and .revision == 1' >/dev/null
+expect_error 2 invalid read --reference "$(jq -c '.ready=false' <<<"$active")"
+expect_error 2 invalid read agent.canto --reference "$active"
 
 xml='<SPITFIREAUDIO_AUNTIE><ARTICS><ARTIC><SETTING id="a_name" value="Hits"/><SETTING id="a_active" value="2"/>'
 xml+='<SETTING id="t_enabled" value="1"/><SETTING id="t_type" value="0"/>'
@@ -609,9 +620,12 @@ jq -e --slurpfile preview preflight.json '
 "$binary" mcp --root "$work" --isolated-sounds >proposal.jsonl <<RPC
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
 {"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"canto_active","arguments":{}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"canto_progress","arguments":{"file":"proposal.canto","revision":1,"done":true}}}
 {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"canto_analyze","arguments":{"file":"proposal.canto","revision":1,"track":"ti","bars":"2","operations":$(jq -c . proposal.json)}}}
 RPC
-jq -se 'map(.result.structuredContent) | (.[1] | .revision == 1 and .tracks[0].notes == 14
+jq -se 'map(.result.structuredContent) | (.[1] | .active == false and .ready == false and .status == "unavailable")
+    and .[2].delivered == false and (.[3] | .revision == 1 and .tracks[0].notes == 14
         and [.editWarnings[] | select(.code == "range") | .note] == [range(16) | "hit-\(.)"]
         and [.warnings[] | select(.code == "range") | .note] == [range(16;29) | "hit-\(.)"])' proposal.jsonl >/dev/null
 cmp proposal.canto before-proposal

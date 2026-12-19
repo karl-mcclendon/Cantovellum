@@ -10,6 +10,7 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
     private var window: EditorWindow?
     private var fileMonitor: AnyCancellable?
     private var titleMonitor: AnyCancellable?
+    private var agentListener: AgentListener?
     private let recent = NSMenu(title: "Open Recent")
     private var openedFromFinder = false
     private var allowedToClose = false
@@ -58,6 +59,9 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
         }) {
             workspace.open(URL(fileURLWithPath: NSString(string: path).expandingTildeInPath))
         }
+        agentListener = AgentListener { [weak workspace] request in
+            workspace?.handleAgentRequest(request) ?? .unavailable
+        }
         fileMonitor = Timer.publish(every: 1, on: .main, in: .default).autoconnect().sink { [weak self] _ in
             guard let self else { return }
             self.refreshSoundLibrary()
@@ -89,6 +93,7 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        agentListener = nil
         workspace.closePluginEditors?()
         workspace.pianoEditor?.conductor.reset()
         workspace.conductor.reset()

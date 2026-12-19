@@ -6,6 +6,18 @@ command definitions, validation and document storage with the app.
 
 ## Start with a saved project
 
+Use `canto active` or `canto_active` with empty arguments to find the project
+open in Cantovellum. Check `ready` before using its `reference`. Pending edits
+in the app or a changed file on disk require reconciliation first. The CLI
+returns an absolute path. MCP only exposes files directly inside its root.
+Use `reference` for the project as a whole. When present, `selection` contains
+the current Copy Reference arguments for a focused `canto_read`.
+
+```zsh
+canto active | canto read --reference - --compact
+canto active | jq -ce .selection | canto read --reference -
+```
+
 Run `canto overview FILE` or call `canto_overview` with `{"file":"cue.canto"}`.
 The index includes timing, markers, loop, track and sketch IDs, note counts,
 spots and passage links. The brief is limited to 512 characters and sketch
@@ -24,6 +36,7 @@ or `export`. If the project changed, inspect it again before continuing.
 | Look up an operation | `help notes.set` or `schema notes.set` | `canto_schema` with `{"command":"notes.set"}` |
 | Check an edit | `edit cue.canto --revision 2 --input edit.json --dry-run` | `canto_edit` with `operations` and `dryRun: true` |
 | Check the proposed playback | `analyze cue.canto --revision 2 --input edit.json --playback` | `canto_analyze` with `operations`, `revision` and `playback: true` |
+| Show a milestone in the app | `progress cue.canto --revision 2 --message "Shaping the brass entrance"` | `canto_progress` with `revision` and `message` |
 | Hear the proposal | `render cue.canto test.wav --bars 2-3 --revision 2 --input edit.json` | `canto_render` with the same `operations`, `bars` and a new `output` |
 
 Prefix shell commands with `canto`. Use `canto COMMAND --help` for flags
@@ -346,8 +359,9 @@ from the same read. A file can be replaced by another project at the same
 revision. The optional ID check detects this case. Project creation, reads,
 previews and saved edits return top-level `id` and `revision` fields.
 
-1. Save pending GUI edits. Run `canto overview FILE` for the ID, revision and
-   project index. Use `read` to inspect the relevant music.
+1. Check `canto active` for pending edits to the open project. Run
+   `canto overview FILE` for the ID, revision and project index. Use `read`
+   to inspect the relevant music.
 2. Run `canto schema operations` for a summary or `canto schema note.add` for
    the fields, timing and an example. Supply operations as a JSON array via
    stdin, `--input PATH` or `--json ARRAY`.
@@ -366,6 +380,21 @@ previews and saved edits return top-level `id` and `revision` fields.
    conflict, reread, reconcile and resubmit. The CLI only sees saved changes. A
    committed edit returns all operation results. Add `--full` to include the
    saved score.
+
+The app can display drafts from `edit --dry-run` and proposed `analyze` calls
+without changing the saved score. Work against the open file and preview
+each section as it takes shape. The strip matches the file path, project
+ID and revision, so a temporary copy will not update the original window.
+For longer work between proposals, use
+`canto progress FILE --project-id ID --revision N --message "Voicing bars 9–16"`.
+Send one line of up to 160 characters. Use `--done` in place of `--message`
+to clear the update. In MCP, pass the same reference fields to
+`canto_progress` with either `message` or `done: true`. Check `delivered` to
+confirm that the open project received the update. Use the new revision after
+each save. While rendering, the app shows progress through the audio frames.
+The draft is temporary and clears on local edits, reload or inactivity.
+If the app reports unsaved changes or an open plug-in editor, resolve them
+before saving from the CLI or MCP.
 
 | Command | JSON path |
 | --- | --- |
@@ -776,8 +805,9 @@ reuse an ensemble, then `canto_read` with
 `{"file":"variation.canto","compact":true}`. Both project names must be plain
 `.canto` file names inside the configured directory.
 
-Discover tools with `tools/list` and project names with `canto_list` and empty
-arguments. Listing stays inside the configured directory. Tool names prefix
+Discover tools with `tools/list`. Call `canto_active` for the open project or
+`canto_list` for all project names, each with empty arguments. Both stay
+inside the configured directory. Tool names prefix
 the command with `canto_` and replace hyphens with underscores.
 Call `canto_overview`, then `canto_read` for the selection. Pass the fields
 from `reference` to `canto_edit` in place of the example values.

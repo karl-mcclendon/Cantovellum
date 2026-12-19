@@ -1,0 +1,40 @@
+name: Verify Mac download
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  verify:
+    runs-on: xcode-27
+    timeout-minutes: 10
+    steps:
+      - name: Download the public ZIP and verify its checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          zip=$(jq -er '[.release.assets[].name | select(endswith(".zip"))] | if length == 1 then .[0] else error("Expected one app ZIP") end' "$GITHUB_EVENT_PATH")
+          [[ "$zip" =~ ^Cantovellum-[0-9]+\.[0-9]+\.[0-9]+-[0-9]+-arm64-[0-9a-f]{12}\.zip$ ]]
+          [[ "$zip" == "Cantovellum-${GITHUB_REF_NAME#v}-"*"-arm64-${GITHUB_SHA:0:12}.zip" ]]
+          for file in "$zip" "$zip.sha256"; do
+            curl --proto '=https' -fsSL --retry 4 -o "$file" "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$file"
+          done
+          shasum -a 256 "$zip" | diff -u "$zip.sha256" -
+          ditto -x -k "$zip" .
+      - name: Check the publisher, notarization, Gatekeeper and audio export
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=Cantovellum.app
+          cli="$app/Contents/MacOS/canto"
+          publisher='anchor apple generic and certificate leaf[subject.OU] = "HU8X9ND592" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
+          codesign --verify --strict --deep -R="$publisher and identifier \"net.mcclendo.cantovellum\"" "$app"
+          codesign --verify --strict -R="$publisher and identifier \"net.mcclendo.cantovellum.canto\"" "$cli"
+          [[ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" == "${GITHUB_REF_NAME#v}" ]]
+          xcrun stapler validate "$app"
+          spctl --assess --type execute -vv "$app"
+          export CANTOVELLUM_SOUND_LIBRARY="$RUNNER_TEMP/sounds.json"
+          "$cli" demo sample.canto
+          "$cli" render sample.canto sample.wav --bars 1 --builtin | jq -e '.samplePeak > 0 and .clippedSamples == 0'

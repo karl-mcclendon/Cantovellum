@@ -85,6 +85,19 @@ certificate name shown by `security find-identity -v -p codesigning`.
    creating a ZIP and SHA-256 checksum in `dist/`. If Apple is still
    processing the app, retry the export without submitting again.
 
-Test the downloaded ZIP on a clean Mac before announcing a release.
-Distribute only the verified ZIP and its checksum. Keep the Xcode
-archive and distribution logs local.
+## Publish the Mac preview
+
+Create a draft GitHub Release for the exact signed commit. Use a tag
+such as `v0.1.0` matching the app version. Attach only the verified ZIP
+and its checksum, preserving both filenames. Keep the Xcode archive
+and distribution logs local.
+
+Publish the draft as a pre-release. Wait for **Verify Mac download** to
+pass before linking the ZIP from the website. On a fresh Mac, the job
+downloads both assets anonymously, checks the commit, checksum, publisher,
+version, notarization ticket and Gatekeeper assessment, then renders a bar
+of the demo. It requires no signing credentials.
+
+Use the tag-specific download URL on `gh-pages`. Keep the source link
+and show the minimum macOS version and supported processor beside the
+download. Verify the link and checksum through the public site.

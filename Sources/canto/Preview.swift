@@ -60,7 +60,7 @@ extension Score {
         spots.sorted { ($0.seconds ?? seconds(at: $0.tick)) < ($1.seconds ?? seconds(at: $1.tick)) }
     }
 
-    fileprivate func position(_ tick: Int) -> String {
+    func position(_ tick: Int) -> String {
         let unit = Score.ppq * 4 / denominator
         return "\(tick / ticksPerBar + 1):\(tick % ticksPerBar / unit + 1):\(tick % unit)"
     }

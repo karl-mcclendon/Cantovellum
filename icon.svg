@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 256 256" role="img" aria-labelledby="title description">
+  <title id="title">Cantovellum — Voices</title>
+  <desc id="description">Three rising notes in the editor’s track colors flatten into piano roll bars.</desc>
+  <defs>
+    <path id="tile" d="M92 25H164C189.5 25 203 27.5 215.5 40C228 52.5 231 66.25 231 92V164C231 189.75 228 203.5 215.5 216C203 228.5 189.5 231 164 231H92C66.5 231 53 228.5 40.5 216C28 203.5 25 189.75 25 164V92C25 66.25 28 52.5 40.5 40C53 27.5 66.5 25 92 25Z"/>
+    <clipPath id="bounds"><use xlink:href="#tile"/></clipPath>
+    <linearGradient id="base" gradientUnits="userSpaceOnUse" x1="90" y1="25" x2="148" y2="230">
+      <stop offset="0" stop-color="#293349"/>
+      <stop offset="0.5" stop-color="#121929"/>
+      <stop offset="1" stop-color="#0c0b19"/>
+    </linearGradient>
+    <radialGradient id="wash0" gradientUnits="userSpaceOnUse" cx="205" cy="53" r="128">
+      <stop offset="0" stop-color="#35a3ff" stop-opacity="0.24"/>
+      <stop offset="1" stop-color="#35a3ff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="wash1" gradientUnits="userSpaceOnUse" cx="54" cy="185" r="89">
+      <stop offset="0" stop-color="#7b2379" stop-opacity="0.34"/>
+      <stop offset="1" stop-color="#7b2379" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" gradientUnits="userSpaceOnUse" x1="128" y1="25" x2="128" y2="231">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.9"/>
+      <stop offset="0.38" stop-color="#ffffff" stop-opacity="0.15"/>
+      <stop offset="0.74" stop-color="#ffffff" stop-opacity="0.09"/>
+      <stop offset="1" stop-color="#081628" stop-opacity="0.42"/>
+    </linearGradient>
+    <linearGradient id="edge" gradientUnits="userSpaceOnUse" x1="128" y1="25" x2="128" y2="231">
+      <stop offset="0" stop-color="#081628" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#081628" stop-opacity="0.42"/>
+    </linearGradient>
+    <linearGradient id="violin" gradientUnits="userSpaceOnUse" x1="82" y1="46" x2="183" y2="87">
+      <stop offset="0" stop-color="#9df4ff"/>
+      <stop offset="0.5" stop-color="#63d3ff"/>
+      <stop offset="1" stop-color="#4092ff"/>
+    </linearGradient>
+    <linearGradient id="wind" gradientUnits="userSpaceOnUse" x1="63" y1="122" x2="195" y2="67">
+      <stop offset="0" stop-color="#0cb7ce"/>
+      <stop offset="0.5" stop-color="#26deae"/>
+      <stop offset="1" stop-color="#99ffb8"/>
+    </linearGradient>
+    <linearGradient id="cello" gradientUnits="userSpaceOnUse" x1="65" y1="128" x2="195" y2="66">
+      <stop offset="0" stop-color="#ff6150"/>
+      <stop offset="0.5" stop-color="#ffa143"/>
+      <stop offset="1" stop-color="#ffdb6b"/>
+    </linearGradient>
+    <linearGradient id="shine" gradientUnits="userSpaceOnUse" x1="130" y1="52" x2="130" y2="204">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.48"/>
+      <stop offset="1" stop-color="#f7ffea" stop-opacity="0.24"/>
+    </linearGradient>
+    <path id="band" d="M85 90C103 69 112 52 146 52H185A10 10 0 0 1 185 72H153C116 72 106 83 92 106C86 117 74 124 61 124C52 124 46 120 46 113C46 99 67 85 85 90Z"/>
+    <g id="mark">
+      <use xlink:href="#band"/>
+      <use xlink:href="#band" x="7" y="40"/>
+      <use xlink:href="#band" x="14" y="80"/>
+    </g>
+  </defs>
+  <use xlink:href="#tile" fill="url(#base)"/>
+  <g clip-path="url(#bounds)">
+    <use xlink:href="#tile" fill="url(#wash0)"/>
+    <use xlink:href="#tile" fill="url(#wash1)"/>
+    <use xlink:href="#mark" fill="#070b14" opacity=".75" y="2"/>
+    <use xlink:href="#band" fill="url(#violin)"/>
+    <use xlink:href="#band" x="7" y="40" fill="url(#wind)"/>
+    <use xlink:href="#band" x="14" y="80" fill="url(#cello)"/>
+    <use xlink:href="#mark" stroke="url(#shine)" stroke-width=".75" fill="none"/>
+    <use xlink:href="#tile" stroke="url(#rim)" stroke-width="3" opacity="0.75" fill="none"/>
+    <use xlink:href="#tile" stroke="url(#edge)" stroke-width="1.2" fill="none"/>
+  </g>
+</svg>

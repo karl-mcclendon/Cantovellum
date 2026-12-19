@@ -119,6 +119,9 @@ extension Canto {
 
     static func document(_ score: Score, compact: Bool = false, exact: Bool = false) throws -> JSON {
         var stripped = score
+        for index in stripped.motifs.indices {
+            stripped.motifs[index].notes.sort(by: Selection.noteOrder)
+        }
         if compact {
             stripped.auxes = []
             for index in stripped.tracks.indices {
@@ -146,7 +149,7 @@ extension Canto {
             }
             part["notes"] = notes
         }
-        for (index, motif) in score.motifs.enumerated() {
+        for (index, motif) in stripped.motifs.enumerated() {
             includeMarks(motif.notes, bass: Set(motif.bassNoteIDs), in: &motifs[index])
             motifs[index]["durationTicks"] = motif.durationTicks
         }
@@ -222,7 +225,9 @@ private struct SketchNote: Identifiable, Equatable {
     static func notes(_ motif: Motif?) -> [Self] {
         guard let motif else { return [] }
         let bass = Set(motif.bassNoteIDs)
-        return motif.notes.map { Self(note: $0, staff: bass.contains($0.id) ? "bass" : "treble") }
+        return motif.notes.sorted(by: Selection.noteOrder).map {
+            Self(note: $0, staff: bass.contains($0.id) ? "bass" : "treble")
+        }
     }
 
     func summary() throws -> JSON {

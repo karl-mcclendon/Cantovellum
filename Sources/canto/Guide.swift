@@ -123,11 +123,14 @@ extension Canto {
                               ["motif": "rise", "id": "pedal"]),
         "motif.place": ("Copy a sketch to a track at start or at a spot. Use spot with alignNote to land a sketch note on the spot. " +
                         "With an explicit start, spot links the passage without changing its timing. " +
-                        "Reverse time with retrograde, scale timing by " +
-                        "stretch, invert around a MIDI pitch, then transpose in semitones. Velocity overrides all notes. " +
-                        "Count defaults to one. Interval is the start-to-start distance in ticks and defaults to the " +
-                        "scaled sketch length. Returns new note IDs and one passage ID per repeat.",
-                        ["id": "rise", "track": "vln", "spot": "look", "alignNote": "arrival", "velocity": "mp"]),
+                        "Select unique noteIDs to copy part of the sketch while preserving its full span. " +
+                        "Apply retrograde, stretch, invertAround, transpose and velocity, then overrides before alignment. " +
+                        "Each override uses a selected source id once, with at least one note.set field. Its start is relative to the transformed sketch. " +
+                        "Count defaults to one. Interval is the start-to-start distance in ticks and defaults to the scaled sketch length. " +
+                        "Supply one unique passage ID per repeat in passageIDs to reference each copy later in the batch. Returns new note IDs and passageIDs.",
+                        ["id": "rise", "track": "vln", "spot": "look", "alignNote": "arrival", "velocity": "mp",
+                         "noteIDs": ["pickup", "arrival"], "overrides": [["id": "arrival", "velocity": "f", "marks": ["tenuto"]]],
+                         "passageIDs": ["recognition"]]),
         "motif.remove": ("Delete a sketch and unlink it from spots and passages. Existing score notes stay editable.", ["id": "rise"]),
         "spot.add": ("Add private direction at tick (musical) or seconds (fixed time). Supply endTick or endSeconds for a range. " +
                      "Name is optional. A motif ID indicates the intended sketch. Several spots may share an onset.",

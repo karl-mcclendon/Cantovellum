@@ -405,6 +405,38 @@ expect_error 1 not_found edit return.canto --revision 2 --json '[{"op":"spot.set
     jq -e '.score | [.spots[].id] == ["look"] and [.passages[].id] == ["answer"]' >/dev/null
 "$binary" read return.canto --passage answer |
     jq -e '.score | [.tracks[].notes[].id] == ["echo"] and [.motifs[].id] == ["mara"]' >/dev/null
+jq '.motifs[0].notes |= reverse' return.canto >unsorted-sketch.canto
+"$binary" read unsorted-sketch.canto --motif mara --exact |
+    jq -e '[.score.motifs[0].notes[].id] == ["e","g","a"]' >/dev/null
+cp unsorted-sketch.canto phrasing.canto
+expect_error 1 not_found edit phrasing.canto --revision 3 --json '[
+    {"op":"motif.place","id":"mara","track":"vla","spot":"look","noteIDs":["a"],"overrides":[{"id":"g","pitch":61}]}]'
+jq -e '.error.path == "operations[0].overrides[0].id"' err >/dev/null
+expect_error 1 not_found edit phrasing.canto --revision 3 --json '[
+    {"op":"motif.place","id":"mara","track":"vla","spot":"look","noteIDs":["e"],"alignNote":"a"}]'
+expect_error 2 invalid edit phrasing.canto --revision 3 --json '[
+    {"op":"motif.place","id":"mara","track":"vla","spot":"look","noteIDs":["e","e"]}]'
+expect_error 2 invalid edit phrasing.canto --revision 3 --json '[
+    {"op":"motif.place","id":"mara","track":"vla","spot":"look","count":2,"passageIDs":["one","one"]}]'
+cmp unsorted-sketch.canto phrasing.canto
+"$binary" edit phrasing.canto --revision 3 --json '[
+    {"op":"motif.place","id":"mara","track":"vla","spot":"look","alignNote":"a","noteIDs":["e","a"],
+     "retrograde":true,"stretch":0.5,"transpose":2,"count":2,"interval":1920,"passageIDs":["one","two"],
+     "overrides":[{"id":"a","start":120,"duration":420,"velocity":74,"slurStart":true},
+                  {"id":"e","marks":["tenuto"],"slurEnd":true}]},
+    {"op":"notes.set","track":"vla","passage":"two","velocityDelta":5}
+]' | jq -e '.results[0] | .start == 22440 and .passageIDs == ["one","two"] and (.ids | unique | length == 4)' >/dev/null
+jq -e --slurpfile before unsorted-sketch.canto '.motifs == $before[0].motifs and .passages[:2] == $before[0].passages
+    and .tracks[0].notes[:4] == $before[0].tracks[0].notes' phrasing.canto >/dev/null
+"$binary" read phrasing.canto | jq -e '
+    .score | (.tracks[0].notes | INDEX(.id)) as $notes |
+    [.passages[2:][] | [.noteIDs[] | $notes[.]] | sort_by(.start)] as $copies |
+    (.passages[2:] | length == 2
+        and all(.[]; .spotID == "look" and .trackID == "vla" and .motifID == "mara" and (.noteIDs | length == 2)))
+    and ($copies | map(map([.start,.pitch,.duration]))) == [[[22560,71,420],[23280,66,120]],[[24480,71,420],[25200,66,120]]]
+    and $copies[0][0].velocity == 74 and $copies[1][0].velocity == 79
+    and all($copies[]; .[0].slurStart and .[1].slurEnd and .[1].marks == ["tenuto"])
+' >/dev/null
 "$binary" render return.canto sketch.wav --motif mara --loop |
     jq -e '.motif == "mara" and .builtin and .start == 0 and .end == 1920 and .duration == 4 and .samplePeak > 0' >/dev/null
 "$binary" read return.canto --track vla --note-ids '["echo"]' --project-id "$project" --revision 3 |

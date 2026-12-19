@@ -71,6 +71,8 @@ struct CLI {
       Use score.set with brief and motif.define with text to begin without notes.
       Use spot.add with tick for musical positions or seconds for fixed time.
       Use motif.place with spot and alignNote to land a pickup on a picture cue.
+      Select sketch noteIDs and use overrides keyed by source id to phrase a copy.
+      Give each repeat a passage ID in passageIDs for later edits in the batch.
       Render --motif for the sketch alone on piano. Add --loop for its exact length.
 
     Mixer

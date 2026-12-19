@@ -704,6 +704,39 @@ struct Editor {
         return result
     }
 
+    private func preparePlacement(_ data: JSON, motif: Motif, transform: MotifTransform,
+                                  track: Track) throws -> MotifPlacement {
+        let overrides = data["overrides"] as? [JSON] ?? []
+        if data["overrides"] != nil, overrides.isEmpty {
+            throw Failure("Supply at least one sketch note override.").located(at: "overrides")
+        }
+        let sound = overrides.isEmpty ? nil : track.currentSound
+        var changes = [String: Int]()
+        for (index, fields) in overrides.enumerated() {
+            let id: String = try fields.required("id")
+            guard fields.count > 1 else {
+                throw Failure("Specify a change for sketch note \(id).").located(at: "overrides[\(index)]")
+            }
+            guard changes.updateValue(index, forKey: id) == nil else {
+                throw Failure("Override sketch note \(id) only once.").located(at: "overrides[\(index)].id")
+            }
+        }
+        let placement = try transform.prepare(motif, noteIDs: data["noteIDs"] as? [String]) { source in
+            guard let index = changes.removeValue(forKey: source.id) else { return source }
+            do {
+                return try overrides[index].note(in: score, updating: source, relative: true, sound: sound)
+            } catch let failure as Failure {
+                throw failure.located(at: "overrides[\(index)]")
+            }
+        }
+        if let index = changes.values.min() {
+            let id: String = try overrides[index].required("id")
+            throw Failure("Sketch note \(id) is missing from the placement of \(motif.id).", code: "not_found")
+                .located(at: "overrides[\(index)].id")
+        }
+        return placement
+    }
+
     private mutating func place(_ data: JSON) throws -> JSON {
         let index = try trackIndex(data, key: "track")
         let id: String = try data.required("id")
@@ -717,11 +750,13 @@ struct Editor {
             velocity: data.velocity()
         )
         let spot = try linkedSpot(data["spot"] as? String)
+        let placement = try preparePlacement(data, motif: motif, transform: transform, track: score.tracks[index])
         let start: Int
         if let noteID = data["alignNote"] as? String {
             guard let spot, data["start"] == nil else { throw Failure("Use alignNote with spot and omit start.") }
-            guard let note = try transform.transformed(motif).first(where: { $0.id == noteID }) else {
-                throw Failure("Unknown note \(noteID) in sketch \(id)", code: "not_found")
+            guard let note = placement.notes.first(where: { $0.id == noteID }) else {
+                throw Failure("Sketch note \(noteID) is missing from the placement of \(id).", code: "not_found")
+                    .located(at: "alignNote")
             }
             start = spot.start(in: score) - note.start
             guard start >= 0 else { throw Failure("This pickup needs \(-start) more ticks before the spot.") }
@@ -733,11 +768,13 @@ struct Editor {
             throw Failure("Place the sketch at start or specify a spot ID.")
         }
         let count = data["count"] as? Int ?? 1
-        try reserve(motif.notes.count * count)
+        try reserve(placement.notes.count * count)
         let first = score.tracks[index].notes.count
-        var notes = try score.placeMotif(id, on: score.tracks[index].id, at: start, transform: transform,
-                                         count: count, interval: data["interval"] as? Int, spotID: spot?.id)
-        if transform.retrograde {
+        var notes = try score.placeMotif(placement, on: score.tracks[index].id, at: start, count: count,
+                                         interval: data["interval"] as? Int, spotID: spot?.id,
+                                         passageIDs: data["passageIDs"] as? [String])
+        for note in notes where note.playbackTechnique != nil { assignedOverrides.insert(note.id) }
+        if transform.retrograde || data["noteIDs"] != nil || data["overrides"] != nil {
             notes.sort(by: Selection.noteOrder)
             score.tracks[index].notes.replaceSubrange(first..., with: notes)
         }

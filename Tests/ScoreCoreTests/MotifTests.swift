@@ -50,6 +50,71 @@ final class MotifTests: XCTestCase {
         XCTAssertEqual(attacks.map(\.marks), [[.legato], [.legato]])
     }
 
+    func testVariationsUseSourceIDsAfterTransformAndPreserveThePianoSketch() throws {
+        let sketch = Motif(id: "theme", notes: [
+            Note(id: "answer", pitch: 65, start: 480, duration: 240),
+            Note(id: "bass", pitch: 24, start: 0, duration: 720),
+            Note(id: "pickup", pitch: 60, start: 120, duration: 120)
+        ], text: "Leave the last note unresolved.", length: 960, bassNoteIDs: ["bass"])
+        let spot = Spot(id: "reveal", name: "Recognition", tick: 1920)
+        var score = Score(tracks: [Track(id: "viola")], motifs: [sketch], spots: [spot])
+        let transform = MotifTransform(transpose: -12, stretch: 2, retrograde: true, velocity: 64)
+        let placement = try transform.prepare(sketch, noteIDs: ["pickup", "answer"]) { source in
+            var copy = source
+            if source.id == "pickup" {
+                XCTAssertEqual(source.start, 1440)
+                copy.pitch = 47
+                copy.start = 1320
+                copy.duration = 360
+                copy.velocity = 49
+                copy.marks = [.tenuto]
+                copy.slurEnd = true
+            } else { copy.slurStart = true }
+            return copy
+        }
+        let landing = try XCTUnwrap(placement.notes.first { $0.id == "pickup" })
+        let notes = try score.placeMotif(placement, on: "viola", at: spot.tick - landing.start, count: 2,
+                                         spotID: spot.id, passageIDs: ["statement", "echo"])
+        XCTAssertEqual(notes.map(\.start), [1080, 1920, 3000, 3840])
+        XCTAssertEqual(notes.map(\.pitch), [53, 47, 53, 47])
+        XCTAssertEqual(notes.map(\.velocity), [64, 49, 64, 49])
+        XCTAssertEqual(notes.map(\.duration), [480, 360, 480, 360])
+        XCTAssertEqual(notes[1].marks, [.tenuto])
+        XCTAssertTrue(notes[2].slurStart && notes[3].slurEnd)
+        XCTAssertEqual(Set(notes.map(\.id)).count, 4)
+        XCTAssertEqual(score.passages.map(\.id), ["statement", "echo"])
+        XCTAssertEqual(score.passages.flatMap(\.noteIDs), notes.map(\.id))
+        XCTAssertTrue(score.passages.allSatisfy { $0.motifID == sketch.id && $0.spotID == spot.id })
+        XCTAssertEqual(score.motifs, [sketch])
+        XCTAssertEqual(score.spots, [spot])
+        try score.validate()
+    }
+
+    func testSelectionKeepsImplicitSketchSpanAndChecksPassageIDsBeforeWriting() throws {
+        let placement = try MotifTransform(retrograde: true).prepare(pattern, noteIDs: ["a"])
+        var score = Score(bars: 1, tracks: [Track(id: "p")], motifs: [pattern])
+        let notes = try score.placeMotif(placement, on: "p", at: 0, count: 2, passageIDs: ["one", "two"])
+        XCTAssertEqual(notes.map(\.start), [480, 1200])
+        let before = score
+        for ids in [["one", "new"], ["new", "new"], [" ", "new"], ["new"], []] {
+            XCTAssertThrowsError(try score.placeMotif(placement, on: "p", at: 0, count: 2, passageIDs: ids))
+        }
+        XCTAssertThrowsError(try score.placeMotif(placement, on: "p", at: 481, count: 2, passageIDs: ["a", "b"]))
+        XCTAssertEqual(score, before)
+    }
+
+    func testVariationsRejectUnknownOrRepeatedNotesInvalidTimingAndBrokenTies() throws {
+        let transform = MotifTransform()
+        for ids in [["missing"], ["a", "a"], []] {
+            XCTAssertThrowsError(try transform.prepare(pattern, noteIDs: ids))
+        }
+        for replacement in [Note(id: "x"), Note(id: "a", pitch: 128), Note(id: "a", velocity: 0),
+                            Note(id: "a", start: -1), Note(id: "a", start: .max),
+                            Note(id: "a", duration: 0), Note(id: "a", tieToNext: true)] {
+            XCTAssertThrowsError(try transform.prepare(pattern, noteIDs: ["a"]) { _ in replacement })
+        }
+    }
+
     func testLegacyNoteLinksAreIgnoredAndOmittedOnSave() throws {
         let score = Score(tracks: [Track(notes: [Note()])], motifs: [pattern])
         let json = String(decoding: try JSONEncoder().encode(score), as: UTF8.self)

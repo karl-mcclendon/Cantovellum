@@ -494,7 +494,8 @@ start. A cycle render always excludes the intro.
 `read` and `analyze` accept `--track ID` and `--bars A` or `--bars A-B`
 inclusive. Notes overlapping the window retain absolute timing. Bar reads sort
 notes by start, pitch and ID, and controllers by tick and controller number.
-Reads without a bar range preserve the saved event order. Bar filters include
+Track reads without a bar range preserve the saved event order. Sketch notes
+are always sorted by start, pitch and ID in responses. Bar filters include
 controller points and markers within the selected bars.
 
 A bar-filtered read adds `openingControls` alongside `score`. For each selected
@@ -566,7 +567,7 @@ missing or repeated ID, invalid pitch or out-of-bounds shift rejects the batch.
 | `motif.capture` | Save selected notes as a piano sketch and link their source as a passage. Returns `id`, sketch note `ids` and `passageID`. The first attack becomes tick zero. |
 | `motif.duplicate` | Copy `source` with fresh note IDs, text, staff assignments and length. Optionally supply a new `id` and `name`. Existing links stay with the original. |
 | `motif.note.add`, `motif.note.set`, `motif.note.remove` | Use `motif` and sketch note `id`. Add requires pitch and start. Set preserves the staff unless explicitly changed. |
-| `motif.place` | Supply motif ID, track and start or spot. With a spot, use `alignNote` to align a sketch note or `start` to place freely while retaining the link. Optional transforms include retrograde, stretch, invertAround, transpose and velocity. Repeat with count and interval. Default interval is the transformed length. |
+| `motif.place` | Supply motif ID, track and start or spot. Select a subset with `noteIDs`. Apply retrograde, stretch, invertAround, transpose and velocity, then `overrides` with one entry per selected source `id` to change using `note.set` fields. Use `alignNote` to land a selected note on the spot. Repeat with count and interval. The default interval is the scaled sketch length. Optional `passageIDs` takes one unique ID per repeat. |
 | `spot.add`, `spot.set`, `spot.remove` | Supply `tick` or `seconds`. Without a name, the app displays the first line of text. Set patches by ID. Optional `name`, `text`, `motif`, `endTick` or `endSeconds` accept null. Removing a spot preserves sketches and score notes. |
 | `passage.add`, `passage.set`, `passage.remove` | Add with `track`, `noteIDs` and at least one of `motif` or `spot`. Set updates links by ID. Remove detaches the link and leaves notes intact. |
 

@@ -219,7 +219,7 @@ enum Canto {
                     ["file"], options: identity),
             Command("read", "Read the revision, score.brief, motifs (piano sketches), spots (directions), passages (actual uses) and tracks. " +
                     "Pass the JSON from Copy Reference directly. ProjectId and revision guard against replacement and stale context. " +
-                    "Focus on one spot, motif or passage by ID. Bar filters keep overlapping notes in absolute ticks, related spots and the latest prior CCs in openingControls. " +
+                    "Focus on one spot, motif or passage by ID. Sketch notes are in onset order. Bar filters keep overlapping notes in absolute ticks, related spots and the latest prior CCs in openingControls. " +
                     "Set compact to omit impulse samples and Audio Unit state. Set exact for only the requested notes, bars, sketch, spot or passage with pitch names and positions.",
                     ["file"], options: selection.merging([
                         "compact": .bool, "spot": .text("Spot ID"), "motif": .text("Sketch ID"), "passage": .text("Passage ID"),
@@ -360,7 +360,8 @@ enum Canto {
         ])
         register("note.add", note.merging(["track": id]) { old, _ in old }, addNote)
         register("notes.add", ["track": id, "notes": notes])
-        register("note.set", ["id": id, "track": id], note.merging(expression) { old, _ in old })
+        let notePatch = note.merging(expression) { old, _ in old }
+        register("note.set", ["id": id, "track": id], notePatch)
         register("note.remove", ["id": id, "track": id])
         let selection: Fields = ["noteIDs": .array(id, 1), "bars": .text("One-based bars, e.g. 2-5. Select attacks only."),
                                  "passage": .text("Passage ID on this track")]
@@ -395,9 +396,13 @@ enum Canto {
         register("motif.note.set", ["motif": id, "id": id], note.merging(sketchMarkings) { old, _ in old })
         register("motif.note.remove", ["motif": id, "id": id])
         register("motif.remove", ["id": id])
+        let sourceID = Field.text("Original note ID in the sketch")
         register("motif.place", ["id": id, "track": id], [
             "start": position, "spot": .text("Link this spot. Its onset is the default start."),
             "alignNote": .text("Sketch note ID whose attack lands on the spot. Omit start."),
+            "noteIDs": .array(sourceID, 1),
+            "overrides": .array(.object(["id": sourceID], notePatch), 1),
+            "passageIDs": .array(.text("New unique passage ID, one per repeat"), 1),
             "transpose": .integer(-127, 127), "stretch": .number(0.01, 100),
             "invertAround": midi, "retrograde": .bool, "count": .integer(1, 1024), "interval": duration,
             "velocity": expression["velocity"]!

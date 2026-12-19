@@ -13,10 +13,15 @@ fixes out of public issues and pull requests.
 
 ## Scores and plug-ins
 
-Use only trusted scores and plug-ins in the editor or when passing
-`--trust-plugins` to `canto render`. Opening a score stops playback without
-a confirmation prompt. Background preparation can run installed Audio Units
-whose presets match the current Sound Library or were trusted in this session.
+Use only trusted scores, proposed edits and plug-ins when passing
+`--trust-plugins` to `canto render`, `canto listen` or `canto compare`.
+An audition can load an Audio Unit supplied by an edit even when the score
+stays unchanged. Use `--builtin` to preview without loading Audio Units.
+
+Open only trusted scores in the editor. Opening a score stops playback
+without a confirmation prompt. Background preparation can run installed
+Audio Units whose presets match the current Sound Library or were trusted
+in this session.
 Unrecognized presets and inserts wait for an audio action. Playback, audition,
 plug-in editing and audio export can run these plug-ins and apply settings
 embedded in the score.
@@ -34,6 +39,18 @@ and exports. Clients can read and edit scores there, including presets.
 Importing an impulse copies the audio into the project. Full reads and
 previews can include those samples. Only share scores with recordings you
 have permission to redistribute.
+
+MCP cannot authorize Audio Unit rendering. Use `builtin: true` to preview
+scores that use plug-ins. A client can also use `canto_listen` with `source`
+to extract audio from any supported PCM WAV in the root, regardless of
+whether the recording came from the selected score. Keep private recordings
+outside the shared folder. Sources and outputs must be plain file names
+directly inside the root. Symbolic links are rejected.
+
+`canto_listen` and `canto_compare` can send audio directly to the client.
+Omitting `output` includes the clip in the tool response, which the client
+may log. Supplying a new `.wav` output name writes the clip to that file and
+returns metadata only. MCP 2024-11-05 clients must supply an output name.
 
 By default, a trusted MCP client can save a sound in the shared library
 and assign it in a score. The editor accepts that instrument and preset

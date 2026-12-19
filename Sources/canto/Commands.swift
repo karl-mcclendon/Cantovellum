@@ -77,6 +77,14 @@ extension Canto {
             return ["files": projects.sorted()]
         case "schema":
             return try guide(arguments["command"] as? String)
+        case "skill":
+            return ["skill": """
+                Listen blind, end to end. Trace the emotional arc, tension and release.
+                Mark form, thematic development, pacing, transitions and payoff by ear.
+                Check against structure, then the brief.
+                A/B a structural alternative in context.
+                Lead with a musical judgment and timestamps. Technical checks last.
+                """]
         case "plugins":
             return ["plugins": try jsonObject(AUHost.available())]
         case "instruments":
@@ -156,6 +164,21 @@ extension Canto {
             let results = try editor.apply(operations)
             return (editor, results)
         }
+        func proposalFields(_ proposal: (editor: Editor, results: [JSON])) throws -> JSON {
+            ["preview": try proposal.editor.preview(from: score), "warnings": proposal.editor.warnings,
+             "results": compact(proposal.results), "resultCount": proposal.results.count]
+        }
+        if arguments["originalBars"] != nil, arguments["arrangement"] == nil {
+            throw Failure("Use originalBars only when comparing an arrangement.")
+        }
+        let arrangement = try arguments["arrangement"].map { _ in
+            guard expectedRevision != nil else { throw Failure("Supply revision when auditioning an arrangement.") }
+            guard arguments["operations"] == nil, arguments["source"] == nil, arguments["motif"] == nil else {
+                throw Failure("For an arrangement, omit operations, source and motif.")
+            }
+            live.begin()
+            return try ArrangementReview(score, ranges: arguments.required("arrangement"))
+        }
         switch name {
         case "progress":
             return try live.progress(arguments)
@@ -165,6 +188,38 @@ extension Canto {
             if let conflict = score.playbackIssues.first { throw conflict.failure(in: score) }
             var result = metadata(score)
             result["warnings"] = score.tracks.flatMap { $0.overrideIssues(in: score).map { $0.failure.diagnostic } }
+            return result
+        case "structure", "harmony", "diagnose", "listen", "compare":
+            let proposal = try arguments["operations"].map { _ in try proposedEdit() }
+            let candidate = arrangement?.score ?? proposal?.editor.score ?? score
+            var result: JSON = ["id": score.id, "revision": score.revision]
+            result["arrangement"] = arrangement?.metadata
+            if let proposal { result.merge(try proposalFields(proposal)) { _, new in new } }
+            let review: JSON
+            if command.offersAudio {
+                let output = try arguments["output"].map { _ in try path("output") }
+                let source = try arguments["source"].map { _ in try path("source") }
+                let session = try ListeningSession(score: candidate, original: name == "compare" ? score : nil,
+                                                   arguments: arguments, source: source, output: output, trustPlugins: trustPlugins,
+                                                   firstChange: arrangement?.firstChange)
+                if proposal != nil || arrangement != nil {
+                    live.preview(candidate, warnings: proposal?.editor.warningCount ?? 0, rendering: true)
+                } else {
+                    live.rendering()
+                }
+                review = try await session.listen(progress: live.renderProgress)
+                live.rendered()
+            } else {
+                switch name {
+                case "structure": review = try ScoreReview.structure(candidate, arguments: arguments)
+                case "harmony": review = try ScoreReview.harmony(candidate, arguments: arguments)
+                default: review = try ScoreReview.diagnose(candidate, arguments: arguments)
+                }
+                if proposal != nil || arrangement != nil {
+                    live.preview(candidate, warnings: proposal?.editor.warningCount ?? 0)
+                }
+            }
+            result.merge(review) { _, new in new }
             return result
         case "read", "analyze":
             let proposal = try arguments["operations"].map { _ in try proposedEdit() }
@@ -250,12 +305,13 @@ extension Canto {
         case "render", "export":
             let output = try path("output")
             var result: JSON = ["id": score.id, "revision": score.revision, "output": arguments["output"] as Any]
-            if arguments["operations"] != nil {
+            if let arrangement {
+                result["arrangement"] = arrangement.metadata
+                score = arrangement.score
+                live.preview(score, warnings: 0, rendering: true)
+            } else if arguments["operations"] != nil {
                 let proposal = try proposedEdit()
-                result["preview"] = try proposal.editor.preview(from: score)
-                result["warnings"] = proposal.editor.warnings
-                result["results"] = compact(proposal.results)
-                result["resultCount"] = proposal.results.count
+                result.merge(try proposalFields(proposal)) { _, new in new }
                 score = proposal.editor.score
                 live.preview(score, warnings: proposal.editor.warningCount, rendering: true)
             }
@@ -307,40 +363,18 @@ extension Canto {
                 mixOutput = .aux(id)
             }
             let format: BounceFormat?
+            var renderScore = score
             if name == "export" {
                 format = nil
                 try checkFormat(output)
             } else {
                 let codec = (arguments["codec"] as? String).flatMap(BounceFormat.init(rawValue:))
                 format = try BounceFormat.resolve(codec, for: output)
-                if let id = arguments["track"] as? String, !score.tracks.contains(where: { $0.id == id }) {
-                    throw Failure("Unknown track \(id)", code: "not_found")
-                }
-                guard !builtin || !trustPlugins else { throw Failure("Choose either --builtin or --trust-plugins.") }
-                if !builtin, !trustPlugins, score.tracks.contains(where: { $0.instrument != nil || !$0.effects.isEmpty }) ||
-                    score.auxes.contains(where: { !$0.effects.isEmpty }) {
-                    throw Failure("Use builtin for a preview without Audio Units, or --trust-plugins in the shell for trusted components.", code: "trust_required")
-                }
-            }
-            var renderScore = score
-            if let motif, standalone {
-                renderScore = try pianoSketch(motif, in: score)
-            } else if builtin {
-                for (index, aux) in score.auxes.enumerated() {
-                    if aux.space == nil, aux.effects.contains(where: { !$0.bypass }) {
-                        renderScore.auxes[index].volume = 0
-                    }
-                    renderScore.auxes[index].effects = []
-                }
-                for index in renderScore.tracks.indices {
-                    var part = renderScore.tracks[index]
-                    if let kit = part.drumKitPreview {
-                        part = kit
-                    } else {
-                        try part.applySound(part.currentSound.isDrumKit ? .drumKit : .builtIn(program: part.program))
-                    }
-                    part.effects = []
-                    renderScore.tracks[index] = part
+                if let motif, standalone {
+                    renderScore = try pianoSketch(motif, in: score)
+                } else {
+                    renderScore = try score.preparedForRender(track: arguments["track"] as? String, builtin: builtin,
+                                                              trustPlugins: trustPlugins)
                 }
             }
             if let bars = arguments["bars"] as? String {
@@ -351,7 +385,7 @@ extension Canto {
                 loop = true
             }
             var stats: RenderStats?
-            if name == "render", arguments["operations"] == nil { live.rendering() }
+            if name == "render", arguments["operations"] == nil, arrangement == nil { live.rendering() }
             try await writeNew(output) { temporary in
                 if let format {
                     do {
@@ -408,7 +442,7 @@ extension Canto {
         }
     }
 
-    private static func writeNew(_ output: URL, _ write: (URL) async throws -> Void) async throws {
+    static func writeNew(_ output: URL, _ write: (URL) async throws -> Void) async throws {
         let manager = FileManager.default
         guard !manager.fileExists(atPath: output.path) else {
             throw Failure("Output already exists", code: "conflict")

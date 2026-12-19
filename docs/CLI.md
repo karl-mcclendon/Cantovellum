@@ -26,13 +26,20 @@ text. The index excludes notes, controller events and preset bytes.
 
 Reuse the fields in `reference` (`file`, `projectId` and `revision`) in the
 next MCP call. In the shell, use `--project-id ID --revision N` to check
-the same snapshot on `overview`, `read`, `validate`, `analyze`, `edit`, `render`
-or `export`. If the project changed, inspect it again before continuing.
+the same snapshot when reading, [reviewing](#review-a-score), editing,
+rendering or exporting. If it changed, inspect the project again.
 
 | Goal | CLI | MCP |
 | --- | --- | --- |
+| Get the composer review guide | `skill` | `canto_skill` with `{}` |
+| Map the form of a score | `structure cue.canto` | `canto_structure` with `file` |
+| Audition a shorter ending | `compare cue.canto --revision 2 --arrangement 1-2,4` | `canto_compare` with `file`, `revision` and `arrangement: ["1-2","4"]` |
 | Inspect the music in two bars | `read cue.canto --track fl --bars 2-3 --exact` | `canto_read` with `track`, `bars` and `exact: true` |
 | Inspect one passage | `read cue.canto --passage answer --exact` | `canto_read` with `passage` and `exact: true` |
+| Check a voicing | `harmony cue.canto --at 2:3` | `canto_harmony` with `at: "2:3"` |
+| Find velocity outliers and repeated rhythms | `diagnose cue.canto --bars 1-4` | `canto_diagnose` with `bars: "1-4"` |
+| Hear a passage | `listen cue.canto clip.wav --bars 1-2` | `canto_listen` with `bars: "1-2"` |
+| Compare the proposal to the original | `compare cue.canto pair.wav --bars 1-2 --revision 2 --input edit.json` | `canto_compare` with `bars`, `revision` and `operations` |
 | Look up an operation | `help notes.set` or `schema notes.set` | `canto_schema` with `{"command":"notes.set"}` |
 | Check an edit | `edit cue.canto --revision 2 --input edit.json --dry-run` | `canto_edit` with `operations` and `dryRun: true` |
 | Check the proposed playback | `analyze cue.canto --revision 2 --input edit.json --playback` | `canto_analyze` with `operations`, `revision` and `playback: true` |
@@ -81,6 +88,221 @@ one piano track. Creation, import, export and render require new paths.
 MIDI and uncompressed MusicXML use the extensions `.mid`, `.midi`, `.xml`
 and `.musicxml`. Keep the original project to retain stable IDs, the brief,
 piano sketches, spotting directions, passage links and Audio Unit settings.
+
+## Review a score
+
+Run `canto skill` or call `canto_skill` with `{}` for the built-in composer
+review guide. Both return the same short text in `skill`. No project or
+separate installation is required.
+
+For a blind first listen, hear the mix before reading the brief. Note where
+the music changes pace, which voices lead and where the climax lands. Then
+compare that impression with the brief, sketches and timed directions in
+`overview`. Inspect the passages in question and audition changes in context.
+
+These review commands leave the score intact. Reuse the ID and revision
+for every step. With `--input` or `--json`, supply the revision and a nonempty
+edit array. The equivalent MCP field is `operations`.
+
+### Map the form
+
+`structure` covers the whole score by default. Narrow it with `--bars`
+or `--track`. Try these examples on the [first project](#first-project).
+
+```zsh
+canto structure cue.canto
+canto structure cue.canto --track lead --limit 3
+canto structure cue.canto --bars 1-4 --sections \
+  '[{"bars":"1-2","name":"Subject"},{"bars":"3-4","name":"Answer"}]'
+```
+
+Inspect `sections` for changes in activity, register and harmony. Listen at
+each proposed boundary to check whether you hear a transition. Compare
+`linkedThemes` (explicit passage links) with `recurrences` (similar melodic
+figures inferred from the notes). Each recurrence shows representative
+`returns` and the full `returnCount`. Markers and spots appear separately
+in `landmarks`. Their text has no effect on the inferred form.
+
+Read `boundary.evidence` for the changes across a transition and `similarTo`
+for a possible earlier related section. Compare `activity.onsetsPerBar`
+(chords count once) with `activity.attacksPerBar` (every attack counts).
+`harmony.centerCandidates` weighs bass and pitch durations. Verify possible
+centers by ear. Each section's `harmony.progression` samples up to eight
+changes from the longest sounding pitched frame per bar. Check `frames`
+for ambiguous candidates and `omitted` for the remaining change count.
+Run `canto harmony` for the individual changes within bars.
+
+Choose one method for `canto_structure` or the CLI.
+
+- **Infer sections.** Set `limit` to cap their number at 1–24. The default
+  cap is 12. The result can have fewer sections.
+- **Supply sections.** Pass `sections` as an array of up to 24 ranges in
+  order covering the selected bars once, with no gaps or overlaps. Each
+  object requires `bars`. An optional `name` can have up to 128 characters.
+  Omit `limit`.
+
+### Try another arrangement
+
+To test an earlier cadence, skip bar 3 of the four-bar example. These
+commands analyze the shorter score, write a listening clip, compare the
+join and render the complete alternative to a new file.
+
+```zsh
+canto structure cue.canto --revision 2 --arrangement 1-2,4
+canto listen cue.canto short.wav --revision 2 --arrangement 1-2,4 --builtin
+canto compare cue.canto join.wav --revision 2 --arrangement 1-2,4 --builtin
+canto render cue.canto cut.wav --revision 2 --arrangement 1-2,4 --builtin
+```
+
+List source bars in playback order. A range includes both endpoints.
+Omit a bar to cut it, repeat it to hear it again or reorder ranges to
+move a section. For example, `--arrangement 1-2,1,3-4` returns to bar 1
+before continuing. The CLI also accepts a JSON array. MCP uses that array
+directly. Use 1–128 ranges totaling at most 10,000 bars. The projection
+limit is one million events and passage references combined.
+
+For a specific A/B, call `canto_compare` with the following arguments.
+This plays the original last three bars against the proposed last two.
+
+```json
+{
+  "file": "cue.canto",
+  "revision": 2,
+  "arrangement": ["1-2", "4"],
+  "originalBars": "2-4",
+  "bars": "2-3",
+  "builtin": true
+}
+```
+
+- **A** is the original. Select it with `--original-bars` (`originalBars`)
+  only when comparing arrangements. With an explicit B window, A defaults
+  to the same position, clipped to fit, or the original ending.
+- **B** is the proposed arrangement. All other selectors, including
+  `--bars` and `--sections`, refer to the proposed score. With no window,
+  `compare` focuses on the first changed join. The sides can differ in length.
+- **Check the mapping.** In `arrangement.segments`, `sourceBars` maps to
+  `bars` with ticks and seconds for each. `arrangement.firstChange` marks
+  the first difference when present. For A/B clips, `originalWindow`
+  describes A and the top-level timeline describes B.
+
+Spots tied to bars follow the music. Spots tied to seconds stay at their
+picture time. An arrangement requires the source revision. Use it only on
+`structure`, `listen`, `compare` or `render`. Omit edit operations,
+`listen --source` and `render --motif`. The proposal stays in memory.
+`edit` does not accept an arrangement.
+
+### Harmony and diagnoses
+
+```zsh
+canto harmony cue.canto --at 2:3
+canto harmony cue.canto --seconds 3.6
+canto harmony cue.canto --start 2:3 --end 3:1 --limit 12
+canto diagnose cue.canto --track lead --bars 1-4
+```
+
+- **Harmony** accepts one point (`at`, `tick`, `seconds`) or range (`bars`,
+  `start` with exclusive `end`). Positions accept absolute ticks or
+  `bar:beat[:tick]`. Each frame lists the `voicing` from low to high,
+  including doublings. Distinct `pitchClasses` correspond to semitone
+  `intervalsAboveBass` modulo 12. Chord `candidates` can include inversions.
+  If no exact chord fits, an interpretation with an omitted third or fifth
+  is marked `ambiguous`. Unpitched percussion stays out of chord labels.
+  Resolve `attacks`, `holds` and `releases` in the `notes` dictionary by ID.
+  A held pitch may begin before the range. A release at score end is
+  included. Continue at `nextTick` with the original end, or inspect a
+  final release with `--tick`.
+- **Diagnose** compares unusually quiet or loud attacks to both the part's
+  median velocity and the median of up to four attacks on each side plus
+  the current attack. Ties count once. It also finds runs of four or more
+  bars with the same attack pattern. Check `rules` and the note IDs in
+  `findings` against the phrasing. Pass `nextOffset` as `--offset` to continue.
+  Use `analyze --playback` for performed timing and sound mappings.
+
+Both default to 96 results. Use `--limit` from 1 to 512 and `--track` to narrow
+the response. For the underlying notes in time order, use
+`canto read cue.canto --bars 1-2 --exact`.
+
+### Listen and compare
+
+These examples use the lead in the [first project](#first-project).
+
+```zsh
+canto listen cue.canto phrase.wav --bars 1-2 --context 1 --builtin
+canto listen cue.canto beat.wav --source cue.wav --at 2:3
+canto compare cue.canto pair.wav --bars 1-2 --revision 2 --builtin --json \
+  '[{"op":"notes.set","track":"lead","bars":"1-2","velocityDelta":-8}]'
+```
+
+For a saved plug-in sound, use `--trust-plugins` in the CLI on a trusted
+project. For a General MIDI preview, use `--builtin`. To review a recorded
+mix, `listen --source` accepts mono or stereo WAV starting at score time
+zero (16-, 24- or 32-bit integer PCM at 8–192 kHz).
+Omit operations, arrangement, track and engine flags with a source.
+Check that the bounce matches the score revision before relying on its timing.
+
+Choose a point, range or `--spot ID`. A point selects its bar when it fits.
+Explicit selections take precedence. Without a selection, `listen` starts
+at the beginning. For local note or controller edits, `compare` selects
+the changed bars, including both positions of a move and tied durations.
+Check `autoFocused`, `changeStart` and `changeEnd`. Global mix changes or
+unchanged music start at the beginning.
+
+Set `--context` from 0 to 8 bars on each side. It defaults to 1 for points,
+spots and automatically selected changes and 0 for explicit ranges.
+Use `focusStart` and `focusEnd` for new coverage, `start` and `end` for actual
+ticks including context, and `timeline` for bar positions and clip offsets.
+For another page, reuse `next.start`, `next.end` and `next.context` with the
+same file, revision and playback options. Pages follow bar boundaries when
+possible. A bar longer than the clip limit is split within the bar. Context
+shrinks as needed. `timeline` includes at most 128 entries. If
+`timelineTruncated` is true, request fewer bars for the remaining offsets.
+
+**Compare** plays A (the original) then B (the proposal) with a
+0.4-second gap. Pass `--order ba` to reverse them. Keep the tempo and meter
+unchanged. Use `--unmatched` when evaluating a gain change. RMS matching
+can cancel the entire difference on an isolated track.
+
+Matching attenuates the louder take. It skips pairs with either take at
+or below −90 dBFS RMS. A common gain reduction still applies if needed to
+keep peaks at or below −1 dBFS. Check `stats.matched`, `stats.matchReason`
+and the two entries in `stats.segments`.
+
+| Segment fields | Meaning |
+| --- | --- |
+| `side`, `startSeconds`, `endSeconds` | A or B and its location in the delivered clip |
+| `sourceRMSDBFS`, `clippedSamples` | Original audio level and count of source samples at or beyond full scale |
+| `rmsDBFS` | Level used for matching, after conversion and up to 2 ms of fade at each edge, excluding the gap |
+| `gainDB`, `outputRMSDBFS`, `outputPeakDBFS` | Applied gain and levels of the delivered take |
+
+| Delivery | Listen per clip | Compare per side |
+| --- | --- | --- |
+| Inline mono | 29.5 s | 14.5 s |
+| Inline stereo (`--stereo`) | 14.75 s | 7.15 s |
+| New 48 kHz stereo WAV file | 60 s | 60 s |
+
+Supply a new file name positionally or with `--output` to write the clip.
+Omit it for a compact WAV. The CLI places base64 in `audio`. MCP clients
+using the
+[audio format](https://modelcontextprotocol.io/specification/2025-03-26/server/tools#audio-content)
+receive one `audio/wav` block after the JSON text. The bytes appear only
+in that block. MCP 2024-11-05 requires a new `output` file. All MCP file
+names, including `source`, must be directly inside the configured root.
+
+For example, call `canto_compare` with the current revision and operations.
+
+```json
+{
+  "file": "cue.canto",
+  "bars": "1-2",
+  "revision": 2,
+  "builtin": true,
+  "order": "ba",
+  "operations": [
+    {"op": "notes.set", "track": "lead", "bars": "1-2", "velocityDelta": -8}
+  ]
+}
+```
 
 ## Reuse an ensemble
 
@@ -710,6 +932,9 @@ Results include `format` (`wav`, `m4a` or `mp3`) and `codec` (`pcm`,
 before encoding.
 
 ## Audition an excerpt
+
+To bounce a cut, repeat or reordered section, supply
+[an arrangement](#try-another-arrangement) and the source revision.
 
 To hear proposed edits, supply the same `--revision`, `--project-id` and
 `--input` or `--json` to `render` as to `edit`. In MCP pass `operations`

@@ -20,7 +20,8 @@ typeset -aU files=(
     Resources/{Cantovellum.svg,Cantovellum.icns,Info.plist} docs/images/score.png
     docs/{API,AUDIO,CLI,COMPOSITION,FEATURES,GUI,INTERCHANGE,Plugins,PUBLISHING,RELEASE}.md
     scripts/{bbc-smoke,icon}.swift scripts/{bbc-smoke,check-public-source,cli-smoke,package,package-smoke}.zsh
-    scripts/{sound-smoke,source-archive,source-archive-smoke,stage-package}.zsh
+    scripts/{review-music-smoke,score-review-smoke,sound-smoke,source-archive,source-archive-smoke,stage-package}.zsh
+    scripts/{structure-music-smoke,structure-review-smoke}.zsh
 )
 
 if [[ -e .git ]]; then

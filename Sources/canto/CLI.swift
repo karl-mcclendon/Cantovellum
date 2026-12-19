@@ -7,6 +7,7 @@ struct CLI {
     canto · Cantovellum score editor
     Usage
       canto help COMMAND | OPERATION | guide
+      canto skill
       canto active
       canto list [DIRECTORY]
       canto progress FILE --revision N [--project-id ID] (--message TEXT | --done)
@@ -20,6 +21,15 @@ struct CLI {
       canto validate FILE
       canto analyze FILE [--track ID] [--bars A-B] [--playback]
                          [--revision N --json ARRAY | --revision N --input PATH]
+      canto structure FILE [--track ID] [--bars A-B] [--limit N | --sections JSON]
+                           [--revision N --arrangement RANGES]
+      canto harmony FILE (--at POS | --tick N | --seconds N | --bars A-B | --start POS --end POS)
+                         [--track ID] [--limit N]
+      canto diagnose FILE [--track ID] [--bars A-B] [--limit N] [--offset N]
+      canto listen FILE [OUTPUT.wav] [--source MIX.wav] [--bars A-B] [--context N] [--stereo]
+      canto compare FILE [OUTPUT.wav] --revision N (--arrangement RANGES | --json ARRAY | --input PATH)
+                         [--original-bars A-B]
+                         [--bars A-B] [--context N] [--order ab|ba] [--unmatched] [--stereo]
       canto edit FILE --revision N [--project-id ID] [--dry-run] [--full]
                       [--json ARRAY | --input PATH]
       canto schema [COMMAND | OPERATION | commands | operations | markings | full]
@@ -38,8 +48,9 @@ struct CLI {
       canto mcp [--root DIRECTORY] [--isolated-sounds | --shared-sounds]
 
     Find the open project with active. Use overview for a saved score.
-    Pass --project-id ID and --revision N to guard reads, analysis, validation,
-    edits, renders and exports. Check a proposed batch with analyze before saving.
+    Pass --project-id ID and --revision N to guard reads, reviews, edits and renders.
+    Run canto skill for a short composer review guide. Review proposed edits with --revision and --input.
+    To try a new form, use --revision N --arrangement 1-2,4,3 on structure, listen, compare or render.
     See canto help note.add for one operation or canto schema operations for the index.
     """
 
@@ -81,6 +92,34 @@ struct CLI {
       Select sketch noteIDs and use overrides keyed by source id to phrase a copy.
       Give each repeat a passage ID in passageIDs for later edits in the batch.
       Render --motif for the sketch alone on piano. Add --loop for its exact length.
+
+    Review
+      Run canto skill for a short composer review guide. Use canto structure FILE
+      for inferred sections, texture, harmony and recurrences across the score.
+      To test a form without saving, use --revision N --arrangement 1-2,4,3
+      on structure, listen, compare or render. Repeat a range to replay it.
+      Select bars in the proposal. On compare, --original-bars A-B selects A.
+      Read a bar with --exact for chronological notes, pitch names and positions.
+      Run canto harmony FILE --at 2:3 or --seconds 3.6 for one moment. Use
+      --bars 1-4 or --start 1:1 --end 5:1 for every change. End is exclusive.
+      Frames list attacks, holds and releases. Resolve each ID in notes.
+      Use diagnose for unusually quiet or loud attacks and recurring rhythms.
+      Compare what you heard on a first listen with the brief and timed spots.
+      Supply --revision N and --input edits.json to review a proposed score.
+      Listen and compare accept --bars, --spot, --at, --tick, --seconds or
+      --start and --end. For --at, --start and --end, use an absolute tick
+      or bar:beat[:tick]. A point selects its bar when it fits. Context defaults
+      to one bar on each side of points, spots and automatically selected edits.
+      Without a window, listen starts at the beginning. Compare selects changed
+      bars for local edits or the first changed join for a new arrangement.
+      Use next.start, next.end and next.context to continue. The timeline
+      maps clip offsets to the score.
+      Use --source MIX.wav on listen for an existing full mix at tick zero.
+      For a score, choose --builtin or --trust-plugins as for render.
+      Omit OUTPUT.wav for a compact mono WAV in audio (base64). Add --stereo
+      for compact stereo. Supplying a new WAV path writes 48 kHz stereo.
+      Compare places the original A and proposal B in one clip with a 0.4 s gap.
+      Use --order ba to hear B first or --unmatched to hear a gain change.
 
     Mixer
       New scores have one Symphonic Hall return (ID hall). Set sends with send.set.
@@ -211,6 +250,7 @@ struct CLI {
     """
 
     private static let flags = ["--dry-run": "dryRun", "--project-id": "projectId",
+                                "--original-bars": "originalBars",
                                 "--note-ids": "noteIDs", "--sound-revision": "soundRevision"]
 
     private static func help(for topic: String) throws -> String {
@@ -242,10 +282,16 @@ struct CLI {
         var usage = "canto \(command.name)"
         if command.name == "list" { usage += " [DIRECTORY]" }
         if command.name == "schema" { usage += " [COMMAND | OPERATION | commands | operations | markings | full]" }
-        for key in command.positional { usage += " " + key.uppercased() }
+        for key in command.positional {
+            usage += command.options[key] == nil ? " " + key.uppercased() : " [\(key.uppercased()).wav]"
+        }
         var alternatives: [String] = []
+        let acceptsArrangement = command.options["arrangement"] != nil
         for fields in [command.required, command.options] {
             for key in fields.keys.sorted() where !command.positional.contains(key) && key != "command" {
+                if key == "end", fields["start"] != nil { continue }
+                if acceptsArrangement, key == "operations" || key == "arrangement" { continue }
+                if command.name == "structure", key == "sections" || key == "limit" { continue }
                 guard let field = fields[key] else { continue }
                 var option = flags.first(where: { $0.value == key })?.key ?? "--\(key)"
                 switch field {
@@ -256,18 +302,28 @@ struct CLI {
                 case .operations: option = "--json ARRAY | --input PATH"
                 default:
                     let labels = ["projectId": "ID", "track": "ID", "spot": "ID", "motif": "ID", "passage": "ID",
-                                  "bars": "A-B", "meter": "N/D", "bus": "mix|dry|wet|aux:ID", "template": "FILE",
-                                  "message": "TEXT"]
+                                  "bars": "A-B", "originalBars": "A-B", "meter": "N/D", "bus": "mix|dry|wet|aux:ID", "template": "FILE",
+                                  "message": "TEXT", "at": "POS", "start": "POS", "source": "MIX.wav"]
                     option += " " + (labels[key] ?? key.uppercased())
                 }
-                if command.oneOf.contains(key) {
+                if key == "start", fields["end"] != nil { option += " --end POS" }
+                if command.alternatives.contains(key) {
                     alternatives.append(option)
                     continue
                 }
                 usage += command.options[key] == nil && key != "operations" ? " \(option)" : " [\(option)]"
             }
         }
-        if !alternatives.isEmpty { usage += " (" + alternatives.joined(separator: " | ") + ")" }
+        if !alternatives.isEmpty {
+            let options = alternatives.joined(separator: " | ")
+            usage += command.offersAudio || command.oneOf.isEmpty ? " [\(options)]" : " (\(options))"
+        }
+        if command.name == "structure" { usage += " [--limit N | --sections JSON]" }
+        if acceptsArrangement {
+            let proposal = "--arrangement RANGES | --json ARRAY | --input PATH"
+            usage += command.name == "compare" ? " (\(proposal))" : " [\(proposal)]"
+        }
+        if command.allowsPluginTrust { usage += " [--trust-plugins]" }
         var extra = ""
         switch command.name {
         case "active":
@@ -277,12 +333,26 @@ struct CLI {
             extra = "\nPipe canto active or Copy Reference to canto read --reference -. For a bare file name, run from the score directory."
         case "analyze":
             extra = "\nTo inspect a proposal, include --revision and --json or --input. Check warnings and editWarnings."
+        case "structure":
+            extra = "\nUse --limit 1–24 for inferred sections, or give at most 24 sections with no gaps or overlaps." +
+                "\ncanto structure cue.canto --bars 1-4 --sections '[{\"bars\":\"1-2\",\"name\":\"A\"},{\"bars\":\"3-4\"}]'"
+        case "harmony":
+            extra = "\nPOS is a tick or bar:beat[:tick]. Try canto harmony cue.canto --at 2:3 or --bars 1-4."
+        case "diagnose":
+            extra = "\nTry canto diagnose cue.canto --bars 1-4. Inspect findings and rules before changing the music."
+        case "listen", "compare":
+            extra = "\nPOS is a tick or bar:beat[:tick]. Context adds 0–8 bars. Use --builtin or --trust-plugins for a score with Audio Units." +
+                "\nSupply OUTPUT.wav or --output OUTPUT.wav for a new 48 kHz stereo file. Omit it for base64 WAV in audio."
+            extra += command.name == "compare"
+                ? "\nFor edits, pass an array on stdin, with --json or --input. Use --unmatched to hear gain changes." +
+                    "\nWith --arrangement, choose B with --bars and optionally A with --original-bars."
+                : "\nFor --source, use a full-mix PCM WAV and omit --track, --builtin, --trust-plugins and proposals."
         case "edit":
             extra = "\nSupply a JSON array on stdin, with --json or with --input. See canto schema operations or canto help note.set."
-        case "render":
-            usage += " [--trust-plugins]"
-            extra = "\nTo audition an edit without saving, include --revision and --json or --input."
         default: break
+        }
+        if acceptsArrangement {
+            extra += "\nUse --revision 2 --arrangement 1-2,4,3 for source bars 1, 2, 4, 3. The score stays unchanged."
         }
         return usage + "\n" + command.summary + extra
     }
@@ -402,17 +472,20 @@ struct CLI {
                 }
                 continue
             }
-            if command.name == "render", token == "--trust-plugins", !trust {
+            if command.allowsPluginTrust, token == "--trust-plugins", !trust {
                 trust = true
                 continue
             }
             let key = flags[token] ?? String(token.dropFirst(2))
+            if key == "arrangement", command.options[key] == nil {
+                throw Failure("Use --arrangement only with structure, listen, compare or render. It leaves the score unchanged.", code: "usage")
+            }
             guard key != "operations", let field = command.required[key] ?? command.options[key],
-                  !command.positional.contains(key), input[key] == nil else {
+                  !command.positional.contains(key) || command.options[key] != nil, input[key] == nil else {
                 throw Failure("Unknown or duplicate option \(token). See canto \(command.name) --help", code: "usage")
             }
             if case .bool = field { input[key] = true; continue }
-            guard let value = tokens.next(), key != "message" || !value.hasPrefix("--") else {
+            guard let value = tokens.next(), !["message", "output", "source", "arrangement", "sections", "originalBars"].contains(key) || !value.hasPrefix("--") else {
                 throw Failure("Missing value for \(token)", code: "usage")
             }
             switch field {
@@ -422,6 +495,10 @@ struct CLI {
             case .number:
                 guard let number = Double(value) else { throw Failure("\(token) requires a number") }
                 input[key] = number
+            case .namedNumber where ["at", "start", "end"].contains(key):
+                if let tick = Int(value) { input[key] = tick } else { input[key] = value }
+            case .array where key == "arrangement" && !value.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("["):
+                input[key] = value.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             case .array:
                 guard let items = try? JSONSerialization.jsonObject(with: Data(value.utf8)) as? [Any] else {
                     throw Failure("\(token) requires a JSON array")
@@ -446,15 +523,26 @@ struct CLI {
                 input[key] = value
             }
         }
-        if command.name == "edit" || payload != nil {
+        if input["arrangement"] != nil, input["revision"] == nil {
+            throw Failure("--arrangement requires --revision N", code: "usage")
+        }
+        if input["originalBars"] != nil, input["arrangement"] == nil {
+            throw Failure("--original-bars requires --arrangement.")
+        }
+        if command.required["operations"] != nil || payload != nil || (command.name == "compare" && input["arrangement"] == nil) {
             guard input["file"] != nil, input["revision"] != nil else {
                 throw Failure("Edit operations require FILE and --revision N", code: "usage")
             }
-            guard payload != nil || isatty(STDIN_FILENO) == 0 else {
-                throw Failure("Pipe an edit array or provide --json ARRAY or --input PATH", code: "usage")
+            let interactive = isatty(STDIN_FILENO) != 0
+            let data = payload ?? (interactive ? Data() : FileHandle.standardInput.readDataToEndOfFile())
+            if payload == nil, data.isEmpty {
+                if command.name == "compare" {
+                    throw Failure("Supply --arrangement RANGES or pass edits with --json ARRAY, --input PATH or stdin.", code: "usage")
+                }
+                if interactive { throw Failure("Pipe an edit array or provide --json ARRAY or --input PATH", code: "usage") }
             }
             do {
-                input["operations"] = try JSONSerialization.jsonObject(with: payload ?? FileHandle.standardInput.readDataToEndOfFile())
+                input["operations"] = try JSONSerialization.jsonObject(with: data)
             } catch {
                 throw Failure("Expected a JSON edit array. \(error.localizedDescription)")
             }

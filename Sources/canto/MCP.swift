@@ -5,6 +5,7 @@ enum MCP {
         var initialized = false
         let versions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
         var structured = true
+        var supportsAudio = false
         while let line = readLine() {
             guard let value = try? JSONSerialization.jsonObject(with: Data(line.utf8), options: .fragmentsAllowed) else {
                 error(NSNull(), -32700, "Parse error")
@@ -31,6 +32,7 @@ enum MCP {
                 }
                 let version = versions.contains(requested) ? requested : versions[0]
                 structured = version >= "2025-06-18"
+                supportsAudio = version >= "2025-03-26"
                 initialized = true
                 result = [
                     "protocolVersion": version,
@@ -39,7 +41,14 @@ enum MCP {
                     "instructions": "Use canto_active for the open project in this directory. Check ready before reusing reference (file, projectId, revision). " +
                         "Use canto_list for other files and canto_overview for a project index. " +
                         "Pass Copy Reference JSON to canto_read, or select track and bars, motif (piano sketch), spot (timed direction) or passage (linked notes). " +
-                        "Use compact to omit preset bytes. For noteIDs use exact to isolate the selection. " +
+                        "Use compact to omit preset bytes or bars with exact for chronological notes and positions. " +
+                        "For a composer review, call canto_skill with no arguments. Use canto_structure for form and recurrence, " +
+                        "canto_harmony for voicing and held notes, canto_diagnose for velocity outliers and repeated rhythms, " +
+                        "canto_listen for score-aligned clips and canto_compare for original/proposal audio. " +
+                        "Try another form without saving using revision and arrangement (ordered source ranges like [\"1-2\",\"4\",\"3\"]) " +
+                        "on canto_structure, canto_listen, canto_compare or canto_render. " +
+                        (supportsAudio ? "Omit output for inline WAV. " : "Supply a new WAV output file with this protocol. ") +
+                        "Use builtin for scores with Audio Units or listen to an existing full-mix source WAV. " +
                         "Call canto_schema with command operations for the index, an op name for fields and an example, or markings for notation. " +
                         "For longer work, send canto_progress with message at the start and at musical milestones, then done=true to clear. " +
                         "Preview each section on the open file as you go so the composer sees draft notes and curves before the final save. " +
@@ -52,7 +61,7 @@ enum MCP {
                 ]
             case "ping": result = [:]
             case "tools/list" where initialized:
-                result = ["tools": Canto.commands.map { $0.tool(discovery: true) }]
+                result = ["tools": Canto.commands.map { $0.tool(discovery: true, supportsAudio: supportsAudio) }]
             case "tools/call" where initialized:
                 guard let name = params["name"] as? String,
                       let command = Canto.commands.first(where: { $0.toolName == name }),
@@ -60,10 +69,20 @@ enum MCP {
                     error(id, -32602, "Unknown tool or invalid arguments")
                     continue
                 }
-                let response = await Canto.handle(command.name, arguments: params["arguments"] as? JSON ?? [:],
-                                                  root: root, sharedSounds: sharedSounds)
+                let arguments = params["arguments"] as? JSON ?? [:]
+                var response: JSON
+                if command.offersAudio, !supportsAudio, arguments["output"] == nil {
+                    response = Failure("Supply a new .wav output file or use MCP 2025-03-26 or later for inline audio.").response
+                } else {
+                    response = await Canto.handle(command.name, arguments: arguments, root: root, sharedSounds: sharedSounds)
+                }
+                let audio = response.removeValue(forKey: "audio") as? String
                 let text = String(decoding: CLI.encode(response), as: UTF8.self)
-                var content: JSON = ["content": [["type": "text", "text": text]], "isError": response["ok"] as? Bool != true]
+                var blocks: [JSON] = [["type": "text", "text": text]]
+                if command.offersAudio, supportsAudio, response["ok"] as? Bool == true, let audio {
+                    blocks.append(["type": "audio", "mimeType": "audio/wav", "data": audio])
+                }
+                var content: JSON = ["content": blocks, "isError": response["ok"] as? Bool != true]
                 if structured { content["structuredContent"] = response }
                 result = content
             default:

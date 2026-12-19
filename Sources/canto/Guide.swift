@@ -2,6 +2,16 @@ import Foundation
 import ScoreCore
 
 extension Canto {
+    private static let reviewExamples: [String: JSON] = [
+        "skill": [:],
+        "structure": ["file": "cue.canto", "bars": "1-4", "sections": [["bars": "1-2", "name": "A"], ["bars": "3-4"]]],
+        "harmony": ["file": "cue.canto", "at": "2:3"],
+        "diagnose": ["file": "cue.canto", "bars": "1-4", "limit": 12],
+        "listen": ["file": "cue.canto", "bars": "1-2", "builtin": true],
+        "compare": ["file": "cue.canto", "bars": "1-2", "builtin": true, "revision": 2,
+                    "operations": [["op": "notes.set", "track": "lead", "bars": "1-2", "velocityDelta": -8]]]
+    ]
+
     private static let guides: [String: (description: String, example: JSON)] = [
         "score.set": ("Patch project settings. Set brief to free-form direction or null to clear it. " +
                       "Key counts signed fifths. Set mode to major or minor. Tempo uses quarter notes per minute. " +
@@ -172,6 +182,20 @@ extension Canto {
             let selected = commands.filter { focus == nil || focus == "full" || $0.name == focus || $0.toolName == focus }
             guard !selected.isEmpty else { throw Failure("Unknown command or operation. Try canto schema operations") }
             result["tools"] = selected.map { $0.tool(discovery: focus == nil) }
+            if selected.count == 1 {
+                let command = selected[0]
+                result["example"] = reviewExamples[command.name]
+                if command.options["arrangement"] != nil {
+                    var example: JSON = ["file": "cue.canto", "revision": 2, "arrangement": ["1-2", "4", "3"]]
+                    if command.allowsPluginTrust { example["builtin"] = true }
+                    if command.name == "compare" {
+                        example["originalBars"] = "2-3"
+                        example["bars"] = "2-3"
+                    }
+                    if command.name == "render" { example["output"] = "alternate.wav" }
+                    result["arrangementExample"] = example
+                }
+            }
         }
         return result
     }

@@ -132,6 +132,12 @@ When `ready` is true, reuse `reference` for guarded operations and
 `selection` for a focused read. Use `canto_overview` or `canto overview FILE`
 to inspect the whole project.
 
+For a [composer review](docs/CLI.md#review-a-score), run `canto skill` or
+`canto_skill` in MCP. Listen through with `canto listen` before checking
+form and thematic development with `canto structure`. Audition cuts,
+repeats and reordered sections with `canto compare --arrangement` without
+changing the score. Use `canto harmony` and `canto diagnose` for details.
+
 For longer edits, send a short `canto_progress` message when work starts.
 Preview each phrase or section against the open project as you go.
 The app shows proposed note and controller changes without saving them.

@@ -29,7 +29,7 @@ struct Failure: Error {
 }
 
 indirect enum Field {
-    case text(String = "")
+    case text(String = "", maxLength: Int? = nil)
     case choice([String])
     case integer(Int, Int)
     case number(Double, Double)
@@ -37,7 +37,7 @@ indirect enum Field {
     case nullable(Field)
     case namedNumber(String, Int, Int)
     case object(Fields, Fields, oneOf: [String] = [])
-    case array(Field, Int)
+    case array(Field, Int, max: Int? = nil)
     case marks
     case operations
 
@@ -45,9 +45,10 @@ indirect enum Field {
 
     func schema(discovery: Bool) -> JSON {
         switch self {
-        case .text(let description):
+        case .text(let description, let maximum):
             var value: JSON = ["type": "string", "minLength": 1]
             if !description.isEmpty { value["description"] = description }
+            if let maximum { value["maxLength"] = maximum }
             return value
         case .choice(let values): return ["type": "string", "enum": values]
         case .integer(let min, let max): return ["type": "integer", "minimum": min, "maximum": max]
@@ -62,8 +63,10 @@ indirect enum Field {
                                "required": required.keys.sorted(), "additionalProperties": false]
             if !choices.isEmpty { value["oneOf"] = choices.map { ["required": [$0]] } }
             return value
-        case .array(let item, let minimum):
-            return ["type": "array", "items": item.schema, "minItems": minimum]
+        case .array(let item, let minimum, let maximum):
+            var value: JSON = ["type": "array", "items": item.schema(discovery: discovery), "minItems": minimum]
+            if let maximum { value["maxItems"] = maximum }
+            return value
         case .marks:
             return ["type": "array", "items": Field.choice(Canto.writtenMarks).schema, "uniqueItems": true,
                     "description": "Unique written marks such as [\"staccato\",\"accent\"]. Use [] for ordinary notes."]
@@ -93,8 +96,9 @@ indirect enum Field {
     private func validate(_ value: Any, _ path: String) throws {
         let number = (value as? NSNumber).flatMap { CFGetTypeID($0) == CFBooleanGetTypeID() ? nil : $0 }
         switch self {
-        case .text:
+        case .text(_, let maximum):
             guard let text = value as? String, !text.isEmpty else { throw Failure("\(path) requires a string") }
+            if let maximum, text.count > maximum { throw Failure("\(path) allows up to \(maximum) characters") }
         case .choice(let values):
             guard let text = value as? String, values.contains(text) else {
                 throw Failure("\(path) must be one of \(values.joined(separator: ", "))")
@@ -132,10 +136,11 @@ indirect enum Field {
                 throw Failure("\(path) requires exactly one of \(choices.joined(separator: ", ")).",
                               details: ["oneOf": choices])
             }
-        case .array(let item, let minimum):
+        case .array(let item, let minimum, let maximum):
             guard let items = value as? [Any], items.count >= minimum else {
                 throw Failure("\(path) requires an array with at least \(minimum) elements")
             }
+            if let maximum, items.count > maximum { throw Failure("\(path) allows up to \(maximum) elements") }
             for (index, element) in items.enumerated() { try item.check(element, "\(path)[\(index)]") }
         case .marks:
             guard let marks = value as? [String], Set(marks).count == marks.count,
@@ -177,7 +182,7 @@ struct Command {
         self.name = name
         self.summary = summary
         self.positional = positional
-        self.required = positional.reduce(into: required) {
+        self.required = positional.filter { options[$0] == nil }.reduce(into: required) {
             $0[$1] = .text($1 == "file" ? "Project file with .canto extension" : "File path")
         }
         self.options = options
@@ -187,11 +192,43 @@ struct Command {
 
     var input: Field { .object(required, options, oneOf: oneOf) }
     var toolName: String { "canto_" + name.replacingOccurrences(of: "-", with: "_") }
+    var offersAudio: Bool { name == "listen" || name == "compare" }
+    var allowsPluginTrust: Bool { name == "render" || offersAudio }
+    var alternatives: [String] { offersAudio ? ["at", "tick", "seconds", "bars", "spot", "start"] : oneOf }
 
-    func tool(discovery: Bool = false) -> JSON {
-        ["name": toolName, "description": summary, "inputSchema": input.schema(discovery: discovery),
-         "annotations": ["readOnlyHint": readOnly, "destructiveHint": name == "edit" || name.hasPrefix("sound-"),
-                         "openWorldHint": false]]
+    func tool(discovery: Bool = false, supportsAudio: Bool = true) -> JSON {
+        var schema = input.schema(discovery: discovery)
+        if discovery {
+            if options["start"] != nil { schema["oneOf"] = nil }
+        } else {
+            var dependencies: [String: [String]] = [:]
+            if options["operations"] != nil { dependencies["operations"] = ["revision"] }
+            if options["arrangement"] != nil { dependencies["arrangement"] = ["revision"] }
+            if options["originalBars"] != nil { dependencies["originalBars"] = ["arrangement"] }
+            if options["start"] != nil {
+                dependencies["start"] = ["end"]
+                dependencies["end"] = ["start"]
+            }
+            if !dependencies.isEmpty { schema["dependentRequired"] = dependencies }
+            var conflicts: [[String]] = []
+            if options["arrangement"] != nil, name != "compare" {
+                conflicts.append(["operations", "arrangement"])
+                if options["source"] != nil { conflicts.append(["source", "arrangement"]) }
+                if options["motif"] != nil { conflicts.append(["motif", "arrangement"]) }
+            }
+            if options["sections"] != nil { conflicts.append(["sections", "limit"]) }
+            if !conflicts.isEmpty { schema["not"] = ["anyOf": conflicts.map { ["required": $0] }] }
+            if offersAudio {
+                let selectors: [JSON] = alternatives.map { ["required": [$0]] }
+                let window = selectors + [["not": ["anyOf": selectors]]]
+                if oneOf.isEmpty { schema["oneOf"] = window }
+                else { schema["allOf"] = [["oneOf": window]] }
+            }
+        }
+        if offersAudio && !supportsAudio { schema["required"] = (Array(required.keys) + ["output"]).sorted() }
+        return ["name": toolName, "description": summary, "inputSchema": schema,
+                "annotations": ["readOnlyHint": readOnly, "destructiveHint": name == "edit" || name.hasPrefix("sound-"),
+                                "openWorldHint": false]]
     }
 }
 
@@ -206,7 +243,31 @@ enum Canto {
         let selection: Fields = identity.merging([
             "track": .text("Track ID"), "bars": .text("One-based inclusive range, e.g. 2-5")
         ]) { old, _ in old }
+        let position = Field.namedNumber("Absolute tick or bar:beat[:tick], e.g. 2:3:240", 0, Int(Int32.max))
+        let window: Fields = [
+            "at": position, "tick": .integer(0, Int(Int32.max)), "seconds": .number(0, Double(Int32.max)),
+            "start": position, "end": .namedNumber("Exclusive end paired with start. Tick or bar:beat[:tick].", 0, Int(Int32.max))
+        ]
+        let arrangement = Field.array(.text("Source bar or inclusive range, e.g. 3 or 5-8. Repeat or reorder up to 10,000 bars."), 1, max: 128)
+        let section = Field.object(["bars": .text("One-based inclusive range, e.g. 1-4")],
+                                   ["name": .text("Optional section name", maxLength: 128)])
+        let review = selection.merging(["operations": Field.operations, "limit": .integer(1, 512)]) { old, _ in old }
+        var clip = selection.merging(window) { old, _ in old }
+        clip["revision"] = nil
+        clip["operations"] = .operations
+        clip["arrangement"] = arrangement
+        clip["output"] = .text("New .wav file for 48 kHz stereo. Required on MCP 2024-11-05.")
+        clip["spot"] = .text("Spot ID")
+        clip["context"] = .integer(0, 8)
+        clip["builtin"] = .bool
+        clip["stereo"] = .bool
+        let proposalHelp = "For a preview, supply revision and either operations or an arrangement of source bars in playback order. " +
+            "Select bars in the resulting score."
+        let clipHelp = "Choose at most one of bars, spot, at, tick, seconds or start with exclusive end. " +
+            "Context adds surrounding bars. For the next clip, reuse next with the same project and playback options. " +
+            "Inline WAV defaults to mono. Set stereo for two channels. Audio Units require CLI trust."
         return [
+            Command("skill", "Get the short composer review guide. No project, arguments or installation required."),
             Command("active", "Find the open Cantovellum project. Check ready before reusing reference (file, projectId and revision). " +
                     "Unsaved changes make ready false. MCP reveals only projects directly inside its root."),
             Command("progress", "Show a short milestone in the matching open project without editing it. " +
@@ -241,6 +302,32 @@ enum Canto {
                     "and inspect .tracks[0].sound.techniques, library status, " +
                     "effective mappings, trigger conflicts and performed timing without loading Audio Units.",
                     ["file"], options: selection.merging(["playback": .bool, "operations": .operations]) { old, _ in old }),
+            Command("structure", "Map the score or a selection into sections. Check boundaries, texture, harmony.progression, linked themes and recurrences. " +
+                    "Infer up to limit sections (default 12) or give sections covering the selection exactly in order. " + proposalHelp,
+                    ["file"], options: selection.merging([
+                        "operations": .operations, "arrangement": arrangement, "limit": .integer(1, 24),
+                        "sections": .array(section, 1, max: 24)
+                    ]) { old, _ in old }),
+            Command("harmony", "Inspect written attacks, holds, releases, voicing, bass and chord candidates at a point or across a range. " +
+                    "Choose exactly one of at, tick, seconds, bars or start with exclusive end. Look up note IDs in notes. " +
+                    "Default limit 96 frames. Continue with nextTick. Supply revision with proposed operations.",
+                    ["file"], options: review.merging(window) { old, _ in old },
+                    oneOf: ["at", "tick", "seconds", "bars", "start"]),
+            Command("diagnose", "Find unusually quiet or loud attacks and repeated rhythmic patterns with positions, note IDs and rule details. " +
+                    "Default limit 96 findings. Continue with offset set to nextOffset. Supply revision with proposed operations.",
+                    ["file"], options: review.merging(["offset": .integer(0, Int(Int32.max))]) { old, _ in old }),
+            Command("listen", "Hear a passage or page from the start. Use source for a full mix starting at tick zero. " + proposalHelp + " " + clipHelp,
+                    ["file", "output"], options: clip.merging([
+                        "revision": revision,
+                        "source": .text("Existing full-mix PCM WAV. Omit operations, arrangement, track and playback engine flags.")
+                    ]) { old, _ in old }, readOnly: false),
+            Command("compare", "Hear A (original) and B (proposal) in one WAV without saving. Supply revision and exactly one of operations or arrangement. " +
+                    "Defaults to the first changed join for an arrangement, changed bars for local edits or the score start. Select B with a window. " +
+                    "Default order ab with RMS matching. Set unmatched for gain changes. " + clipHelp,
+                    ["file", "output"], required: ["revision": revision], options: clip.merging([
+                        "originalBars": .text("Optional A range for an arrangement, e.g. 3-4. Defaults to the same position or the original ending."),
+                        "order": .choice(["ab", "ba"]), "unmatched": .bool
+                    ]) { old, _ in old }, oneOf: ["operations", "arrangement"], readOnly: false),
             Command("edit", "Apply an ordered transaction at the read revision. Pass projectId from read to detect replacement. " +
                     "dryRun returns preview without saving. Inspect warnings for patch range issues. Set full for a complete proposed preview or saved score. " +
                     "Use notes.set to change a selection, motif.capture to save it as a sketch, and motif.place to insert a variation. " +
@@ -271,14 +358,14 @@ enum Canto {
                     "Choose bars, spot or loop for a fixed-length cycle " +
                     "with pre-roll and no extra tail. Set builtin for a General MIDI preview without plug-ins. " +
                     "Set motif for piano alone, add loop for its exact length or spot to hear it against the score. " +
-                    "Supply operations with revision to hear a proposed edit without saving it. " +
+                    proposalHelp + " Omit motif with an arrangement. " +
                     "Audio Units require trusted CLI rendering.",
                     ["file", "output"], options: selection.merging([
                         "loop": .bool, "builtin": .bool, "codec": .choice(["aac", "alac"]),
                         "bus": .text("mix (default), dry, wet or aux:ID, e.g. aux:hall"),
                         "motif": .text("Piano sketch ID. Omit track, bars and bus."),
                         "spot": .text("Hear this spot with a bar on each side, or add motif to try a sketch here. Omit bars and loop."),
-                        "operations": .operations
+                        "operations": .operations, "arrangement": arrangement
                     ]) { old, _ in old }, readOnly: false),
             Command("import", "Import a MIDI or uncompressed MusicXML file into a new project.",
                     ["source", "file"], readOnly: false),

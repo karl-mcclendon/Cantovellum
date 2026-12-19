@@ -2,14 +2,10 @@
 
 ## Report a vulnerability
 
-This source preview tracks `main`. Include the affected commit, macOS
-version, impact and minimal steps to reproduce in your **private** report.
-
-On GitHub, use **Security and quality → Report a vulnerability** if
-[private reporting](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately)
-is enabled. If the option is missing, open an issue asking only for a
-private security contact. Keep technical details, files and proposed
-fixes out of public issues and pull requests.
+[Report a vulnerability privately on GitHub](https://github.com/karl-mcclendon/Cantovellum/security/advisories/new).
+Include the app version or commit, macOS version, impact and minimal steps
+to reproduce. Keep details, files and proposed fixes out of public issues
+and pull requests.
 
 ## Scores and plug-ins
 

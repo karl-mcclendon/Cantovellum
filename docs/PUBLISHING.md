@@ -26,14 +26,12 @@
 - [ ] Set `main` as the default branch. Enable Issues for bug reports and
   feature requests. Verify the forms and [contribution guide](../CONTRIBUTING.md).
   Enable Discussions only if someone will moderate them.
-- [ ] Enable [private vulnerability reporting][reports] as soon as the
-  repository is public. Check the [reporting instructions](../SECURITY.md)
-  and subscribe to security alerts.
-- [ ] If accepting tips, activate GitHub Sponsors or Ko-fi first. Add the
-  verified account handle under `github` or `ko_fi` in
-  [`.github/FUNDING.yml`][funding] on `main`. Verify the Sponsor button's
-  destination. Keep tips voluntary, with no commitments for support,
-  features or delivery dates.
+- [ ] Keep [private vulnerability reporting][reports] and
+  [release immutability][immutable] enabled. Check the
+  [reporting instructions](../SECURITY.md).
+- [ ] Verify that the website, app, README and [repository Sponsor
+  button][funding] open the one-time tip form with an editable amount.
+  Keep tips optional and independent of access to features.
 
 ## Project website
 
@@ -50,4 +48,5 @@ Keep local builds and renders out of the source release. Follow the
 
 [email]: https://docs.github.com/en/account-and-profile/how-tos/email-preferences/setting-your-commit-email-address
 [reports]: https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository
+[immutable]: https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/establish-provenance-and-integrity/prevent-release-changes
 [funding]: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/displaying-a-sponsor-button-in-your-repository

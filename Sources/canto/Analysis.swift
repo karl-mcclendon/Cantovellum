@@ -10,10 +10,13 @@ struct Selection {
         (lhs.start, lhs.pitch, lhs.id) < (rhs.start, rhs.pitch, rhs.id)
     }
 
-    static func barRange(_ text: String, in score: Score) throws -> Range<Int> {
+    static func barRange(_ text: String, in score: Score, field: String? = nil) throws -> Range<Int> {
         let bounds = text.split(separator: "-", omittingEmptySubsequences: false)
         guard (1...2).contains(bounds.count), let first = Int(bounds[0]), let last = Int(bounds[bounds.count - 1]),
               first >= 1, first <= last, last <= score.bars else {
+            if let field {
+                throw Failure("Use a bar or range within 1...\(score.bars) for \(field).", details: ["path": field])
+            }
             throw Failure("Use --bars A or --bars A-B within 1...\(score.bars)")
         }
         return (first - 1) * score.ticksPerBar ..< last * score.ticksPerBar

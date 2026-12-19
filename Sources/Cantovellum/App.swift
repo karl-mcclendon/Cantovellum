@@ -15,6 +15,7 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
     private let recent = NSMenu(title: "Open Recent")
     private var openedFromFinder = false
     private var allowedToClose = false
+    private var checkingForUpdates = false
 
     init(workspace: Workspace) {
         self.workspace = workspace
@@ -136,6 +137,17 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
         menu.scopeCommands(to: workspace)
     }
 
+    private func checkForUpdates() {
+        guard !checkingForUpdates, let window else { return }
+        let installed = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        checkingForUpdates = true
+        Task {
+            defer { checkingForUpdates = false }
+            let result = await UpdateCheck.fetch(installed: installed)
+            result.present(installed: installed, in: window)
+        }
+    }
+
     func makeMenu() -> (root: NSMenu, services: NSMenu, windows: NSMenu) {
         let w = workspace
         let canPresentSheet = { [weak self] in w.canPresentSheet && self?.window?.attachedSheet == nil }
@@ -145,6 +157,10 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
             let credits = NSAttributedString(string: "Leave a one-time tip on GitHub", attributes: [.link: Self.tipURL])
             NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
         }
+        app.command("Check for Updates…", enabled: { [weak self] in
+            self?.checkingForUpdates == false && canPresentSheet()
+        }) { [weak self] in self?.checkForUpdates() }
+            .label = { [weak self] in self?.checkingForUpdates == true ? "Checking for Updates…" : "Check for Updates…" }
         app.command("Support Cantovellum…") { NSWorkspace.shared.open(Self.tipURL) }
             .toolTip = "Leave a one-time tip on GitHub"
         app.addItem(.separator())

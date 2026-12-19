@@ -7,6 +7,17 @@ Include the app version or commit, macOS version, impact and minimal steps
 to reproduce. Keep details, files and proposed fixes out of public issues
 and pull requests.
 
+## Updates and tips
+
+**Cantovellum → Check for Updates…** reads the current version from
+[cantovellum.mcclendo.net](https://cantovellum.mcclendo.net/version.json).
+The app compares versions locally. It sends no scores, account identifiers
+or usage history. You choose whether to open the release on GitHub and
+install it yourself.
+
+The optional tip link opens GitHub Sponsors in your browser. Cantovellum
+never handles payment details or checks whether you have contributed.
+
 ## Scores and plug-ins
 
 Use only trusted scores, proposed edits and plug-ins when passing

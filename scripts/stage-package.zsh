@@ -36,9 +36,16 @@ fi
 install -m 644 Resources/Cantovellum.icns "$contents/Resources/Cantovellum.icns"
 plutil -insert CFBundleIconFile -string Cantovellum.icns "$contents/Info.plist"
 plutil -lint "$contents/Info.plist"
+bundle=Cantovellum_Orchestra.bundle
+if [[ -d "$bin/$bundle/Contents/Resources" ]]; then
+    cp -R "$bin/$bundle" "$stage/"
+else
+    mkdir -p "$stage/$bundle/Contents"
+    cp -R "$bin/$bundle" "$stage/$bundle/Contents/Resources"
+fi
+cp -R "$stage/$bundle" "$contents/Resources/"
 for folder in "$stage" "$contents/Resources"; do
     mkdir -p "$folder/Examples"
-    cp -R "$bin/Cantovellum_Orchestra.bundle" "$folder/"
     install -m 644 LICENSE LICENSING.md "$folder/"
     install -m 644 Examples/LICENSE.txt "$folder/Examples/"
 done

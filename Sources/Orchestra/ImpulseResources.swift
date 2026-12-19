@@ -4,14 +4,14 @@ private final class OrchestraBundleMarker {}
 
 extension Bundle {
     static let impulseResources: Bundle? = {
-        if let url = Bundle.main.url(forResource: "Cantovellum_Orchestra", withExtension: "bundle") {
+        let name = "Cantovellum_Orchestra"
+        if let url = Bundle.main.url(forResource: name, withExtension: "bundle") {
             return Bundle(url: url)
         }
-        #if SWIFT_PACKAGE
-        if Bundle(for: OrchestraBundleMarker.self).bundleURL.pathExtension == "xctest" {
-            return Bundle.module
-        }
-        #endif
-        return nil
+        let tests = Bundle(for: OrchestraBundleMarker.self)
+        guard tests.bundleURL.pathExtension == "xctest" else { return nil }
+        let url = tests.url(forResource: name, withExtension: "bundle") ??
+            tests.bundleURL.deletingLastPathComponent().appendingPathComponent(name + ".bundle")
+        return Bundle(url: url)
     }()
 }

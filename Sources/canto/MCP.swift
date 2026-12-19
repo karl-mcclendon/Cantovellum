@@ -37,7 +37,7 @@ enum MCP {
                 result = [
                     "protocolVersion": version,
                     "capabilities": ["tools": ["listChanged": false]],
-                    "serverInfo": ["name": "cantovellum", "version": "0.1.0"],
+                    "serverInfo": ["name": "cantovellum", "version": "0.1.1"],
                     "instructions": "Compose with the musician on the same editable Cantovellum score. " +
                         "Use the brief, piano sketches and timed directions for musical context. " +
                         "Use canto_active for the open project in this directory. Check ready before reusing reference (file, projectId, revision). " +

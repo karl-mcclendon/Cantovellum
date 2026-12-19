@@ -4,7 +4,7 @@ export SWIFTPM_MODULECACHE_OVERRIDE = $(CLANG_MODULE_CACHE_PATH)
 FLAGS = --build-system swiftbuild --cache-path .build/cache --config-path .build/config --security-path .build/security --manifest-cache local
 BIN = "$$(swift build $(FLAGS) -c $(CONFIG) --show-bin-path)"
 
-.PHONY: build debug release test smoke check ci package run source-archive signed-archive notarize notarized-zip draft-preview publish-preview
+.PHONY: build debug release test smoke check ci package run source-archive set-version signed-archive notarize notarized-zip draft-preview publish-preview
 
 build:
 	swift build $(FLAGS) -c $(CONFIG)
@@ -40,6 +40,9 @@ run: package
 source-archive:
 	./scripts/source-archive.zsh
 	./scripts/source-archive-smoke.zsh
+
+set-version:
+	./scripts/set-version.zsh
 
 signed-archive notarize notarized-zip draft-preview publish-preview:
 	./scripts/distribute.zsh $@

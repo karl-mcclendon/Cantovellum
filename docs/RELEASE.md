@@ -63,8 +63,10 @@ GitHub Pages and CI need no signing credentials. The release commands
 use Xcode's account session and require no app-specific password or
 App Store Connect API key.
 
-Set the version and build in `Resources/Info.plist`. Review the commit,
-run `make ci` and start with a clean checkout. If more than one Developer
+Run `make set-version VERSION=0.1.1 BUILD=2` with the next version and
+build to update the app and MCP server together. Add the release notes,
+review and commit the changes, then run `make ci` on a clean checkout.
+If more than one Developer
 ID Application identity is installed, set `DEVELOPER_ID` to the full
 certificate name shown by `security find-identity -v -p codesigning`.
 

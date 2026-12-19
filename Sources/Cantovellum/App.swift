@@ -6,6 +6,7 @@ import SwiftUI
 @main
 @MainActor
 final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
+    static let tipURL = URL(string: "https://github.com/sponsors/karl-mcclendon?frequency=one-time&amount=20")!
     private let workspace: Workspace
     private var window: EditorWindow?
     private var fileMonitor: AnyCancellable?
@@ -140,12 +141,12 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
         let canPresentSheet = { [weak self] in w.canPresentSheet && self?.window?.attachedSheet == nil }
         let root = NSMenu()
         let app = root.section("Cantovellum")
-        app.standard("About Cantovellum", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
-        app.command("Support Cantovellum…") {
-            if let url = URL(string: "https://github.com/sponsors/karl-mcclendon") {
-                NSWorkspace.shared.open(url)
-            }
+        app.command("About Cantovellum") {
+            let credits = NSAttributedString(string: "Leave a one-time tip on GitHub", attributes: [.link: Self.tipURL])
+            NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
         }
+        app.command("Support Cantovellum…") { NSWorkspace.shared.open(Self.tipURL) }
+            .toolTip = "Leave a one-time tip on GitHub"
         app.addItem(.separator())
         app.command("Instrument Setup…", enabled: canPresentSheet) { w.configureInstruments() }
         if let command = Bundle.main.url(forAuxiliaryExecutable: "canto") {

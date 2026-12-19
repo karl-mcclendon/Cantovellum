@@ -156,9 +156,10 @@ The maintainer sets the roadmap and accepts code contributions selectively.
 Please [discuss proposed code changes](CONTRIBUTING.md#propose-a-change)
 before starting work.
 
-You can [sponsor development](https://github.com/sponsors/karl-mcclendon)
-or choose **Cantovellum → Support Cantovellum…** in the app. All features
-are available without payment.
+Every feature is free. To support development, [leave a one-time tip on
+GitHub](https://github.com/sponsors/karl-mcclendon?frequency=one-time&amount=20)
+or choose **Cantovellum → Support Cantovellum…**. The suggested amount
+is $20. You can change it before paying.
 
 AI agents assisted with development and the example scores.
 [Apache-2.0](LICENSE) covers the software and documentation.

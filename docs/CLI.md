@@ -657,20 +657,35 @@ previews and saved edits return top-level `id` and `revision` fields.
    committed edit returns all operation results. Add `--full` to include the
    saved score.
 
-The app can display drafts from `edit --dry-run` and proposed `analyze` calls
-without changing the saved score. Work against the open file and preview
-each section as it takes shape. The strip matches the file path, project
-ID and revision, so a temporary copy will not update the original window.
-For longer work between proposals, use
-`canto progress FILE --project-id ID --revision N --message "Voicing bars 9–16"`.
-Send one line of up to 160 characters. Use `--done` in place of `--message`
-to clear the update. In MCP, pass the same reference fields to
-`canto_progress` with either `message` or `done: true`. Check `delivered` to
-confirm that the open project received the update. Use the new revision after
-each save. While rendering, the app shows progress through the audio frames.
-The draft is temporary and clears on local edits, reload or inactivity.
-If the app reports unsaved changes or an open plug-in editor, resolve them
-before saving from the CLI or MCP.
+### Keep work visible in the editor
+
+At the start of multi-step work and between drafts, send a short update.
+
+```zsh
+canto progress FILE --project-id ID --revision N --message "Voicing bars 9–16"
+```
+
+Check `delivered` even when `ok` is true. If delivery fails, recheck
+`canto active`, the file path, project ID and revision. A sandbox can allow
+file reads while blocking access to the running app. MCP also requires
+the file to be directly inside its root. Report any persistent delivery
+failure to the composer. Clear the message with `--done`. In MCP, use
+`canto_progress` with a one-line `message` of up to 160 characters or
+`done: true`.
+
+Preview each sketch or section on the open file as it takes shape.
+`edit --dry-run` and `analyze` with proposed edits show notes in the
+**Agent draft** strip. A temporary copy cannot update that window. Local
+edits, reloads and inactivity clear the draft.
+
+The composer can audition a new sketch in **Sketchbook** after it is saved.
+When adding independent sketches, save each verified sketch before starting
+the next. Refresh `canto active` after each save and use the new revision.
+Reconcile unsaved changes or an open plug-in editor before saving again.
+For preview-only work or a requested single save, preview the accumulated
+changes as each sketch is ready.
+
+### Read the results
 
 | Command | JSON path |
 | --- | --- |

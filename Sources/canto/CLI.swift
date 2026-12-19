@@ -6,8 +6,10 @@ struct CLI {
     static let help = """
     canto · Compose music with AI agents in Cantovellum
 
-    Start with canto active for the open score and selection. Preview changes
-    with edit --dry-run and hear both versions with compare before saving.
+    Start with canto active for the open score and selection. Send updates
+    with canto progress and check delivered. Preview each sketch or section
+    on the open file with edit --dry-run. Use compare to hear both versions.
+    When adding independent sketches, save each as soon as it is ready.
 
     Usage
       canto help COMMAND | OPERATION | guide
@@ -61,9 +63,14 @@ struct CLI {
     static let guide = """
     Composing together
       The composer and agent share one .canto score. Start from the saved
-      selection, brief or sketch. Preview changes in the open editor with
-      edit --dry-run. Use compare to hear the proposal in context. Save with
-      edit against the same project ID and revision, then read the next revision.
+      selection, brief or sketch. Preview each sketch or section as you work
+      with edit --dry-run on the open file. Temporary copies cannot update
+      the composer's window. Use compare to hear the proposal in context.
+      A new sketch appears in the draft strip during preview. Save it to
+      make it playable in the Sketchbook.
+      When adding independent sketches, save each verified sketch before
+      starting the next. Refresh canto active after each save. Honor requests
+      for previews only or a single transaction.
 
     Files
       Use canto active to find the open document. Check ready before using its
@@ -176,10 +183,10 @@ struct CLI {
       canto analyze FILE --revision N --input edits.json before saving. Add
       --playback for performed timing and patch details. Use --bars or --track
       to inspect the proposed music, including new tracks.
-      Preview sections on the open file as you work. To update the composer
-      at the start and between proposals, send a short milestone with
-      canto progress FILE --revision N --message "Shaping the brass entrance".
-      Clear it with --done. These messages leave the project unchanged.
+      At the start of multi-step work and between drafts, run
+      canto progress FILE --project-id ID --revision N --message "Shaping the brass entrance".
+      Check delivered. If false, recheck canto active and access to the app.
+      Report persistent delivery failures. Clear the message with --done.
       For shared projects, pass --project-id and --revision using id and revision
       from the same read. This detects file replacement at the same revision.
       On conflict, read again and reconcile before retrying. Use stable IDs

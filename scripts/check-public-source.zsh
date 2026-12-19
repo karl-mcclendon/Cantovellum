@@ -13,7 +13,7 @@ scores=(Examples/{Brookwake,Undertow,Waterside}.canto 'Examples/Lamps in the Bra
 typeset -aU files=(
     .github/ISSUE_TEMPLATE/{bug_report,feature_request}.yml .github/pull_request_template.md
     .github/workflows/ci.yml .github/FUNDING.yml(N) .gitignore
-    CONTRIBUTING.md LICENSE LICENSING.md Makefile Package.swift README.md SECURITY.md
+    AGENTS.md CONTRIBUTING.md LICENSE LICENSING.md Makefile Package.swift README.md SECURITY.md
     Examples/LICENSE.txt Examples/README.md $scores
     Sources/Orchestra/Impulses/{chamber,stage,symphonic,hall,grand}.wav
     Sources/Orchestra/Impulses/NOTICE.txt scripts/prepare-impulses.py

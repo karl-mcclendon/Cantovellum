@@ -271,7 +271,7 @@ enum Canto {
             Command("active", "Find the open Cantovellum project. Check ready before reusing reference (file, projectId and revision). " +
                     "Unsaved changes make ready false. MCP reveals only projects directly inside its root."),
             Command("progress", "Show a short milestone in the matching open project without editing it. " +
-                    "Supply message or done=true to clear progress. Use the current revision.",
+                    "Send message with the current revision at the start of multi-step work and between drafts. Verify delivered is true. Use done=true to clear.",
                     ["file"], required: ["revision": revision],
                     options: ["projectId": .text("Expected project ID"), "message": .text("One line, up to 160 characters"), "done": .bool],
                     oneOf: ["message", "done"], readOnly: false),
@@ -329,7 +329,8 @@ enum Canto {
                         "order": .choice(["ab", "ba"]), "unmatched": .bool
                     ]) { old, _ in old }, oneOf: ["operations", "arrangement"], readOnly: false),
             Command("edit", "Apply an ordered transaction at the read revision. Pass projectId from read to detect replacement. " +
-                    "dryRun returns preview without saving. Inspect warnings for patch range issues. Set full for a complete proposed preview or saved score. " +
+                    "Use dryRun to preview each sketch or section on the open file without saving. When adding independent sketches, save each as it is ready. " +
+                    "Inspect warnings for patch range issues. Set full for a complete proposed preview or saved score. " +
                     "Use notes.set to change a selection, motif.capture to save it as a sketch, and motif.place to insert a variation. " +
                     "Use the first note of a tie and a shared technique for simultaneous attacks. Check warnings after a sound change. " +
                     "480 ticks per quarter. Positions accept ticks or bar:beat:tick with one-based bars and beats.",

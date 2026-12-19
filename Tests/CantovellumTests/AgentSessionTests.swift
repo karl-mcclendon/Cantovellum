@@ -161,6 +161,45 @@ final class AgentSessionTests: XCTestCase {
     }
 
     @MainActor
+    func testEachSketchReachesTheDraftStripThenTheSketchbook() async throws {
+        let session = UUID().uuidString
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(session, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let workspace = Workspace(score: .empty())
+        try workspace.persist(to: root.appendingPathComponent("Sketches.canto"))
+        workspace.panel = .sketchbook
+        let listener = try XCTUnwrap(AgentListener(name: AgentSession.name(for: session)) { request in
+            workspace.handleAgentRequest(request)
+        })
+        defer { withExtendedLifetime(listener) {} }
+
+        for (index, name) in ["Call", "Answer"].enumerated() {
+            let active = try await mcp(session, root: root, tool: "canto_active")
+            var edit = try XCTUnwrap(active["reference"] as? Object)
+            XCTAssertEqual(edit["revision"] as? Int, index + 1)
+            let pitch = 64 + index
+            edit["operations"] = [["op": "motif.define", "id": name, "name": name,
+                                   "notes": [["pitch": pitch, "start": 0]]]] as [Object]
+            edit["dryRun"] = true
+            let preview = try await mcp(session, root: root, tool: "canto_edit", arguments: edit)
+            XCTAssertEqual(preview["ok"] as? Bool, true)
+            let draft = try XCTUnwrap(workspace.agentActivity?.draft)
+            XCTAssertEqual(draft.lanes.map(\.name), [name])
+            XCTAssertEqual(draft.lanes.first?.marks.first?.pitch, pitch)
+            XCTAssertEqual(workspace.score.motifs.count, index)
+
+            edit["dryRun"] = nil
+            let saved = try await mcp(session, root: root, tool: "canto_edit", arguments: edit)
+            XCTAssertEqual(saved["revision"] as? Int, index + 2)
+            workspace.checkForChanges()
+            XCTAssertEqual(workspace.score.motifs.count, index + 1)
+            workspace.openSketch(name)
+            XCTAssertEqual(workspace.pianoEditor?.score.tracks.first?.notes.first?.pitch, pitch)
+        }
+    }
+
+    @MainActor
     func testDraftLifecycleAndLaneBounds() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".canto")
         defer { try? FileManager.default.removeItem(at: url) }

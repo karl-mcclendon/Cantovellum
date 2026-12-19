@@ -52,11 +52,13 @@ enum MCP {
                         (supportsAudio ? "Omit output for inline WAV. " : "Supply a new WAV output file with this protocol. ") +
                         "Use builtin for scores with Audio Units or listen to an existing full-mix source WAV. " +
                         "Call canto_schema with command operations for the index, an op name for fields and an example, or markings for notation. " +
-                        "For longer work, send canto_progress with message at the start and at musical milestones, then done=true to clear. " +
-                        "Preview each section on the open file as you go so the composer sees draft notes and curves before the final save. " +
+                        "For multi-step work, send canto_progress at the start and between drafts. Check delivered. " +
+                        "If false, recheck canto_active and the server root. Report persistent delivery failures. Use done=true to clear the message. " +
+                        "Preview each sketch or section as it takes shape on the open file. Temporary copies cannot update the draft strip. " +
                         "Check proposed operations with canto_analyze using the current revision. Inspect warnings and editWarnings. Set playback for technique IDs. " +
                         "Preview with canto_edit dryRun or canto_render with operations. Save with canto_edit using the same projectId, revision and operations. " +
-                        "On conflict read again and reconcile. " +
+                        "When adding independent sketches, save each verified sketch before starting the next so the composer can audition it. " +
+                        "Honor preview-only or single-transaction requests. Refresh canto_active after each save. On conflict read again and reconcile. " +
                         (sharedSounds ? "The sound library is shared with the Mac app and CLI. Saved sounds are reusable there. " +
                             "Changing a default affects future parts across projects." :
                             "The sound library is isolated to this server's root directory.")

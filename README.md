@@ -7,8 +7,9 @@ phrase by hand, then ask for a variation that keeps your changes.
 
 [*Waterside*](Examples/README.md) started with eight notes entered by hand.
 An agent arranged them for clarinet, violin, viola and cello. The clarinet
-plays the theme in bar 1. The violin answers in bar 3. Try a different
-entrance with your agent.
+plays the theme in bar 1. The violin answers in bar 3.
+[Listen to both entrances](https://cantovellum.mcclendo.net/#listen)
+or try changing the timing with your agent.
 
 > What if the violin waited until beat three to answer the clarinet?
 > Keep the last four notes of bar 3 where they are. Let me hear bars
@@ -39,6 +40,10 @@ Use **Save As** to keep work outside the temporary folder.
 Use your own agent alongside the Mac app. It reads and edits your saved
 `.canto` file through the local Model Context Protocol (MCP) server or
 the `canto` CLI.
+
+If you installed a prebuilt app, choose **Cantovellum → Copy Agent
+Command Path** to get the path to its bundled `canto` executable.
+Use a folder of working copies for your agent.
 
 **For MCP**, add a stdio server to your client. Use the printed
 `Command` path as the executable and the `Folder` path in these arguments.
@@ -132,13 +137,25 @@ LAME encoder.
 
 ## Contributing and licensing
 
-AI agents assisted with development and the example scores.
-See [Contributing](CONTRIBUTING.md) for local checks. Maintainers can
-review the [source publication checklist](docs/PUBLISHING.md) and
-[release guide](docs/RELEASE.md).
+Cantovellum is an independently maintained open-source project.
+Use [GitHub Issues](https://github.com/karl-mcclendon/Cantovellum/issues)
+to report bugs, request features or share how Cantovellum works with
+your agent, plug-ins and MIDI devices.
 
+The maintainer sets the roadmap and accepts code contributions selectively.
+Please [discuss proposed code changes](CONTRIBUTING.md#propose-a-change)
+before starting work.
+
+You can [sponsor development](https://github.com/sponsors/karl-mcclendon)
+or choose **Cantovellum → Support Cantovellum…** in the app. All features
+are available without payment.
+
+AI agents assisted with development and the example scores.
 [Apache-2.0](LICENSE) covers the software and documentation.
 The [bundled room responses](Sources/Orchestra/Impulses/NOTICE.txt) use CC BY 4.0.
 [CC0-1.0](Examples/LICENSE.txt) covers the example compositions and the
 music in the built-in demo. Third-party instruments, samples and separate
 recordings fall outside those grants. See [Licensing](LICENSING.md).
+
+For publishing, see the [source publication checklist](docs/PUBLISHING.md)
+and [release guide](docs/RELEASE.md).

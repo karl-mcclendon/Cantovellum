@@ -35,6 +35,14 @@
   destination. Keep tips voluntary, with no commitments for support,
   features or delivery dates.
 
+## Project website
+
+[GitHub Pages](https://cantovellum.mcclendo.net/) serves the root of the
+independent `gh-pages` branch. Use a separate worktree for website changes.
+Publish only the reviewed static files. Keep the verification TXT record
+and HTTPS enforcement enabled. Before disabling Pages or changing hosts,
+remove the `cantovellum` CNAME at the DNS provider to avoid a dangling record.
+
 ## Binary distribution
 
 Keep local builds and renders out of the source release. Follow the

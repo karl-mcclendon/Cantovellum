@@ -7,7 +7,7 @@ uses the working tree, so review the source list before packaging.
 Use macOS 27 or later with Xcode 27, Make and `jq`. The hosted
 [macOS checks](../.github/workflows/ci.yml) use a read-only token and run
 `make ci` on Xcode 27 without Developer ID credentials or artifact uploads.
-CI verifies ad hoc signed debug packages, the unsigned release payload and
+CI verifies local packages, the bundled agent tool in the release app and
 the source archive. Use `make source-archive` to repeat only the archive checks.
 
 ```zsh
@@ -55,49 +55,36 @@ rebuilding to run the new executable.
 `make package CONFIG=debug` uses a separate app identifier. Local
 signatures do not establish publisher identity or provide notarization.
 
-## Optional Developer ID distribution
+## Developer ID distribution
 
-Use a clean checkout and a fresh release build. Set the app version, build
-number and publisher-controlled bundle identifier before packaging.
-Verify any corresponding changes in the package checks. Confirm rights to
-redistribute every included asset. Prepare a dedicated disk image folder
-containing only the app, CLI, `Cantovellum_Orchestra.bundle` and three
-license files.
+Use a Mac signed in to Xcode with the release team's Apple Account.
+Keep the Developer ID Application private key in the login Keychain.
+GitHub Pages and CI need no signing credentials. The release commands
+use Xcode's account session and require no app-specific password or
+App Store Connect API key.
 
-Sign both executables with a Developer ID Application certificate, a secure
-timestamp and the hardened runtime. The app signature covers its enclosed
-executable. Use a signing identity configured on your own Mac. From the
-dedicated folder, with `DEVELOPER_ID` set to the certificate name, run
+Set the version and build in `Resources/Info.plist`. Review the commit,
+run `make ci` and start with a clean checkout. If more than one Developer
+ID Application identity is installed, set `DEVELOPER_ID` to the full
+certificate name shown by `security find-identity -v -p codesigning`.
 
-```zsh
-codesign --force --sign "$DEVELOPER_ID" --timestamp --options runtime canto
-codesign --force --sign "$DEVELOPER_ID" --timestamp --options runtime Cantovellum.app
-codesign --verify --strict --verbose=2 canto
-codesign --verify --strict --verbose=2 Cantovellum.app
-```
+1. Run `make signed-archive`. This builds a fresh copy of the commit,
+   signs the embedded CLI and the app with the hardened runtime and Apple
+   timestamps, verifies both signatures and renders an excerpt. The
+   resulting Xcode archive in `dist/` stays on the Mac.
+2. Test the signed app in `Products/Applications` inside the archive.
+   Check playback and export with the intended Audio Units. Confirm
+   **Cantovellum → Copy Agent Command Path** identifies the embedded
+   `Contents/MacOS/canto` executable. Review the archive contents.
+3. Run `make notarize` to submit the signed app to Apple through Xcode
+   for [notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution).
+   This step sends a copy to Apple. It does not publish a release.
+4. Once Apple accepts the submission, run `make notarized-zip` on the
+   same revision. Xcode exports the app with its ticket. The script
+   verifies the signatures, ticket and Gatekeeper assessment before
+   creating a ZIP and SHA-256 checksum in `dist/`. If Apple is still
+   processing the app, retry the export without submitting again.
 
-Test the signed app and CLI with the intended Audio Units. Hardened runtime
-library validation can affect third-party plug-ins. Follow Apple's
-[packaging guide](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution)
-to create and sign a read-only disk image.
-
-Submitting the disk image sends it to Apple. Only a release maintainer
-with an existing Keychain profile should perform this step. From the
-folder containing the signed image, run
-
-```zsh
-xcrun notarytool submit Cantovellum.dmg --keychain-profile "$NOTARY_PROFILE" --wait
-```
-
-Require an `Accepted` result and review the submission log. Then attach
-and verify the ticket.
-
-```zsh
-xcrun stapler staple Cantovellum.dmg
-xcrun stapler validate Cantovellum.dmg
-spctl --assess --type open --context context:primary-signature -vv Cantovellum.dmg
-shasum -a 256 Cantovellum.dmg > Cantovellum.dmg.sha256
-```
-
-Test a downloaded copy on a clean Mac before announcing a binary release.
-See Apple's [notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow).
+Test the downloaded ZIP on a clean Mac before announcing a release.
+Distribute only the verified ZIP and its checksum. Keep the Xcode
+archive and distribution logs local.

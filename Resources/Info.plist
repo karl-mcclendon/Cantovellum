@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key>
-    <string>local.cantovellum.studio</string>
+    <string>net.mcclendo.cantovellum</string>
     <key>CFBundleName</key>
     <string>Cantovellum</string>
     <key>CFBundleDisplayName</key>
@@ -37,7 +37,7 @@
             <string>Owner</string>
             <key>LSItemContentTypes</key>
             <array>
-                <string>local.cantovellum.score</string>
+                <string>net.mcclendo.cantovellum.score</string>
             </array>
         </dict>
     </array>
@@ -45,7 +45,7 @@
     <array>
         <dict>
             <key>UTTypeIdentifier</key>
-            <string>local.cantovellum.score</string>
+            <string>net.mcclendo.cantovellum.score</string>
             <key>UTTypeDescription</key>
             <string>Cantovellum Score</string>
             <key>UTTypeConformsTo</key>

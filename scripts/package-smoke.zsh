@@ -16,26 +16,31 @@ cd "$work"
 function verify_payload {
     local folder=$1 expected=$2 file binary
     local contents=$folder/Cantovellum.app/Contents
-    local plist=$contents/Info.plist
+    local plist=$contents/Info.plist cli=$folder/canto resources=$folder
+    if [[ $expected == net.mcclendo.cantovellum ]]; then
+        cli=$contents/MacOS/canto
+        resources=$contents/Resources
+        [[ $(ls -A "$folder") == Cantovellum.app ]]
+    fi
     local minimum
     minimum=$(plutil -extract LSMinimumSystemVersion raw "$plist")
     [[ $minimum == 27.0 ]] || { print -u2 "Expected a macOS 27.0 minimum in $plist"; exit 1; }
     [[ $(plutil -extract CFBundleIdentifier raw "$plist") == "$expected" ]]
-    [[ $(plutil -extract CFBundleDocumentTypes.0.LSItemContentTypes.0 raw "$plist") == local.cantovellum.score ]]
-    [[ $(plutil -extract UTExportedTypeDeclarations.0.UTTypeIdentifier raw "$plist") == local.cantovellum.score ]]
+    [[ $(plutil -extract CFBundleDocumentTypes.0.LSItemContentTypes.0 raw "$plist") == net.mcclendo.cantovellum.score ]]
+    [[ $(plutil -extract UTExportedTypeDeclarations.0.UTTypeIdentifier raw "$plist") == net.mcclendo.cantovellum.score ]]
     [[ $(/usr/libexec/PlistBuddy -c 'Print :UTExportedTypeDeclarations:0:UTTypeTagSpecification:public.filename-extension:0' "$plist") == canto ]]
     [[ $(plutil -extract CFBundleIconFile raw "$plist") == Cantovellum.icns ]]
     cmp Resources/Cantovellum.icns "$contents/Resources/Cantovellum.icns"
     for file in LICENSE LICENSING.md Examples/LICENSE.txt; do
-        cmp "$file" "$folder/$file"
+        cmp "$file" "$resources/$file"
         cmp "$file" "$contents/Resources/$file"
     done
     for file in {chamber,stage,symphonic,hall,grand}.wav NOTICE.txt; do
         [[ -s "$impulses/$file" ]]
-        cmp "$impulses/$file" "$folder/Cantovellum_Orchestra.bundle/Contents/Resources/Impulses/$file"
+        cmp "$impulses/$file" "$resources/Cantovellum_Orchestra.bundle/Contents/Resources/Impulses/$file"
         cmp "$impulses/$file" "$contents/Resources/Cantovellum_Orchestra.bundle/Contents/Resources/Impulses/$file"
     done
-    for binary in "$folder/canto" "$contents/MacOS/Cantovellum"; do
+    for binary in "$cli" "$contents/MacOS/Cantovellum"; do
         [[ $(xcrun vtool -show-build "$binary" | awk '$1 == "minos" {print $2}') == "$minimum" ]] ||
             { print -u2 "Expected a macOS $minimum minimum in $binary"; exit 1; }
         nm -a "$binary" > symbols
@@ -58,6 +63,17 @@ if [[ ${2:-} == --unsigned ]]; then
     mkdir check
     ./scripts/stage-package.zsh "$bin" release check
     verify_payload check local.cantovellum.studio
+    mkdir delivery
+    ./scripts/stage-package.zsh "$bin" distribution delivery
+    verify_payload delivery net.mcclendo.cantovellum
+    app=delivery/Cantovellum.app
+    cli=$app/Contents/MacOS/canto
+    codesign --sign - --options runtime --timestamp=none "$cli"
+    codesign --sign - --options runtime --timestamp=none "$app"
+    codesign --verify --strict --deep "$app"
+    export CANTOVELLUM_SOUND_LIBRARY="$work/sounds.json"
+    "$cli" demo delivery.canto >/dev/null
+    "$cli" render delivery.canto delivery.wav --builtin --bars 1 --bus wet | jq -e '.samplePeak > 0' >/dev/null
     print "Unsigned release payload checks passed"
     exit 0
 fi

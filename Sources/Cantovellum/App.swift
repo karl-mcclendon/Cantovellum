@@ -141,8 +141,19 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
         let root = NSMenu()
         let app = root.section("Cantovellum")
         app.standard("About Cantovellum", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
+        app.command("Support Cantovellum…") {
+            if let url = URL(string: "https://github.com/sponsors/karl-mcclendon") {
+                NSWorkspace.shared.open(url)
+            }
+        }
         app.addItem(.separator())
         app.command("Instrument Setup…", enabled: canPresentSheet) { w.configureInstruments() }
+        if let command = Bundle.main.url(forAuxiliaryExecutable: "canto") {
+            app.command("Copy Agent Command Path") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(command.path, forType: .string)
+            }
+        }
         app.addItem(.separator())
         let services = app.section("Services")
         app.addItem(.separator())

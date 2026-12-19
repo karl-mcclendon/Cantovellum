@@ -107,7 +107,7 @@ struct MixerView: View {
                         .frame(width: layout.partsWidth)
                         .scrollTargetBehavior(.viewAligned)
                         .scrollPosition(id: $firstID, anchor: .leading)
-                        .scrollIndicators(.hidden)
+                        .scrollIndicators(.never, axes: .horizontal)
                         .id(layout.partWidth)
                     }
                     if let auxIndex {

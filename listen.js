@@ -8,7 +8,10 @@ let clip = document.querySelector('#original')
 function update() {
   const playing = !clip.paused
   play.classList.toggle('playing', playing)
-  play.setAttribute('aria-label', playing ? 'Pause Waterside' : 'Play Waterside')
+  const version = clip.id === 'original'
+    ? 'the original version of Waterside'
+    : 'Waterside with the violin answering two beats later'
+  play.setAttribute('aria-label', `${playing ? 'Pause' : 'Play'} ${version}`)
   progress.value = clip.ended ? progress.max : clip.currentTime
   clock.textContent = `0:0${Math.floor(progress.value)} / 0:07`
 }

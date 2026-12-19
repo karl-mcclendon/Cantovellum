@@ -5,6 +5,15 @@ You and your AI agent compose in the same editable score. Start with
 a brief or a few notes. Audition the agent’s arrangement, rewrite a
 phrase by hand, then ask for a variation that keeps your changes.
 
+**[Download for Mac](https://github.com/karl-mcclendon/Cantovellum/releases/download/v0.1.0/Cantovellum-0.1.0-1-arm64-163612ae186f.zip)**
+· [v0.1.0 preview and checksum](https://github.com/karl-mcclendon/Cantovellum/releases/tag/v0.1.0)
+· [Build from source](#build-and-open)
+
+The signed and notarized preview runs on Apple silicon with macOS 27 or
+later. Unzip it, drag Cantovellum to Applications and press **Space** in
+the app to hear the demo. Save with **⌘S**. There is no autosave.
+The app includes the [agent tools](#connect-your-agent).
+
 [*Waterside*](Examples/README.md) started with eight notes entered by hand.
 An agent arranged them for clarinet, violin, viola and cello. The clarinet
 plays the theme in bar 1. The violin answers in bar 3.
@@ -19,8 +28,8 @@ or try changing the timing with your agent.
 
 ## Build and open
 
-This experimental open-source release requires macOS 27 or later,
-Xcode 27 (Swift 6.4) and Make. From the repository root, build the app
+Building from source requires macOS 27 or later, Xcode 27 (Swift 6.4)
+and Make. From the repository root, build the app
 and open a working copy of *Waterside* in a temporary folder.
 
 ```zsh
@@ -45,8 +54,9 @@ If you installed a prebuilt app, choose **Cantovellum → Copy Agent
 Command Path** to get the path to its bundled `canto` executable.
 Use a folder of working copies for your agent.
 
-**For MCP**, add a stdio server to your client. Use the printed
-`Command` path as the executable and the `Folder` path in these arguments.
+**For MCP**, add a stdio server to your client. Use the copied command
+path or the printed `Command` as the executable. Replace the root path
+below with your scores folder.
 
 ```json
 ["mcp", "--root", "/absolute/path/to/scores", "--isolated-sounds"]
@@ -57,7 +67,7 @@ its sound library there. **Without `--isolated-sounds`, the client can
 modify your shared sound library and instrument defaults.** See
 [MCP setup](docs/CLI.md#mcp-over-stdio) and [access and audio sharing](SECURITY.md#mcp-access).
 
-**For an agent with shell access**, give it the printed executable path
+**For an agent with shell access**, give it the path to `canto`
 and ask it to run `canto active` to find your score and selection.
 
 ## Work with an agent
@@ -111,7 +121,7 @@ LAME encoder.
 
 ## Compatibility and limits
 
-- Run the locally signed app and CLI from `dist/`. Keep
+- For source builds, run the locally signed app and CLI from `dist/`. Keep
   `Cantovellum_Orchestra.bundle` beside the CLI. The package has no
   external Swift dependencies.
 - Keep the `.canto` master. Saving new notation, sounds, sketches or

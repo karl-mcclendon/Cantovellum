@@ -1,21 +1,21 @@
-function check_release_branch {
-    local directory=$1 branch=$2 expected=$3
-    [[ $(git -C "$directory" branch --show-current) == "$branch" &&
-       -z $(git -C "$directory" status --porcelain) &&
-       $(git -C "$directory" rev-parse HEAD) == "$expected" &&
-       $(git -C "$directory" rev-parse "origin/$branch") == "$expected" ]] ||
-        fail "Sync and clean the $branch checkout before publishing."
+function check_release_main {
+    git fetch origin main
+    [[ $(git -C "$main" branch --show-current) == main &&
+       -z $(git -C "$main" status --porcelain) &&
+       $(git -C "$main" rev-parse HEAD) == "$revision" &&
+       $(git -C "$main" rev-parse origin/main) == "$revision" ]] ||
+        fail "Sync and clean the main checkout before publishing."
 }
 
 function wait_for_release_check {
-    local workflow=$1 event=$2 branch=$3 run attempt
+    local workflow=$1 event=$2 branch=$3 commit=${4:-$revision} run attempt
     for attempt in {1..20}; do
-        run=$(gh run list --repo "$repo" --workflow "$workflow" --commit "$revision" \
+        run=$(gh run list --repo "$repo" --workflow "$workflow" --commit "$commit" \
             --event "$event" --branch "$branch" --limit 1 --json databaseId --jq '.[0].databaseId // empty')
         [[ -z $run ]] || break
         sleep 5
     done
-    [[ $run == <-> ]] || fail "No $workflow run found for $revision."
+    [[ $run == <-> ]] || fail "No $workflow run found for $commit."
     gh run watch "$run" --repo "$repo" --exit-status --interval 15
 }
 
@@ -35,21 +35,16 @@ function verify_release_assets {
 
 function publish_preview {
     local repo=karl-mcclendon/Cantovellum tag="v$version" zip="$name.zip"
-    local main pages pagesRevision digest checksum file existing notes remote
+    local main digest checksum file existing notes remote
     main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
-    pages=${PAGES_DIR:-$main/.build/gh-pages}
     remote=$(git remote get-url --push origin)
-    [[ $remote == "https://github.com/$repo.git" || $remote == "git@github.com:$repo.git" ]] ||
+    [[ ( $remote == "https://github.com/$repo.git" || $remote == "git@github.com:$repo.git" ) &&
+       $(git -C "$main" remote get-url --push origin) == "$remote" ]] ||
         fail "Check the Cantovellum origin."
-    [[ $(git -C "$pages" remote get-url --push origin) == "$remote" &&
-       $(git -C "$main" rev-parse HEAD) == "$revision" ]] || fail "Check the release worktrees."
-    git fetch origin main gh-pages
-    pagesRevision=$(git -C "$pages" rev-parse HEAD)
-    check_release_branch "$main" main "$revision"
-    check_release_branch "$pages" gh-pages "$pagesRevision"
+    check_release_main
     gh api "repos/$repo/immutable-releases" | jq -e '.enabled==true' >/dev/null ||
         fail "Enable immutable releases before publishing."
-    cp "$pages/index.html" "$pages/version.json" "$main/README.md" "$work/"
+    cp "$main/website/index.html" "$main/website/version.json" "$main/README.md" "$work/"
     ./scripts/release-links.zsh "$work" "$version" "$build" "${revision[1,12]}"
     wait_for_release_check ci.yml push main
 
@@ -76,9 +71,7 @@ function publish_preview {
             print "Verified draft $tag. Review it before running make publish-preview."
             return 0
         fi
-        git fetch origin main gh-pages
-        check_release_branch "$main" main "$revision"
-        check_release_branch "$pages" gh-pages "$pagesRevision"
+        check_release_main
         gh release edit "$tag" --repo "$repo" --draft=false --prerelease --latest=false --target "$revision"
     fi
     [[ $1 == publish-preview ]] || fail "$tag was already published."
@@ -90,19 +83,13 @@ function publish_preview {
             "https://github.com/$repo/releases/download/$tag/$file" -o "$work/$file"
         cmp "dist/$file" "$work/$file"
     done
-    git fetch origin main gh-pages
-    check_release_branch "$pages" gh-pages "$pagesRevision"
-    check_release_branch "$main" main "$revision"
-    if ! cmp -s "$pages/version.json" "$work/version.json" || ! cmp -s "$pages/index.html" "$work/index.html"; then
-        cp "$work/index.html" "$work/version.json" "$pages/"
-        git -C "$pages" commit -m "docs: offer the verified $tag Mac preview" -- index.html version.json
-        git -C "$pages" push origin gh-pages
-    fi
-    check_release_branch "$main" main "$revision"
+    check_release_main
+    cp "$work/index.html" "$work/version.json" "$main/website/"
     cp "$work/README.md" "$main/README.md"
-    if ! git -C "$main" diff --quiet -- README.md; then
-        git -C "$main" commit -m "docs: link the $tag Mac preview" -- README.md
+    if ! git -C "$main" diff --quiet -- README.md website/index.html website/version.json; then
+        git -C "$main" commit -m "docs: link the verified $tag Mac preview" -- README.md website/index.html website/version.json
         git -C "$main" push origin main
+        wait_for_release_check pages.yml push main "$(git -C "$main" rev-parse HEAD)"
     fi
     print "Published https://github.com/$repo/releases/tag/$tag"
 }

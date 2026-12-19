@@ -91,10 +91,9 @@ certificate name shown by `security find-identity -v -p codesigning`.
 
 Before signing, increment both version and build and add a
 `## 0.1.1`-style heading with release notes to [CHANGES.md](CHANGES.md).
-Push the reviewed commit to `main`. The first checkout must be on `main`.
-Keep a clean `gh-pages` worktree at `.build/gh-pages` under that checkout
-or set `PAGES_DIR` to its absolute path. Use the GitHub CLI on the release
-Mac. Keep the Xcode archive and distribution logs local.
+Push the reviewed commit to `main`. Keep the primary checkout clean and
+on that commit on `main`. Use the GitHub CLI on the release Mac. Keep
+the Xcode archive and distribution logs local.
 
 After `make notarized-zip`, run these commands on the same commit.
 
@@ -107,10 +106,12 @@ After `make notarized-zip`, run these commands on the same commit.
    also create the draft if you skipped the separate review step.
 3. The command waits for **Verify Mac download** on a fresh Mac and checks
    the anonymous public downloads against the local files. After those
-   checks pass, it pushes the download links and `version.json` together
-   on `gh-pages`, then updates the links in the README on `main`.
+   checks pass, it updates `README.md`, `website/index.html` and
+   `website/version.json` in one commit on `main`. It pushes the commit
+   and waits for [Deploy website](../.github/workflows/pages.yml).
 
-If verification fails after publication, fix the issue and rerun
-`make publish-preview` from the same release commit with clean, synced
-worktrees. It checks existing assets without overwriting them. For a
-changed binary, increment the version and build and sign a fresh archive.
+If download verification fails, fix the issue and rerun `make publish-preview`
+from the same release commit with a clean, synced checkout. It checks existing
+assets without overwriting them. If deployment fails after the link commit,
+fix the website or rerun **Deploy website** on `main`. For a changed binary,
+increment the version and build and sign a fresh archive.

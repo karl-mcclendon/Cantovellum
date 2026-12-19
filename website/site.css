@@ -1,0 +1,160 @@
+:root {
+  --paper: #faf9f4;
+  --ink: #172928;
+  --leaf: #116450;
+  --muted: #53615e;
+  --rule: #d8dcd4;
+  --serif: 'Iowan Old Style', 'Palatino Linotype', Georgia, serif;
+  color: var(--ink);
+  background: var(--paper);
+  font: 16px/1.55 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body, figure, h1, h2, h3, p, ol { margin: 0 }
+a { color: var(--leaf); text-underline-offset: .23em; text-decoration-thickness: 1px }
+a:hover { color: #072c23 }
+button, a { -webkit-tap-highlight-color: transparent; touch-action: manipulation }
+a:focus-visible, button:focus-visible { outline: 3px solid #1e77cb; outline-offset: 4px }
+button { cursor: pointer; font: inherit; color: inherit; border: 0; padding: 0 }
+img, svg { display: block }
+.wrap { width: min(1160px, 90%); margin-inline: auto }
+header, .brand, nav, nav a, .actions, .actions a, .primary, footer { display: flex; align-items: center }
+header { height: 84px; justify-content: space-between; border-bottom: 1px solid var(--rule) }
+header a, .secondary, figcaption a, footer a { color: inherit; text-decoration: none }
+.brand { gap: 7px; margin-left: -5px; font: 600 26px/1 var(--serif); letter-spacing: -.05em }
+nav { gap: 32px; font-size: 15px; font-weight: 500 }
+nav a { gap: 6px }
+nav a:hover, figcaption a:hover, footer a:hover { color: var(--leaf); text-decoration: underline }
+.support { border: 1px solid #b9c7bd; border-radius: 8px; padding: 8px 15px; gap: 8px }
+.support svg { color: var(--leaf) }
+.support:hover, .secondary:hover { background: #edf1e9; text-decoration: none }
+.intro { padding: clamp(50px, 5vw, 82px) 5% 50px; text-align: center; position: relative; overflow: hidden; isolation: isolate }
+.intro::before, .intro::after {
+  position: absolute;
+  z-index: -1;
+  content: '';
+  background: url(staff.svg) center / 100% auto no-repeat;
+  opacity: .34;
+  width: 36vw;
+  height: 100%;
+  top: 10%;
+  right: 79%;
+  mask-image: linear-gradient(to right, black 45%, transparent);
+}
+.intro::after { left: 79%; top: 13%; transform: rotate(180deg) }
+.label { color: var(--leaf); font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: .17em }
+h1, h2 { font: 400 48px/1.1 var(--serif); letter-spacing: -.045em }
+h1 { font-size: clamp(54px, 6.3vw, 94px); line-height: 1.07; margin: 18px 0 20px }
+em { color: var(--leaf); white-space: nowrap }
+.lead, .fund p { color: var(--muted); font-size: clamp(18px, 1.4vw, 21px); line-height: 1.5; max-width: 590px; margin-inline: auto; text-wrap: balance }
+.actions { justify-content: center; flex-wrap: wrap; gap: 12px; margin-top: 30px }
+.release { margin-top: 13px; color: var(--muted); font-size: 14px }
+.primary, .secondary { justify-content: center; gap: 10px; min-height: 49px; padding: 0 21px; border-radius: 9px; font-weight: 560; font-size: 16px }
+.primary { color: white; text-decoration: none; background: var(--leaf); box-shadow: 0 2px 3px #14251c12; width: fit-content }
+.primary:hover, #play:hover { background: #084232; color: white }
+.secondary { border: 1px solid #b9c7bd; background: var(--paper) }
+.secondary span { font-size: 18px }
+#listen { scroll-margin: 24px }
+.studio { border-radius: 18px; background: #fffefa; box-shadow: 0 20px 40px -15px #1c433626, 0 0 0 1px #25362726; overflow: hidden }
+.transport, .piece, .timeline, .versions, figcaption { display: flex; align-items: center }
+.transport { padding: 18px 24px; gap: clamp(20px, 4vw, 56px); justify-content: space-between }
+.piece { gap: 14px }
+#play { display: grid; place-items: center; border-radius: 50%; width: 48px; height: 48px; background: var(--leaf); color: white }
+#play .pause, #play.playing .play { display: none }
+#play.playing .pause { display: block }
+.piece h2 { font-size: 25px; font-weight: 500; letter-spacing: -.03em }
+small { font-size: 13px; color: var(--muted) }
+.timeline { flex: 1; gap: 22px }
+.wave { flex: 1; mask: url(wave.svg) center / 100% 100%; height: 38px }
+progress { display: block; width: 100%; height: 100%; appearance: none; border: 0; background: #9bbfb1; color: var(--leaf) }
+progress::-webkit-progress-bar { background: #9bbfb1 }
+progress::-webkit-progress-value { background: var(--leaf) }
+progress::-moz-progress-bar { background: var(--leaf) }
+#time { white-space: nowrap; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums }
+.versions { gap: 3px; border-radius: 10px; background: #edf0ea; padding: 4px }
+.versions button { padding: 8px 16px; font-size: 14px; font-weight: 550; color: #43534d; background: transparent; border-radius: 7px }
+.versions button:hover { background: #f9f9f6 }
+.versions [aria-pressed=true] { color: var(--leaf); background: #fff; box-shadow: 0 1px 4px #1c281e30 }
+.score { display: block; cursor: zoom-in }
+.score:focus-visible { outline-offset: -4px }
+.score img { width: 100%; height: auto }
+figcaption { align-items: baseline; justify-content: space-between; gap: 22px; padding: 20px 4px 0; color: var(--muted); font-size: 15px }
+figcaption span, #start p { text-wrap: pretty }
+figcaption a { white-space: nowrap; font-weight: 600; color: var(--leaf) }
+#start { display: grid; grid-template-columns: .85fr 1.15fr; gap: 10%; margin-top: 84px; border-top: 1px solid var(--rule); padding-block: 76px }
+#start h2 { margin: 14px 0 20px }
+#start p:not(.label) { color: var(--muted); font-size: 17px; line-height: 1.6 }
+#start div > a { display: inline-block; margin-top: 20px; font-weight: 550 }
+ol { counter-reset: step; list-style: none; padding: 0 }
+li { counter-increment: step; position: relative; padding-left: 54px }
+li + li { margin-top: 28px }
+li::before { content: counter(step, decimal-leading-zero); position: absolute; left: 0; top: 2px; color: var(--leaf); font: italic 24px var(--serif) }
+h3 { font-size: 19px; font-weight: 600; margin-bottom: 6px; letter-spacing: -.02em }
+code { font-size: .85em; color: var(--ink); overflow-wrap: anywhere }
+.fund { padding: 72px 5%; text-align: center; background: #e6eee6 }
+.fund p { margin-block: 18px 26px; max-width: 540px; font-size: 18px }
+.fund a { margin: auto }
+footer { flex-wrap: wrap; gap: 12px 28px; font-size: 14px; padding-block: 36px; color: var(--muted) }
+footer span { margin-right: auto }
+@media (max-width: 900px) {
+  .wrap { width: 92% }
+  .intro::before { right: 83% }
+  .intro::after { left: 83% }
+  .timeline { gap: 12px }
+  .transport { padding: 14px 16px; gap: 20px }
+  #start { gap: 5% }
+  footer span { width: 100% }
+}
+@media (max-width: 740px) {
+  header { height: 68px }
+  .brand { font-size: 22px; gap: 4px }
+  .brand img { width: 40px; height: 40px }
+  nav { gap: 16px; font-size: 14px }
+  nav .guide, nav .listen { display: none }
+  .support { padding: 6px 10px; gap: 5px }
+  .intro { padding: 46px 5% 36px }
+  .intro::before, .intro::after { width: 68vw; opacity: .19; top: -18% }
+  .intro::after { top: -12% }
+  .intro::before { right: 80% }
+  .intro::after { left: 80% }
+  .label { font-size: 11px }
+  h1 { font-size: clamp(38px, 11.7vw, 66px); margin-block: 14px 18px }
+  em { display: block }
+  .lead, .fund p { font-size: 17px; max-width: 400px }
+  .actions { margin-top: 24px; gap: 9px }
+  .actions a { font-size: 15px; min-height: 46px; padding: 0 14px; gap: 7px }
+  .studio { border-radius: 12px }
+  .transport { flex-wrap: wrap; gap: 12px; padding: 14px }
+  .timeline { order: 3; flex-basis: 100% }
+  .wave { height: 25px }
+  .piece { gap: 9px }
+  .piece h2 { font-size: 21px }
+  #play { width: 40px; height: 40px }
+  .versions button { font-size: 13px; padding: 9px }
+  small { font-size: 12px }
+  figcaption { flex-direction: column; gap: 10px; padding: 16px 0 0 }
+  #start { display: block; margin-top: 42px; padding: 42px 0 }
+  #start ol { margin-top: 32px }
+  li { padding-left: 40px }
+  h2 { font-size: 37px }
+  .fund { padding-block: 48px }
+  footer { gap: 10px 16px; font-size: 13px }
+}
+@media (max-width: 420px) {
+  .brand { font-size: 19px }
+  .brand img { width: 34px; height: 34px }
+  nav { gap: 10px }
+  .support svg, nav span { display: none }
+  .piece { flex: 1 }
+  .versions { order: 3; width: 100% }
+  .versions button { flex: 1 }
+  .timeline { flex: 0 1 auto }
+  .wave { display: none }
+}
+@media (max-width: 380px) {
+  .support { padding-inline: 7px }
+  .actions a { padding: 0 10px; font-size: 14px }
+}

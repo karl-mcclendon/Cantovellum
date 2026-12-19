@@ -12,12 +12,13 @@ function reject {
 scores=(Examples/{Brookwake,Undertow,Waterside}.canto 'Examples/Lamps in the Bracken.canto' Examples/canon.json)
 typeset -aU files=(
     .github/ISSUE_TEMPLATE/{bug_report,feature_request}.yml .github/pull_request_template.md
-    .github/workflows/{ci,verify-release}.yml .github/FUNDING.yml(N) .gitignore
+    .github/workflows/{ci,pages,verify-release}.yml .github/FUNDING.yml(N) .gitignore
     AGENTS.md CONTRIBUTING.md LICENSE LICENSING.md Makefile Package.swift README.md SECURITY.md
     Examples/LICENSE.txt Examples/README.md $scores
     Sources/Orchestra/Impulses/{chamber,stage,symphonic,hall,grand}.wav
     Sources/Orchestra/Impulses/NOTICE.txt scripts/prepare-impulses.py
     Resources/{Cantovellum.svg,Cantovellum.icns,Info.plist} docs/images/score.png
+    website/{LICENSE,Waterside.canto,draft.mp3,icon.svg,index.html,listen.js,score.png,site.css,staff.svg,version.json,waterside.mp3,wave.svg}
     docs/{API,AUDIO,CLI,COMPOSITION,FEATURES,GUI,INTERCHANGE,Plugins,PUBLISHING,RELEASE}.md
     scripts/{bbc-smoke,icon}.swift scripts/{bbc-smoke,check-public-source,cli-smoke,package,package-smoke}.zsh
     scripts/{review-music-smoke,score-review-smoke,sound-smoke,source-archive,source-archive-smoke,stage-package}.zsh
@@ -52,6 +53,7 @@ else
     [[ $? == 1 ]] || exit 1
 fi
 
+cmp Examples/Waterside.canto website/Waterside.canto || reject "The website must offer the reviewed example score."
 for score in $scores; do
     jq -es --arg pattern "$localPath" '
         length == 1 and all(.. | strings; test($pattern; "i") | not) and

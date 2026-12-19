@@ -35,11 +35,19 @@
 
 ## Project website
 
-[GitHub Pages](https://cantovellum.mcclendo.net/) serves the root of the
-independent `gh-pages` branch. Use a separate worktree for website changes.
-Publish only the reviewed static files. Keep the verification TXT record
-and HTTPS enforcement enabled. Before disabling Pages or changing hosts,
-remove the `cantovellum` CNAME at the DNS provider to avoid a dangling record.
+Edit [website/](../website/) on `main`. Preview the site with
+`python3 -m http.server 8000 --bind 127.0.0.1 --directory website`.
+Keep the downloadable score identical to `Examples/Waterside.canto`.
+Run `./scripts/check-public-source.zsh` and `./scripts/release-links-smoke.zsh`
+before pushing.
+
+The [Deploy website workflow](../.github/workflows/pages.yml) publishes
+only `website/` to [cantovellum.mcclendo.net](https://cantovellum.mcclendo.net/)
+when the site or workflow changes on `main`. Set the Pages source to GitHub
+Actions and restrict the `github-pages` environment to the `main` branch.
+Keep the custom domain and HTTPS enforcement in Pages settings. Keep the
+verification TXT record at the DNS provider. Before disabling Pages or
+changing hosts, remove the `cantovellum` CNAME to avoid a dangling record.
 
 ## Binary distribution
 

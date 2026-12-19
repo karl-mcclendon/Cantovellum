@@ -3,12 +3,13 @@ set -euo pipefail
 cd "${0:A:h:h}"
 stage=$(mktemp -d "${TMPDIR:-/tmp}/cantovellum-links.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
-repo=https://github.com/karl-mcclendon/Cantovellum
-cp README.md "$stage/"
+cp README.md website/index.html website/version.json "$stage/"
+./scripts/release-links.zsh "$stage" "$(jq -er .version website/version.json)" \
+    "$(jq -er .build website/version.json)" "$(jq -er .commit website/version.json)"
+cmp website/index.html "$stage/index.html"
+cmp website/version.json "$stage/version.json"
+cmp README.md "$stage/README.md"
 print -r -- '{"version":"0.9.1","build":12,"commit":"000000000000"}' > "$stage/version.json"
-url=$repo/releases/download/v0.9.1/Cantovellum-0.9.1-12-arm64-000000000000.zip
-print -rl -- "href=\"$url\"" "$url.sha256" "$repo/archive/refs/tags/v0.9.1.zip" \
-    "$repo/releases/tag/v0.9.1" "v0.9.1 preview" "$repo/tree/v0.9.1#build-and-open" > "$stage/index.html"
 ./scripts/release-links.zsh "$stage" 0.10.0 13 012345abcdef
 grep -Fq 'Cantovellum-0.10.0-13-arm64-012345abcdef.zip.sha256' "$stage/index.html"
 grep -Fq 'Cantovellum-0.10.0-13-arm64-012345abcdef.zip)' "$stage/README.md"

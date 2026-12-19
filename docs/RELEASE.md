@@ -87,17 +87,28 @@ certificate name shown by `security find-identity -v -p codesigning`.
 
 ## Publish the Mac preview
 
-Create a draft GitHub Release for the exact signed commit. Use a tag
-such as `v0.1.0` matching the app version. Attach only the verified ZIP
-and its checksum, preserving both filenames. Keep the Xcode archive
-and distribution logs local.
+Before signing, increment both version and build and add a
+`## 0.1.1`-style heading with release notes to [CHANGES.md](CHANGES.md).
+Push the reviewed commit to `main`. The first checkout must be on `main`.
+Keep a clean `gh-pages` worktree at `.build/gh-pages` under that checkout
+or set `PAGES_DIR` to its absolute path. Use the GitHub CLI on the release
+Mac. Keep the Xcode archive and distribution logs local.
 
-Publish the draft as a pre-release. Wait for **Verify Mac download** to
-pass before linking the ZIP from the website. On a fresh Mac, the job
-downloads both assets anonymously, checks the commit, checksum, publisher,
-version, notarization ticket and Gatekeeper assessment, then renders a bar
-of the demo. It requires no signing credentials.
+After `make notarized-zip`, run these commands on the same commit.
 
-Use the tag-specific download URL on `gh-pages`. Keep the source link
-and show the minimum macOS version and supported processor beside the
-download. Verify the link and checksum through the public site.
+1. `make draft-preview` checks the ZIP, signatures, notarization and
+   Gatekeeper, previews the link changes locally and waits for source CI.
+   It creates a draft containing the ZIP and checksum and downloads both
+   for a byte comparison. Review the draft before publication.
+2. `make publish-preview` repeats verification, then publishes the
+   immutable pre-release. This locks the tag and assets. The command can
+   also create the draft if you skipped the separate review step.
+3. The command waits for **Verify Mac download** on a fresh Mac and checks
+   the anonymous public downloads against the local files. After those
+   checks pass, it pushes the download links and `version.json` together
+   on `gh-pages`, then updates the links in the README on `main`.
+
+If verification fails after publication, fix the issue and rerun
+`make publish-preview` from the same release commit with clean, synced
+worktrees. It checks existing assets without overwriting them. For a
+changed binary, increment the version and build and sign a fresh archive.

@@ -9,8 +9,8 @@ function fail {
 }
 
 case ${1:-} in
-    signed-archive|notarize|notarized-zip) ;;
-    *) fail "Use make signed-archive, make notarize or make notarized-zip." ;;
+    signed-archive|notarize|notarized-zip|draft-preview|publish-preview) ;;
+    *) fail "Unknown distribution step." ;;
 esac
 [[ -z ${CI:-} && -z ${GITHUB_ACTIONS:-} ]] || fail "Use a local release Mac."
 revision=$(git rev-parse --verify HEAD)
@@ -48,6 +48,27 @@ function verify_app {
             fail "Missing hardened runtime or secure timestamp on $file."
     done
 }
+
+if [[ $1 == draft-preview || $1 == publish-preview ]]; then
+    [[ $team == HU8X9ND592 && $(uname -m) == arm64 ]] || fail "Unexpected publisher or architecture."
+    for file in "$name.zip" "$name.zip.sha256"; do
+        [[ -f dist/$file && ! -L dist/$file ]] || fail "Run make notarized-zip for this commit first."
+    done
+    (cd dist && shasum -a 256 "$name.zip" | diff -u "$name.zip.sha256" -)
+    zipinfo -1 "dist/$name.zip" | awk '!/^Cantovellum[.]app\// || /\/\.\.\// {bad=1} END {exit bad}' ||
+        fail "Unexpected ZIP contents."
+    ditto -x -k "dist/$name.zip" "$work/contents"
+    app=$work/contents/Cantovellum.app
+    verify_app "$app"
+    [[ $(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist") == "$version" &&
+       $(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist") == "$build" ]] ||
+        fail "The ZIP does not match this version and build."
+    xcrun stapler validate "$app"
+    spctl --assess --type execute -vv "$app"
+    source ./scripts/publish-preview.zsh
+    publish_preview "$1"
+    exit 0
+fi
 
 if [[ $1 == signed-archive ]]; then
     [[ ! -e $archive && ! -L $archive ]] || fail "Refusing to replace $archive."

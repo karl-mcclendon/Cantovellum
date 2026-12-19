@@ -224,7 +224,6 @@ struct Selection {
         for track in score.tracks {
             let notes = track.notes.sorted(by: Self.noteOrder)
             let ends = notes.map { $0.start + $0.duration }.sorted()
-            let range = Instrument.lookup(track.program).suggestedRange
             let original = originals[track.id] ?? track
             let sound = original.playbackSound
             let percussion = sound.hasPercussionRanges
@@ -232,9 +231,7 @@ struct Selection {
                 $0.playbackTechnique != nil || $0.marks.contains(where: { !$0.isLegacy })
             }
             let plan = inspect ? original.playbackPlan(in: ticks) : []
-            let attacks = percussion ? Dictionary(uniqueKeysWithValues: plan.map { ($0.noteID, $0) }) : [:]
-            let owners = percussion ? original.articulationControllerIDs : [:]
-            var hasVerifiedRange = false
+            var ranges = PlaybackRanges(original, sound: sound, plan: plan)
             var last: [Int: Note] = [:]
             var ended = 0, peak = 0
             var firstCollision: Int?
@@ -243,17 +240,8 @@ struct Selection {
                 let voices = index + 1 - ended
                 if voices > 1, firstCollision == nil { firstCollision = note.start }
                 peak = max(peak, voices)
-                if let event = attacks[owners[note.id] ?? note.id],
-                   let playable = sound.percussionPitches(for: event.trigger) {
-                    hasVerifiedRange = true
-                    if !playable.contains(event.pitch) {
-                        warnings.append(["code": "range", "track": track.id, "note": note.id,
-                                         "pitch": score.pitchName(event.pitch), "tick": note.start,
-                                         "source": "patch", "playablePitches": playable.sorted()])
-                    }
-                } else if let range, !range.contains(note.pitch) {
-                    warnings.append(["code": "range", "track": track.id, "note": note.id,
-                                     "pitch": score.pitchName(note.pitch), "tick": note.start])
+                if let issue = ranges.warning(for: note) {
+                    warnings.append(issue.diagnostic(track: track.id, in: score))
                 }
                 if let previous = last[note.pitch], previous.start + previous.duration > note.start {
                     warnings.append(["code": "unison_overlap", "track": track.id, "note": note.id,
@@ -319,7 +307,7 @@ struct Selection {
                     }
                 }
             }
-            if let range, !hasVerifiedRange {
+            if let range = ranges.suggested, !ranges.hasVerifiedRange {
                 item["suggestedRange"] = [score.pitchName(range.lowerBound), score.pitchName(range.upperBound)]
             }
             if let low = notes.map(\.pitch).min(), let high = notes.map(\.pitch).max() {

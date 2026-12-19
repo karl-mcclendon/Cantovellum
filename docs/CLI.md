@@ -23,6 +23,7 @@ or `export`. If the project changed, inspect it again before continuing.
 | Inspect one passage | `read cue.canto --passage answer --exact` | `canto_read` with `passage` and `exact: true` |
 | Look up an operation | `help notes.set` or `schema notes.set` | `canto_schema` with `{"command":"notes.set"}` |
 | Check an edit | `edit cue.canto --revision 2 --input edit.json --dry-run` | `canto_edit` with `operations` and `dryRun: true` |
+| Check the proposed playback | `analyze cue.canto --revision 2 --input edit.json --playback` | `canto_analyze` with `operations`, `revision` and `playback: true` |
 | Hear the proposal | `render cue.canto test.wav --bars 2-3 --revision 2 --input edit.json` | `canto_render` with the same `operations`, `bars` and a new `output` |
 
 Prefix shell commands with `canto`. Use `canto COMMAND --help` for flags
@@ -355,7 +356,12 @@ previews and saved edits return top-level `id` and `revision` fields.
    samples up to 16 of each. Operation results and generated IDs are also
    sampled up to 16. Use `--full` for the entire proposed score and complete
    results. Supply explicit IDs when they need to survive a second run.
-4. Omit `--dry-run` to commit the whole batch with the same ID and revision. The
+4. Run `analyze FILE --project-id ID --revision N --input edits.json` to
+   check the proposal without saving. Add `--playback` for the performed notes.
+   Filters apply after the edits, so `--track` and `--bars` can target a newly
+   created part or section. Inspect `warnings` for the selection and
+   `editWarnings` for additional issues from the whole batch.
+5. Omit `--dry-run` to save with the same project ID and revision. The
    store checks the revision under a lock and replaces the file atomically. On
    conflict, reread, reconcile and resubmit. The CLI only sees saved changes. A
    committed edit returns all operation results. Add `--full` to include the
@@ -366,6 +372,7 @@ previews and saved edits return top-level `id` and `revision` fields.
 | `read`, `read --compact`, `edit --full` | `.score.tracks[].notes[]` |
 | `edit --dry-run --full` | `.preview.tracks[].notes[]` |
 | `edit --dry-run` | `.preview.notes[].note` for sampled changes |
+| `analyze --revision N --input edits.json` | `.preview`, `.resultCount`, `.results[]`, `.warnings[]`, `.editWarnings[]` |
 | `analyze --playback` | `.tracks[].sound`, `.tracks[].playback[]`, `.warnings[]` |
 
 Each returned written note includes a normalized `marks` array in addition
@@ -413,6 +420,27 @@ canto edit return.canto --revision 1 <<'JSON'
 JSON
 canto read return.canto --spot look --compact
 canto render return.canto mara.wav --motif mara
+```
+
+To try a two-note answer in the same project, select the original sketch
+IDs and override individual notes. The operation preserves the sketch's
+full span, transforms the selected notes, then applies the overrides before
+spot alignment. An override's `start` is relative to the transformed sketch.
+Each `passageIDs` entry names one repeat for subsequent operations.
+
+```zsh
+canto analyze return.canto --revision 2 --track vla --bars 13-14 --input - <<'JSON'
+[
+  {"op":"motif.place","id":"mara","track":"vla","start":"13:2:0",
+   "noteIDs":["g","a"],"transpose":-5,"count":2,"interval":1920,
+   "overrides":[{"id":"a","velocity":"mp","marks":["tenuto"]}],
+   "passageIDs":["answer","echo"]},
+  {"op":"notes.set","track":"vla","passage":"echo","velocityDelta":-8},
+  {"op":"cc.curve","track":"vla","number":11,"step":120,
+   "points":[{"tick":"13:1:0","value":56},{"tick":"13:3:0","value":90,"step":240},
+             {"tick":"15:1:0","value":44}]}
+]
+JSON
 ```
 
 Use `read --motif ID`, `--spot ID` or `--passage ID` to inspect a single item,
@@ -512,7 +540,11 @@ heuristic warnings for common orchestral programs. Winds and brass assume one
 player per track. A `multiple_voices` warning reports the first collision’s
 absolute `tick`, one-based `bar` and all active `noteIDs` at that tick.
 `peakVoices` reports the maximum across the selection, which can occur later.
-These warnings do not block saving.
+Dry runs and saves also report `range` issues. A verified patch reports
+`source: "patch"` and `playablePitches` for the active technique. Otherwise
+the instrument's `suggestedRange` applies when available. Large edit batches
+can return a `range_summary` per track. Use `analyze` for all affected notes
+in a selection. These warnings do not block saving.
 
 ## Batch reference
 

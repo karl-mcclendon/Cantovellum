@@ -297,8 +297,9 @@ RPC
 jq -se --arg appVersion "$appVersion" --slurpfile names operations.json --slurpfile catalog catalog.json '
     .[0].result.serverInfo.version == $appVersion and .[1].result.tools == $catalog[0].tools
     and .[0].result.protocolVersion == "2025-11-25" and length == 18 and .[2].result.isError
-    and ([.[1].result.tools[] | select(.name == "canto_edit" or .name == "canto_render") | .inputSchema.properties.operations.items] |
-        length == 2 and all(.[]; (has("oneOf") | not) and (.properties.op.enum | sort) == $names[0]))
+    and ([.[1].result.tools[] | select(.name == "canto_edit" or .name == "canto_render" or .name == "canto_analyze") |
+        .inputSchema.properties.operations.items] |
+        length == 3 and all(.[]; (has("oneOf") | not) and (.properties.op.enum | sort) == $names[0]))
     and (.[15].result.structuredContent | .format == "m4a" and .codec == "alac" and .samplePeak > 0 and .end == 5760)
     and (.[16].result | .isError and .structuredContent.error.code == "invalid")
     and (.[17].result | .isError and .structuredContent.error.code == "conflict")
@@ -575,5 +576,58 @@ expect_error 3 conflict render agent.canto stale.wav --project-id "$project" --r
 expect_error 3 conflict export agent.canto stale.mid --project-id "$project" --revision 2
 [[ ! -e stale.wav && ! -e stale.mid ]]
 cmp agent.canto before-conflicts
+
+project=$("$binary" new proposal.canto --blank --bars 2 | jq -er .id)
+cp proposal.canto before-proposal
+
+xml='<SPITFIREAUDIO_AUNTIE><ARTICS><ARTIC><SETTING id="a_name" value="Hits"/><SETTING id="a_active" value="2"/>'
+xml+='<SETTING id="t_enabled" value="1"/><SETTING id="t_type" value="0"/>'
+xml+='<SETTING id="rr_neighbourMin" value="36"/><SETTING id="rr_neighbourMax" value="55"/></ARTIC></ARTICS></SPITFIREAUDIO_AUNTIE>'
+printf -v header 'VC2!\\x%02x\\x%02x\\0\\0' $(( ${#xml} % 256 )) $(( ${#xml} / 256 ))
+plutil -create binary1 timpani.plist
+plutil -insert jucePluginState -data "$(printf '%b%s\0' "$header" "$xml" | base64)" timpani.plist
+jq -n --arg state "$(base64 <timpani.plist)" '[
+    {op:"track.add",id:"ti",program:47,instrument:{name:"Timpani",type:"aumu",manufacturer:"SpFi",subtype:"Sant",state:$state}},
+    {op:"notes.add",track:"ti",notes:[range(30) | {id:"hit-\(.)",pitch:(if . == 29 then 55 else 60 end),start:(120*.),duration:60}]},
+    {op:"cc.set",track:"ti",number:1,tick:360,value:71},
+    {op:"cc.set",track:"ti",number:11,tick:0,value:12},
+    {op:"cc.set",track:"ti",number:11,tick:500,value:23},
+    {op:"cc.set",track:"ti",number:11,tick:1080,value:93},
+    {op:"cc.curve",track:"ti",step:240,points:[{tick:120,value:10,step:120},{tick:360,value:40},{tick:"1:3:0",value:100}]}
+]' >proposal.json
+expect_error 2 usage analyze proposal.canto --input proposal.json
+expect_error 3 conflict analyze proposal.canto --revision 2 --input proposal.json
+"$binary" analyze proposal.canto --revision 1 --input proposal.json --track ti --playback >proposed.json
+"$binary" edit proposal.canto --revision 1 --input proposal.json --dry-run >preflight.json
+jq -e --slurpfile preview preflight.json '
+    .revision == 1 and .preview == $preview[0].preview and .resultCount == 7 and .tracks[0].notes == 30 and .editWarnings == []
+    and (.warnings | map(select(.code == "range")) | . == $preview[0].warnings and length == 29
+        and all(.[]; .source == "patch" and .track == "ti" and .playablePitches == [range(36;56)])
+        and map(.note) == [range(29) | "hit-\(.)"])
+    and (.results[-1] | .number == 11 and .step == 240 and .anchors == 3 and .points == 6 and .replacedPoints == 1)
+' proposed.json >/dev/null
+"$binary" mcp --root "$work" --isolated-sounds >proposal.jsonl <<RPC
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"canto_analyze","arguments":{"file":"proposal.canto","revision":1,"track":"ti","bars":"2","operations":$(jq -c . proposal.json)}}}
+RPC
+jq -se 'map(.result.structuredContent) | (.[1] | .revision == 1 and .tracks[0].notes == 14
+        and [.editWarnings[] | select(.code == "range") | .note] == [range(16) | "hit-\(.)"]
+        and [.warnings[] | select(.code == "range") | .note] == [range(16;29) | "hit-\(.)"])' proposal.jsonl >/dev/null
+cmp proposal.canto before-proposal
+"$binary" edit proposal.canto --revision 1 --input proposal.json |
+    jq -e --slurpfile preview preflight.json '.revision == 2 and .warnings == $preview[0].warnings' >/dev/null
+"$binary" read proposal.canto | jq -e '.score.tracks[0].controls |
+    (map(select(.number == 11) | [.tick,.value]) | sort) == [[0,12],[120,10],[240,25],[360,40],[600,64],[840,88],[960,100],[1080,93]]
+    and (map(select(.number == 1) | [.tick,.value]) == [[360,71]])' >/dev/null
+cp proposal.canto before-curve
+expect_error 2 invalid edit proposal.canto --revision 2 --json '[
+    {"op":"cc.remove","track":"ti","number":11,"tick":0},
+    {"op":"cc.curve","track":"ti","points":[{"tick":3839,"value":0},{"tick":3840,"value":5}]}]'
+jq -e '.error.path == "operations[1].points[1].tick"' err >/dev/null
+expect_error 2 invalid edit proposal.canto --revision 2 --json '[
+    {"op":"cc.curve","track":"ti","points":[{"tick":0,"value":0},{"tick":120,"value":5,"step":120}]}]'
+jq -e '.error.path == "operations[0].points[1].step"' err >/dev/null
+cmp proposal.canto before-curve
 /bin/zsh "$repo/scripts/sound-smoke.zsh" "$binary"
 print 'canto smoke checks passed'

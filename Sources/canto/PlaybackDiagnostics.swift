@@ -38,7 +38,97 @@ private extension Note {
     }
 }
 
+struct PlaybackRanges {
+    struct Warning {
+        enum Limit {
+            case patch(Set<Int>)
+            case instrument(ClosedRange<Int>)
+        }
+
+        let note: Note
+        let pitch: Int
+        let limit: Limit
+
+        func diagnostic(track: String, in score: Score) -> JSON {
+            var item = note.location(in: score)
+            item["code"] = "range"
+            item["track"] = track
+            item["pitch"] = score.pitchName(pitch)
+            switch limit {
+            case .patch(let playable):
+                item["source"] = "patch"
+                item["playablePitches"] = playable.sorted()
+            case .instrument(let range):
+                item["source"] = "instrument"
+                item["suggestedRange"] = [score.pitchName(range.lowerBound), score.pitchName(range.upperBound)]
+            }
+            return item
+        }
+    }
+
+    let suggested: ClosedRange<Int>?
+    private(set) var hasVerifiedRange = false
+    var canCheck: Bool { suggested != nil || !attacks.isEmpty }
+    private let sound: SoundPreset
+    private let owners: [String: String]
+    private let attacks: [String: NotePlayback]
+    private var cached: [(trigger: SoundTrigger?, pitches: Set<Int>?)] = []
+
+    init(_ track: Track, sound: SoundPreset, plan: [NotePlayback]? = nil) {
+        self.sound = sound
+        suggested = Instrument.lookup(track.program).suggestedRange
+        if sound.hasPercussionRanges {
+            owners = track.articulationControllerIDs
+            attacks = Dictionary(uniqueKeysWithValues: (plan ?? track.playbackPlan).map { ($0.noteID, $0) })
+        } else {
+            owners = [:]
+            attacks = [:]
+        }
+    }
+
+    private mutating func playablePitches(_ trigger: SoundTrigger?) -> Set<Int>? {
+        if let known = cached.first(where: { $0.trigger == trigger }) { return known.pitches }
+        let pitches = sound.percussionPitches(for: trigger)
+        cached.append((trigger, pitches))
+        return pitches
+    }
+
+    mutating func warning(for note: Note) -> Warning? {
+        if !attacks.isEmpty, let attack = attacks[owners[note.id] ?? note.id],
+           let pitches = playablePitches(attack.trigger) {
+            hasVerifiedRange = true
+            guard !pitches.contains(attack.pitch) else { return nil }
+            return Warning(note: note, pitch: attack.pitch, limit: .patch(pitches))
+        }
+        guard let suggested, !suggested.contains(note.pitch) else { return nil }
+        return Warning(note: note, pitch: note.pitch, limit: .instrument(suggested))
+    }
+}
+
 extension Track {
+    func appendRangeWarnings(in score: Score, to warnings: inout [JSON]) {
+        guard !notes.isEmpty else { return }
+        var ranges = PlaybackRanges(self, sound: playbackSound)
+        guard ranges.canCheck else { return }
+        let limit = 128
+        var count = 0
+        var sample: [PlaybackRanges.Warning] = []
+        var omitted: Note?
+        for note in notes {
+            guard let issue = ranges.warning(for: note) else { continue }
+            count += 1
+            if sample.count < limit { sample.append(issue) }
+            else if omitted == nil { omitted = note }
+        }
+        sample.sort { Selection.noteOrder($0.note, $1.note) }
+        for issue in sample { warnings.append(issue.diagnostic(track: id, in: score)) }
+        if let omitted {
+            warnings.append(["code": "range_summary", "track": id, "count": count, "reported": limit,
+                             "note": omitted.id, "tick": omitted.start,
+                             "message": "Showing \(limit) of \(count) range warnings. Analyze this track by bars for all affected note IDs."])
+        }
+    }
+
     func overrideIssues(in score: Score) -> [OverrideIssue] {
         guard notes.contains(where: { $0.playbackTechnique != nil }) else { return [] }
         let controllers = articulationControllerIDs

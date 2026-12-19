@@ -32,7 +32,7 @@ release commitments. See the [release guide](RELEASE.md) for build checks.
 | Brief and Sketchbook | Implemented. Plain text, two piano staves, independent variations and linked uses. | Start with text. Add bass notes, duplicate the sketch, edit the copy and check the first version and score stay intact. |
 | Spotting | A full-width timeline and editable sheet link timed directions to sketches and score passages. | Capture two spots at one time. Lock one to seconds and change tempo. Check only the musical spot changes elapsed time. Follow a marker from Score and check the correct row opens. |
 | Passage links | Implemented. Placement creates notes with fresh IDs and links them to the sketch or spot. | Preview a sketch at a spot without writing notes. Insert it, move a note, follow the link and remove the sketch. The music must stay intact. |
-| Orchestration review | Partial. CLI checks pitch range for selected GM programs, unison overlaps and likely solo wind or brass polyphony. | Give a flute a chord and an out-of-range note. Verify warnings with track context and continued save access. |
+| Orchestration review | Dry runs and saves check patch pitches and instrument ranges. Proposed analysis also checks overlaps, solo part polyphony and playback mappings. | Give a flute a chord and a mapped drum an unavailable note. Check the warnings by part and confirm the preview leaves the file unchanged. |
 
 ## P0 · Sounds and articulation maps
 

@@ -160,8 +160,10 @@ extension Canto {
             result["warnings"] = score.tracks.flatMap { $0.overrideIssues(in: score).map { $0.failure.diagnostic } }
             return result
         case "read", "analyze":
-            let filters = try Selection.resolveReference(arguments, in: score)
-            let selection = try Selection(score, arguments: filters)
+            let proposal = try arguments["operations"].map { _ in try proposedEdit() }
+            let candidate = proposal?.editor.score ?? score
+            let filters = try Selection.resolveReference(arguments, in: candidate)
+            let selection = try Selection(candidate, arguments: filters)
             var result: JSON
             if name == "read" {
                 let exact = arguments["exact"] as? Bool == true
@@ -176,8 +178,31 @@ extension Canto {
                 result["noteIDs"] = arguments["noteIDs"]
                 result["field"] = arguments["field"]
             } else {
-                result = try selection.analysis(in: score, playback: arguments["playback"] as? Bool == true,
+                result = try selection.analysis(in: candidate, playback: arguments["playback"] as? Bool == true,
                                                 sounds: SoundLookup(url: libraryURL))
+                if let proposal {
+                    result["preview"] = try proposal.editor.preview(from: score)
+                    result["resultCount"] = proposal.results.count
+                    result["results"] = compact(proposal.results)
+                    func warningKey(_ warning: JSON) -> [String?] {
+                        ["code", "track", "note"].map { warning[$0] as? String }
+                    }
+                    var remaining = Set(proposal.editor.warnings.map(warningKey))
+                    var rangeCounts: [String: Int] = [:]
+                    for warning in result["warnings"] as? [JSON] ?? [] {
+                        remaining.remove(warningKey(warning))
+                        if warning["code"] as? String == "range", let track = warning["track"] as? String {
+                            rangeCounts[track, default: 0] += 1
+                        }
+                    }
+                    result["editWarnings"] = proposal.editor.warnings.filter { warning in
+                        if warning["code"] as? String == "range_summary", let track = warning["track"] as? String,
+                           let total = warning["count"] as? Int {
+                            return rangeCounts[track, default: 0] < total
+                        }
+                        return remaining.contains(warningKey(warning))
+                    }
+                }
             }
             result["id"] = score.id
             result["revision"] = score.revision

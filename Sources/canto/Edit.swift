@@ -262,6 +262,7 @@ struct Editor {
             warnings.append(contentsOf: issues.map { $0.failure.diagnostic })
         }
         if let conflict = score.newPlaybackIssues(comparedTo: original).first { throw conflict.failure(in: score) }
+        for track in score.tracks { track.appendRangeWarnings(in: score, to: &warnings) }
         return results
     }
 

@@ -17,6 +17,7 @@ struct CLI {
       canto read [FILE] --reference JSON_OR_DASH [--exact]
       canto validate FILE
       canto analyze FILE [--track ID] [--bars A-B] [--playback]
+                         [--revision N --json ARRAY | --revision N --input PATH]
       canto edit FILE --revision N [--project-id ID] [--dry-run] [--full]
                       [--json ARRAY | --input PATH]
       canto schema [COMMAND | OPERATION | commands | operations | markings | full]
@@ -116,6 +117,10 @@ struct CLI {
       Supply a nonempty JSON array on stdin, inline with --json or from --input.
       Operations run in order and save together. --dry-run summarizes the proposed
       changes without saving. --full includes the entire preview or saved score.
+      Check warnings for pitches outside patch ranges. For a proposed batch, run
+      canto analyze FILE --revision N --input edits.json before saving. Add
+      --playback for performed timing and patch details. Use --bars or --track
+      to inspect the proposed music, including new tracks.
       For shared projects, pass --project-id and --revision using id and revision
       from the same read. This detects file replacement at the same revision.
       On conflict, read again and reconcile before retrying. Use stable IDs
@@ -189,7 +194,8 @@ struct CLI {
       read and edit --full return .score. edit --dry-run returns .preview
       (a summary, or the full proposed score with --full). Inspect written marks
       with .score.tracks[0].notes[0].marks or .preview.tracks[0].notes[0].marks.
-      analyze returns .tracks and .warnings directly.
+      analyze returns .tracks and .warnings directly. With operations it also
+      reports .preview, .resultCount, sampled .results and .editWarnings.
       Exit 0 success, 2 invalid input, 3 conflict, 1 other failure. MCP uses JSON-RPC
       over stdio. Its tools accept plain file names under --root (default cwd).
     """
@@ -250,6 +256,8 @@ struct CLI {
         case "read":
             usage += "\ncanto read [FILE] --reference JSON_OR_DASH [--exact]"
             extra = "\nPipe Copy Reference to canto read --reference - from the project directory."
+        case "analyze":
+            extra = "\nTo inspect a proposal, include --revision and --json or --input. Check warnings and editWarnings."
         case "edit":
             extra = "\nSupply a JSON array on stdin, with --json or with --input. See canto schema operations or canto help note.set."
         case "render":
@@ -342,6 +350,7 @@ struct CLI {
         var payload: Data?
         var copied: JSON?
         var trust = false
+        let acceptsOperations = command.required["operations"] != nil || command.options["operations"] != nil
         while let token = tokens.next() {
             guard token.hasPrefix("--") else {
                 guard !positional.isEmpty else { throw Failure("Unexpected argument \(token)", code: "usage") }
@@ -357,7 +366,7 @@ struct CLI {
                 copied = try reference(value)
                 continue
             }
-            if command.name == "edit" || command.name == "render", token == "--input" || token == "--json" {
+            if acceptsOperations, token == "--input" || token == "--json" {
                 guard payload == nil, let value = tokens.next() else {
                     throw Failure("Provide one --json ARRAY or --input PATH", code: "usage")
                 }

@@ -227,12 +227,13 @@ enum Canto {
                         "tick": .integer(0, Int(Int32.max)), "noteIDs": .array(.text("Selected track or sketch note ID"), 1)
                     ]) { old, _ in old }),
             Command("validate", "Check the complete score for structural and playback conflicts. Report unavailable and ignored overrides in warnings.", ["file"], options: identity),
-            Command("analyze", "Inspect notes, ranges, mix, sends, inserts and warnings. Effects are in zero-based order on each track and aux. Set playback to verify overrides and playbackTechniqueName in .tracks[0].playback, " +
+            Command("analyze", "Inspect notes, ranges, mix, sends, inserts and warnings. Supply operations with revision to check proposed music before saving. " +
+                    "Track and bars select the proposed score. Effects are in zero-based order on each track and aux. Set playback to verify overrides and playbackTechniqueName in .tracks[0].playback, " +
                     "and inspect .tracks[0].sound.techniques, library status, " +
                     "effective mappings, trigger conflicts and performed timing without loading Audio Units.",
-                    ["file"], options: selection.merging(["playback": .bool]) { old, _ in old }),
+                    ["file"], options: selection.merging(["playback": .bool, "operations": .operations]) { old, _ in old }),
             Command("edit", "Apply an ordered transaction at the read revision. Pass projectId from read to detect replacement. " +
-                    "dryRun returns preview without saving. Set full for a complete proposed preview or saved score. " +
+                    "dryRun returns preview without saving. Inspect warnings for patch range issues. Set full for a complete proposed preview or saved score. " +
                     "Use notes.set to change a selection, motif.capture to save it as a sketch, and motif.place to insert a variation. " +
                     "Use the first note of a tie and a shared technique for simultaneous attacks. Check warnings after a sound change. " +
                     "480 ticks per quarter. Positions accept ticks or bar:beat:tick with one-based bars and beats.",

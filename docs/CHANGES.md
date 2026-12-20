@@ -1,5 +1,23 @@
 # Cantovellum releases
 
+## 0.1.2
+
+Score and Piano Roll now share note entry and playback controls. Drag to
+snap a note to a dotted length. Press **⇧Space** to hear the selection,
+the phrase you're entering or one bar, then return to where you started.
+Note previews use the same instrument sound as playback.
+
+Give a sketch directions for the whole score or for specific passages.
+Deleting a sketch leaves the notes you placed in the score intact.
+Both actions are available in the app, CLI and MCP server.
+
+**Apple silicon · macOS 27 or later.** Download the Mac ZIP, quit
+Cantovellum, unzip the file and move the app to Applications.
+Replace the older copy if you have one. This preview has no autosave.
+
+[Hear Knotwork](https://cantovellum.mcclendo.net/#listen)
+· [Connect your agent](https://github.com/karl-mcclendon/Cantovellum#connect-your-agent)
+
 ## 0.1.1
 
 Choose **Cantovellum → Check for Updates…** to see if a newer preview

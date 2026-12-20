@@ -35,7 +35,7 @@ actor UnitRack {
     }
 
     private var entries: [Slot: Entry] = [:]
-    private var samplers: [SamplerKey: AudioUnitOwner] = [:]
+    private var samplers: [SamplerKey: (owner: AudioUnitOwner, preloaded: Bool)] = [:]
     var preparedParts: [String: PartResources] = [:]
 
     private struct SamplerKey: Hashable {
@@ -52,19 +52,25 @@ actor UnitRack {
         }
     }
 
-    func sampler(_ track: Track, pluck: Bool = false) throws -> AVAudioUnit {
+    func sampler(_ track: Track, pluck: Bool = false, preloading: Bool = false) throws -> AVAudioUnit {
         try Task.checkCancellation()
         let key = SamplerKey(track, pluck: pluck)
-        if let cached = samplers[key] { return cached.unit }
-        let sampler = AVAudioUnitSampler()
-        let owner = AudioUnitOwner(sampler)
+        let cached = samplers[key]
+        if let cached, preloading || cached.preloaded {
+            if !preloading { samplers[key]?.preloaded = false }
+            return cached.owner.unit
+        }
+        let owner = cached?.owner ?? AudioUnitOwner(AVAudioUnitSampler())
+        guard let sampler = owner.unit as? AVAudioUnitSampler, sampler.engine == nil else {
+            throw AudioFailure("The built-in sampler for \(track.name) is busy.")
+        }
         let bank = URL(fileURLWithPath: "/System/Library/Components/CoreAudio.component/Contents/Resources/gs_instruments.dls")
         let bankMSB = key.drums ? kAUSampler_DefaultPercussionBankMSB : kAUSampler_DefaultMelodicBankMSB
         try samplerLifecycleLock.withLock {
             try sampler.loadSoundBankInstrument(at: bank, program: UInt8(key.drums ? 0 : key.program),
                                                 bankMSB: UInt8(bankMSB), bankLSB: 0)
         }
-        samplers[key] = owner
+        samplers[key] = (owner, preloading)
         return sampler
     }
 

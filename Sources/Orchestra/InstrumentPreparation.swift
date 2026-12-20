@@ -95,8 +95,8 @@ extension UnitRack {
             try Task.checkCancellation()
             switch part.instrument {
             case .builtIn(_, _, let pluck):
-                _ = try sampler(track)
-                if pluck { _ = try sampler(track, pluck: true) }
+                _ = try sampler(track, preloading: true)
+                if pluck { _ = try sampler(track, pluck: true, preloading: true) }
             case .live:
                 let instrument = try await unit(track, renderRange: 0..<score.lengthTicks)
                 try await AUHost.waitForPatch(in: instrument)

@@ -35,11 +35,11 @@ extension Workspace {
     }
 
     func editPlugin(in track: Track, effectIndex: Int? = nil) {
-        if effectIndex == nil, track.instrument != nil, track.sound != nil {
+        if let effectIndex {
+            PluginEditors.shared.open(track: track, effect: effectIndex, in: self)
+        } else if track.instrument != nil {
             editSound(trackID: track.id, editPatch: true)
-            return
         }
-        PluginEditors.shared.open(track: track, effect: effectIndex, in: self)
     }
 
     func finishPluginEdits(for trackID: String) -> Bool {
@@ -70,10 +70,9 @@ private final class PluginEditors: NSObject, NSWindowDelegate {
 
     private struct Slot: Hashable {
         let trackID: String
-        let effect: Int?
+        let effect: Int
 
         func plugin(in track: Track) -> Plugin? {
-            guard let effect else { return track.instrument }
             return track.effects.indices.contains(effect) ? track.effects[effect] : nil
         }
     }
@@ -96,7 +95,7 @@ private final class PluginEditors: NSObject, NSWindowDelegate {
     private weak var workspace: Workspace?
     private var sessions: [Slot: Session] = [:]
 
-    func open(track: Track, effect: Int?, in workspace: Workspace) {
+    func open(track: Track, effect: Int, in workspace: Workspace) {
         let slot = Slot(trackID: track.id, effect: effect)
         guard let plugin = slot.plugin(in: track) else { return }
         if let session = sessions[slot] {
@@ -244,13 +243,9 @@ private final class PluginEditors: NSObject, NSWindowDelegate {
         workspace.edit("Edit Audio Units") { score in
             for (slot, state) in changes {
                 if let index = score.tracks.firstIndex(where: { $0.id == slot.trackID }) {
-                    if let effect = slot.effect {
-                        score.tracks[index].effects[effect].state = state
-                    } else {
-                        score.tracks[index].instrument?.state = state
-                    }
-                } else if let effect = slot.effect, let index = score.auxes.firstIndex(where: { $0.effectTrackID == slot.trackID }) {
-                    score.auxes[index].effects[effect].state = state
+                    score.tracks[index].effects[slot.effect].state = state
+                } else if let index = score.auxes.firstIndex(where: { $0.effectTrackID == slot.trackID }) {
+                    score.auxes[index].effects[slot.effect].state = state
                 }
             }
         }

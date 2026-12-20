@@ -330,8 +330,8 @@ private struct NoteProperties: View {
                     .font(.system(size: 11)).foregroundStyle(Color.studioLoop)
                     .fixedSize(horizontal: false, vertical: true)
             } else if playable.isEmpty && !attacks.isEmpty && !missing && !bypassed {
-                Text(choices.isEmpty ? "Add articulations in Part Sound."
-                     : "Verify the switches and Normal reset in Part Sound.")
+                Text(choices.isEmpty ? "Add articulations in Instrument Setup."
+                     : "Verify the switches and Normal reset in Instrument Setup.")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }
         }

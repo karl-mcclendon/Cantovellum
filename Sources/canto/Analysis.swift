@@ -266,7 +266,6 @@ struct Selection {
         var warnings: [JSON] = []
         var tracks: [JSON] = []
         let originals = Dictionary(uniqueKeysWithValues: source.tracks.map { ($0.id, $0) })
-        let available = score.tracks.contains(where: { $0.instrument != nil }) ? AUHost.available() : []
         for track in score.tracks {
             let notes = track.notes.sorted(by: Self.noteOrder)
             let ends = notes.map { $0.start + $0.duration }.sorted()
@@ -296,7 +295,10 @@ struct Selection {
                 }
                 last[note.pitch] = note
             }
-            if (56...60).contains(track.program) || (64...79).contains(track.program), let tick = firstCollision {
+            let assigned = original.currentSound
+            let written = assigned.hasInstrumentMetadata ? Instrument.find(assigned.suggestedPartName) : assigned.writtenInstrument
+            if let program = written?.program, (56...60).contains(program) || (64...79).contains(program),
+               let tick = firstCollision {
                 let ids = notes.prefix { $0.start <= tick }.filter { $0.start + $0.duration > tick }.map(\.id)
                 warnings.append(["code": "multiple_voices", "track": track.id, "peakVoices": peak,
                                  "tick": tick, "bar": tick / score.ticksPerBar + 1, "noteIDs": ids])
@@ -304,12 +306,12 @@ struct Selection {
             var item = track.channelSummary
             item["notes"] = notes.count
             item["peakVoices"] = peak
-            if let plugin = original.instrument, !available.contains(where: {
-                $0.type == plugin.type && $0.subtype == plugin.subtype && $0.manufacturer == plugin.manufacturer
-            }) {
-                let message = plugin.bypass ? "The missing instrument is bypassed. This part uses built-in playback."
-                    : "Install this instrument or set track.set bypass to true."
+            if let plugin = original.instrument, !AUHost.isRegistered(plugin) {
+                let fallback = assigned.isBBCDrumKit || assigned.isDrumKit ? "Drum Kit" : Instrument.lookup(assigned.program).name
+                let message = plugin.bypass ? "The missing plug-in is bypassed. This part uses \(fallback)."
+                    : "The app plays \(fallback) temporarily. Use --builtin to preview or instrument.apply to replace the assignment."
                 warnings.append(["code": "missing_instrument", "track": track.id, "name": plugin.name,
+                                 "instrument": assigned.name, "fallback": fallback,
                                  "bypass": plugin.bypass, "message": message])
             }
             if inspect {

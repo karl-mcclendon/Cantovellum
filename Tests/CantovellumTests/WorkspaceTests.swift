@@ -168,16 +168,15 @@ final class WorkspaceTests: XCTestCase {
         let part = original.tracks[0]
         let next = SoundPreset.builtIn(program: part.program)
         workspace.showPartSettings(part.id)
-        workspace.requestSound(next, on: part)
+        workspace.editSound(trackID: part.id)
         XCTAssertNil(workspace.properties)
-        let request = try XCTUnwrap(workspace.soundAssignment)
-        XCTAssertFalse(request.updatesVersion)
-        XCTAssertEqual(request.part, part)
-        XCTAssertEqual(request.sound, next)
+        let editor = try XCTUnwrap(workspace.soundEditor)
+        XCTAssertEqual(editor.track, part)
+        XCTAssertEqual(OverrideImpact.groups(part: editor.track, target: next).map(\.id), ["flutter"])
         XCTAssertEqual(workspace.score, original)
         XCTAssertNil(workspace.undoName)
         XCTAssertTrue(try workspace.applySound(next, on: part))
-        workspace.soundAssignment = nil
+        workspace.soundEditor = nil
         let changed = try XCTUnwrap(workspace.selectedTrack)
         let retained = try XCTUnwrap(changed.notes.first)
         XCTAssertEqual(retained.playbackTechniqueName, "Long Flutter")
@@ -205,14 +204,14 @@ final class WorkspaceTests: XCTestCase {
         let setup = try hornWorkspace([])
         let target = try XCTUnwrap(setup.selectedTrack?.currentSound)
         workspace.sounds.trust(try XCTUnwrap(target.instrument))
-        workspace.requestSound(target, on: track)
+        XCTAssertFalse(workspace.useSound(target, on: track.id))
         let issue = try XCTUnwrap(workspace.playbackIssue)
         XCTAssertEqual(workspace.selectedTrack, track)
         XCTAssertNil(workspace.undoName)
         XCTAssertEqual(workspace.affectedNotes(for: issue), [first.id, second.id])
         workspace.selectPlaybackNotes(workspace.affectedNotes(for: issue), on: issue.trackID)
         XCTAssertNotNil(workspace.setPlaybackTechnique(nil))
-        workspace.requestSound(target, on: try XCTUnwrap(workspace.selectedTrack))
+        XCTAssertTrue(workspace.useSound(target, on: track.id))
         XCTAssertEqual(workspace.selectedTrack?.currentSound, target)
     }
 
@@ -241,13 +240,15 @@ final class WorkspaceTests: XCTestCase {
         sound.revision = 2
         workspace.showPartSettings(part.id)
         XCTAssertEqual(workspace.properties, .part)
-        workspace.requestSound(sound, on: part)
+        workspace.editSound(trackID: part.id)
         XCTAssertNil(workspace.properties)
-        let review = try XCTUnwrap(workspace.soundAssignment)
-        XCTAssertTrue(review.updatesVersion)
-        XCTAssertEqual(review.part, part)
+        let editor = try XCTUnwrap(workspace.soundEditor)
+        XCTAssertEqual(editor.track, part)
+        let actions = SoundEditorActions(isGlobal: editor.isGlobal, part: editor.track, base: sound, draft: sound,
+                                         isSaved: true, invalid: false, hasReplacements: false)
+        XCTAssertEqual(actions.primary, .review)
         XCTAssertEqual(workspace.score, original)
-        workspace.soundAssignment = nil
+        workspace.soundEditor = nil
         XCTAssertThrowsError(try workspace.updateSoundVersion(sound, parts: [clear, part],
             byPart: [clear.id: ["flutter": nil], part.id: ["flutter": "missing"]]))
         XCTAssertEqual(workspace.score, original)

@@ -86,10 +86,9 @@ extension Canto {
                 Lead with a musical judgment and timestamps. Technical checks last.
                 """]
         case "plugins":
-            return ["plugins": try jsonObject(AUHost.available())]
-        case "instruments":
-            return ["instruments": try jsonObject(Instrument.all)]
-        case "sounds", "sound-default", "sound-remove":
+            return try pluginList(arguments)
+        case "sounds", "sound-default", "sound-remove", "instruments", "instrument-save", "instrument-remove",
+             "palettes", "palette-save", "palette-remove":
             return try libraryCommand(name, arguments, url: libraryURL)
         default: break
         }
@@ -97,6 +96,7 @@ extension Canto {
         switch name {
         case "demo", "new", "import":
             var score: Score
+            var palette: InstrumentPalette?
             switch name {
             case "import":
                 let source = try path("source")
@@ -106,7 +106,18 @@ extension Canto {
                 score = Score.demo()
             default:
                 let blank = arguments["blank"] as? Bool == true
-                if arguments["template"] != nil {
+                guard arguments["paletteRevision"] == nil || arguments["palette"] != nil else {
+                    throw Failure("paletteRevision requires palette.")
+                }
+                if let name = arguments["palette"] as? String {
+                    guard !blank, arguments["template"] == nil else {
+                        throw Failure("Choose one of blank, template or palette.")
+                    }
+                    let lookup = SoundLookup(url: libraryURL)
+                    let selected = try lookup.palette(name, revision: arguments["paletteRevision"] as? Int)
+                    score = try Score(tracks: lookup.library.tracks(for: selected))
+                    palette = selected
+                } else if arguments["template"] != nil {
                     guard !blank else { throw Failure("Use either blank or template") }
                     score = try ScoreStore.load(path("template")).newFromEnsemble()
                 } else {
@@ -131,7 +142,9 @@ extension Canto {
                 if let key = arguments["key"] as? Int { score.key = key }
                 if let value = arguments["mode"] as? String, let mode = Tonality(rawValue: value) { score.mode = mode }
             }
-            return try metadata(ScoreStore.save(score, to: url, expectedRevision: nil))
+            var result = try metadata(ScoreStore.save(score, to: url, expectedRevision: nil))
+            result["palette"] = palette?.summary
+            return result
         default: break
         }
         var score = try ScoreStore.load(url)
@@ -282,6 +295,8 @@ extension Canto {
             result["start"] = selection.ticks.lowerBound
             result["end"] = selection.ticks.upperBound
             return result
+        case "palette-capture":
+            return try paletteCommand(name, arguments, lookup: SoundLookup(url: libraryURL), score: score)
         case "edit", "sketch-delete", "sound-save":
             let revision: Int = try arguments.required("revision")
             if name == "sound-save" {

@@ -18,8 +18,9 @@ extension MusicXML {
         """
         for (index, track) in score.tracks.enumerated() {
             let id = "P\(index + 1)"
-            let drums = track.currentSound.isDrumKit
-            let name = drums ? "Drum Kit" : Instrument.lookup(track.program).name
+            let assigned = track.currentSound
+            let drums = assigned.isDrumKit
+            let name = assigned.hasInstrumentMetadata ? (assigned.partName ?? track.name) : assigned.writtenInstrument.name
             xml += """
             <score-part id="\(id)">
             <part-name>\(escape(track.name))</part-name>

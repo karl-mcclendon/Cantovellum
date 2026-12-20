@@ -66,7 +66,9 @@ extension StaffCanvas: NSViewToolTipOwner, NoteCanvas {
         guard let index = indexAt(point), score.tracks.indices.contains(index) else { return "" }
         let track = score.tracks[index]
         if soundButton(row: staff.rows[index]).contains(CGPoint(x: point.x, y: point.y + offset.y)) {
-            return "Configure sound · \(track.currentSound.name)"
+            let sound = track.currentSound
+            let status = sound.unavailable ? " · Missing \(sound.sourceName), playing \(sound.fallbackName)" : ""
+            return "Instrument Setup · \(sound.name)\(status)"
         }
         return "\(track.name) · Double-click to rename"
     }

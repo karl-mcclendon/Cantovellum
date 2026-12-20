@@ -16,10 +16,10 @@ typeset -aU files=(
     AGENTS.md CONTRIBUTING.md LICENSE LICENSING.md Makefile Package.swift README.md SECURITY.md
     Examples/LICENSE.txt Examples/README.md $scores
     Sources/Orchestra/Impulses/{chamber,stage,symphonic,hall,grand}.wav
-    Sources/Orchestra/Impulses/NOTICE.txt scripts/prepare-impulses.py
+    Sources/Orchestra/Impulses/NOTICE.txt scripts/prepare-impulses.py scripts/instrument-workflows.py
     Resources/{Cantovellum.svg,Cantovellum.icns,Info.plist} docs/images/score.png
     website/{LICENSE,Waterside.canto,icon.svg,index.html,knotwork.mp3,listen.js,score.png,site.css,staff.svg,version.json,wave.svg}
-    docs/{API,AUDIO,CLI,COMPOSITION,FEATURES,GUI,INTERCHANGE,Plugins,PUBLISHING,RELEASE}.md
+    docs/{API,AUDIO,CLI,COMPOSITION,FEATURES,GUI,INTERCHANGE,InstrumentWorkflows,Plugins,PUBLISHING,RELEASE}.md
     scripts/{bbc-smoke,icon}.swift scripts/{bbc-smoke,check-public-source,cli-smoke,package,package-smoke}.zsh
     scripts/{review-music-smoke,score-review-smoke,sketch-intent-smoke,sound-smoke,source-archive,source-archive-smoke,stage-package}.zsh
     scripts/{structure-music-smoke,structure-review-smoke}.zsh

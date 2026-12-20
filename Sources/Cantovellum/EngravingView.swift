@@ -522,7 +522,9 @@ class StaffCanvas: NSView {
             p.text(slot == 0 ? "M" : "S", face.midX, face.midY, .systemFont(ofSize: 10, weight: .semibold),
                    active ? .scoreInk : selected ? .headerInk : NSColor(white: 0.82, alpha: 1))
         }
-        drawSoundName(track.currentSound, in: soundButton(row: row), ink: sub, pen: p)
+        let assignment = track.currentSound
+        drawSoundName(assignment, in: soundButton(row: row),
+                      ink: assignment.unavailable ? NSColor(Color.studioLoop) : sub, pen: p)
         let more = moreButton(row: row)
         for offset in -1...1 { p.dot(more.midX + CGFloat(offset)*4.5, more.midY, 1.4, sub) }
         p.line(0, row.bottom, rect.maxX, row.bottom, NSColor.black.withAlphaComponent(0.34))
@@ -532,7 +534,7 @@ class StaffCanvas: NSView {
     private func drawSoundName(_ sound: SoundPreset, in rect: CGRect, ink: NSColor, pen: StaffInk) {
         let font = NSFont.systemFont(ofSize: 11)
         let limit = rect.width - 25
-        var title = sound.name as NSString
+        var title = (sound.unavailable ? "⚠ " + sound.name : sound.name) as NSString
         if title.size(withAttributes: [.font: font]).width > limit,
            sound == .builtIn(program: sound.program) || sound == .drumKit {
             title = String(sound.name.dropFirst("Built-in ".count)) as NSString

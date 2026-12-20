@@ -75,9 +75,27 @@ extension Workspace {
         replace(with: next)
     }
 
+    func newEmptyProject() {
+        guard prepareToReplace() else { return }
+        replace(with: Score())
+    }
+
     func newFromEnsemble() {
         guard prepareToReplace() else { return }
         replace(with: score.newFromEnsemble())
+    }
+
+    @discardableResult
+    func newFromPalette(_ palette: InstrumentPalette) throws -> Bool {
+        sounds.reload()
+        if let problem = sounds.problem { throw ScoreError.invalid(problem) }
+        guard sounds.library.palettes.contains(palette) else {
+            throw ScoreError.invalid("This palette changed in the library. Select the latest version.")
+        }
+        let next = try Score(tracks: sounds.library.tracks(for: palette))
+        try next.validate()
+        guard prepareToReplace() else { return false }
+        return replace(with: next)
     }
 
     @discardableResult
@@ -209,7 +227,21 @@ extension Workspace {
     func export(_ format: ExportFormat, part: Track? = nil, loop: Bool = false, aux: AuxChannel? = nil) {
         guard renderJob == nil else { return }
         guard commitEditing() else { return }
-        let snapshot = score
+        let snapshot = format == .audio ? score.resolvingMissingInstruments() : score
+        if format == .audio {
+            let missing = score.tracks.filter { track in
+                (part == nil || track.id == part?.id) && track.instrument?.bypass == false && track.currentSound.unavailable
+            }
+            if !missing.isEmpty {
+                let alert = NSAlert()
+                alert.messageText = "Bounce with built-in instruments?"
+                alert.informativeText = missing.map { "\($0.name) · \($0.currentSound.sourceName) missing, using \($0.currentSound.fallbackName)" }
+                    .joined(separator: "\n")
+                alert.addButton(withTitle: "Cancel")
+                alert.addButton(withTitle: "Bounce with Fallbacks")
+                guard alert.runModal() == .alertSecondButtonReturn else { return }
+            }
+        }
         let name = [snapshot.title, part?.name, aux?.name].compactMap { $0 }.joined(separator: " — ")
         let options = format == .audio ? BounceOptions(snapshot, format: lastBounceFormat, aux: aux, loop: loop) : nil
         guard let url = destination(options?.format.fileExtension ?? format.rawValue,

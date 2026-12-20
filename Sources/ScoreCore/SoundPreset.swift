@@ -97,6 +97,11 @@ public struct SoundPreset: Codable, Equatable, Sendable, Identifiable {
     public var name: String
     public var program: Int
     public var revision: Int
+    public var family: String?
+    public var collection: String?
+    public var partName: String?
+    public var preferredClef: Clef?
+    public var usesProgramAsFallback: Bool?
     var percussionBank: Bool?
     public var instrument: Plugin? {
         didSet {
@@ -162,7 +167,7 @@ public struct SoundPreset: Codable, Equatable, Sendable, Identifiable {
         originalPatch != nil || originalStateDigest != nil || originalTechniqueDigest != nil ? true : nil
     }
 
-    mutating func clearLocalEdits() {
+    package mutating func clearLocalEdits() {
         originalMappings = nil
         originalPatch = nil
         originalStateDigest = nil
@@ -170,19 +175,72 @@ public struct SoundPreset: Codable, Equatable, Sendable, Identifiable {
         originalCustomTechniques = nil
     }
 
-    public init(id: String = UUID().uuidString, name: String, program: Int, revision: Int = 0,
-                instrument: Plugin? = nil, patch: String = "", mappings: [ArticulationMapping] = []) {
+    public init(id: String = UUID().uuidString, name: String, program: Int? = nil, revision: Int = 0,
+                instrument: Plugin? = nil, patch: String = "", mappings: [ArticulationMapping] = [],
+                family: String? = nil, collection: String? = nil, partName: String? = nil,
+                preferredClef: Clef? = nil) {
         self.id = id
         self.name = name
-        self.program = program
+        self.program = program ?? (BBCArticulations.read(instrument)?.untunedPercussion == true ? DrumKit.program : 0)
+        self.usesProgramAsFallback = program == nil ? true : nil
         self.revision = revision
         self.instrument = instrument
         self.patch = patch
         self.mappings = mappings
+        self.family = family
+        self.collection = collection
+        self.partName = partName
+        self.preferredClef = preferredClef
     }
 
     public static func builtIn(program: Int) -> Self {
         Self(id: "builtin-\(program)", name: "Built-in \(Instrument.lookup(program).name)", program: program)
+    }
+
+    public var suggestedPartName: String {
+        partName ?? (id.hasPrefix("builtin-") ? writtenInstrument.name : name)
+    }
+
+    public var suggestedClef: Clef { preferredClef ?? writtenInstrument.clef }
+
+    package var hasInstrumentMetadata: Bool {
+        usesProgramAsFallback == true || family != nil || collection != nil || partName != nil || preferredClef != nil
+    }
+
+    public var suggestedRange: ClosedRange<Int>? {
+        guard hasInstrumentMetadata else { return writtenInstrument.suggestedRange }
+        return Instrument.find(suggestedPartName)?.suggestedRange
+    }
+
+    public func makeTrack(name: String? = nil, clef: Clef? = nil) throws -> Track {
+        let label = name ?? suggestedPartName
+        guard PatchTechnique.validLabel(label) else { throw ScoreError.invalid("Choose a valid part name.") }
+        var track = Track(name: label, program: program, clef: clef ?? suggestedClef)
+        try track.applySound(self)
+        return track
+    }
+
+    public var needsPatchCapture: Bool {
+        usesProgramAsFallback == true && instrument != nil && instrument?.state == nil
+    }
+
+    public func requireCapturedPatch() throws {
+        if needsPatchCapture {
+            throw ScoreError.invalid("Open \(name) in Instrument Setup, load and capture a patch, then save the instrument before using it.")
+        }
+    }
+
+    public mutating func capturePatch(_ state: Data) {
+        guard var plugin = instrument else { return }
+        let wasUntuned = isBBCDrumKit
+        plugin.state = state
+        plugin.bypass = false
+        instrument = plugin
+        if BBCArticulations.read(plugin)?.untunedPercussion == true {
+            program = DrumKit.program
+        } else if wasUntuned && usesProgramAsFallback == true {
+            program = 0
+        }
     }
 
     public func mapping(for written: Articulation) -> ArticulationMapping {
@@ -341,6 +399,9 @@ public struct SoundPreset: Codable, Equatable, Sendable, Identifiable {
               (0...127).contains(program), (0..<Int.max).contains(revision) else {
             throw ScoreError.invalid("Invalid sound name, ID, patch, instrument or version.")
         }
+        for value in [family, collection, partName].compactMap({ $0 }) where !label(value, max: 512) {
+            throw ScoreError.invalid("\(name) has an invalid family, collection or suggested part name.")
+        }
         guard !isDrumKit || program == DrumKit.program && instrument == nil else {
             throw ScoreError.invalid("The built-in drum bank requires a percussion part without an Audio Unit.")
         }
@@ -426,6 +487,14 @@ extension Track {
     public mutating func applySound(_ preset: SoundPreset) throws {
         try preset.validate()
         try stageSound(preset)
+    }
+
+    public mutating func assignInstrument(_ preset: SoundPreset) throws {
+        try preset.requireCapturedPatch()
+        var updated = self
+        updated.program = preset.program
+        try updated.applySound(preset)
+        self = updated
     }
 
     package mutating func stageSound(_ preset: SoundPreset) throws {

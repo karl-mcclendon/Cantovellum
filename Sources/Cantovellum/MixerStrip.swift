@@ -41,7 +41,7 @@ struct ChannelStrip: View {
         } actions: {
             Button("Part Settings…") { workspace.showPartSettings(part.id) }
             Button("All Sends…") { showSends = true }.disabled(workspace.score.auxes.isEmpty)
-            Button("Configure Part Sound…") { workspace.editSound(trackID: part.id) }
+            Button("Instrument Setup…") { workspace.editSound(trackID: part.id) }
             Button("Bounce Part…") { workspace.export(.audio, part: track) }.disabled(workspace.renderJob != nil)
             Divider()
             Button("Rename Part…") { workspace.renameTrack(track) }

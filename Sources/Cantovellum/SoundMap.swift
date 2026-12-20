@@ -53,7 +53,7 @@ struct SoundMapList: View {
                     VStack(spacing: 0) {
                         rows(choices.common)
                         if !choices.patch.isEmpty {
-                            section("On This Sound", marks: choices.patch)
+                            section("On This Instrument", marks: choices.patch)
                         }
                         ForEach(choices.groups) { group in
                             section(group.id, marks: group.marks)

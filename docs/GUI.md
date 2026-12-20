@@ -215,7 +215,7 @@ to Select, then clears the selection.
   Trills show **tr**, **tr H.T.** for a minor second (half step), or
   **tr W.T.** for a major second (whole step).
 - In Select, click a symbol or text direction on the staff to open its
-  [playback map](Plugins.md). **Part Sound** shows the selected note’s
+  [playback map](Plugins.md). **Instrument Setup** shows the selected note’s
   override alongside the written rule. The override takes precedence.
 - To change just the sound, select one or more notes and choose a patch
   technique under **Articulation**. **As written** restores playback from
@@ -249,30 +249,25 @@ beside **+** removes the selected part after confirmation. **⌘Z** restores
 its position, music, selection and settings. You can remove the last part
 and add another.
 
-Choose **Cantovellum → Instrument Setup…** or click **Sounds** in the
-toolbar to [set up sounds](Plugins.md) across projects. The left pane
-lists instruments by family and shows their defaults. Search by instrument,
-family or saved sound. You can audition and save sounds with no parts in
-the score.
+Choose **Cantovellum → Instrument Setup…** or click **Instruments** in
+the toolbar to [configure instruments and palettes](Plugins.md).
+Use **File → New Empty Score** to add individual parts or **File → New Score
+from Palette…** to start with a reusable ensemble.
 
-Choose **… → Part Settings…** on the staff, beside the Piano Roll part
-picker or on a mixer strip. **Edit → Part Settings…** opens the same
-controls for the selected part. **Instrument** changes the written
-instrument, default clef and sound. Existing pitches stay at concert pitch.
-Choose **Clef** to change only the staff clef. **Sound** changes
-playback while keeping the name, clef, notes, marks, controllers, mix and
-inserts. **Configure Part Sound…** is also available in the **Edit** and
-**Sound** menus. The waveform button beside
-**Markings** opens the selected note’s mapping.
+Click the assigned instrument under a part name or in **Part Settings**.
+The mixer strip menu and **Edit → Instrument Setup…** also open
+the assignment. Use **Clef** in **Part Settings** to change the staff
+clef. The waveform
+button beside **Markings** opens the selected note’s mapping.
 
-In **Part Sound** and **Instrument Setup**, pause playback and click or
-drag across the piano keys to hear the selected sound and articulation.
-**Written Markings** plays the selected rule. The keyboard shows the
-[note range and reserved switches](Plugins.md#try-a-sound) for the draft.
-In **Part Sound**, choose **Apply to Part** to use the previewed sound
-on this part or **Cancel** to keep the current sound. If you see
-**Review Updates…**, choose
-[which parts to update](Plugins.md#save-and-compare-versions).
+Press **⌘F** to search and **Return** to preview the first match. Pause
+playback and click or drag across the keyboard to hear the selected
+articulation. The keyboard shows the [note range and reserved
+switches](Plugins.md#try-a-sound). **⌘Return** performs the indicated
+action. Assigning a different instrument keeps the part’s name, clef,
+notes, marks, controllers, mix and inserts. **Esc** cancels the preview.
+Use **Review Updates…** to [choose which parts to
+update](Plugins.md#save-and-compare-versions).
 
 If a sound change makes overrides unavailable, review the affected pitches,
 bars and beats. Choose a replacement, clear the overrides with **As written**,
@@ -403,7 +398,7 @@ before using [features from schemas 2–4](API.md). Opening a score stops playba
 without a plug-in prompt. Use only trusted scores and plug-ins.
 
 A clean score reloads ordinary disk edits without rewinding, including
-instruments that [match the Sound Library](Plugins.md#reviewing-shared-scores).
+instruments that [match the instrument library](Plugins.md#reviewing-shared-scores).
 If an external edit adds or changes an unmatched instrument or an insert
 effect, click **Review…** in the status bar. **Trust and Reload** accepts
 the displayed revision. Cancel keeps the active score.

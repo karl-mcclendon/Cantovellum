@@ -29,7 +29,7 @@ extension SoundPreset {
             return AuditionRange(playable: Set(DrumKit.pitches), keyswitches: [], selectedKeyswitch: nil,
                                  source: .patch, hitNames: DrumKit.hitNames)
         }
-        let suggested = Instrument.lookup(program).suggestedRange
+        let suggested = suggestedRange
         let selected = trigger.sendsMIDI ? trigger : mapping(for: .normal).trigger
         var switches = Set<Int>()
         var hits = [Int: String]()

@@ -25,19 +25,23 @@ final class SoundLookup {
             choice = exact
         } else {
             let matches = try library.sounds.filter { !idOnly && $0.name.caseInsensitiveCompare(name) == .orderedSame }
-            guard let match = matches.first(where: { $0.program == program }) ?? matches.first else {
-                throw Failure("Unknown saved sound \(name). List sounds in this library to find the ID.", code: "not_found")
+            if let match = matches.first(where: { $0.program == program }) ?? matches.first {
+                guard program != nil || matches.count == 1 else {
+                    throw Failure("Multiple instruments named \(name). Use the instrument ID.", details: ["ids": matches.map(\.id)])
+                }
+                choice = match
+            } else if !idOnly, let builtIn = Instrument.find(name) {
+                choice = .builtIn(program: builtIn.program)
+            } else {
+                throw Failure("Unknown instrument \(name). Use instruments --search to find the ID in this library.",
+                              code: "not_found")
             }
-            guard program != nil || matches.count == 1 else {
-                throw Failure("Multiple sounds named \(name). Use the sound ID.", details: ["ids": matches.map(\.id)])
-            }
-            choice = match
         }
         if let program, program != choice.program {
             throw Failure("\(choice.name) is for \(Instrument.lookup(choice.program).name). Choose a \(Instrument.lookup(program).name) sound.")
         }
         if let revision, choice.revision != revision {
-            throw Failure("Sound version changed. Read sound \(choice.id) from this same library before retrying.", code: "conflict",
+            throw Failure("Instrument version changed. Inspect \(choice.id) in this same library before retrying.", code: "conflict",
                           details: ["sound": choice.id, "expected": revision, "actual": choice.revision])
         }
         return choice
@@ -45,6 +49,14 @@ final class SoundLookup {
 }
 
 extension SoundPreset {
+    var sourceStatus: String {
+        instrument.map { AUHost.isRegistered($0) ? "available" : "missing" } ?? "builtin"
+    }
+
+    var fallbackName: String {
+        isBBCDrumKit ? SoundPreset.drumKit.writtenInstrument.name : writtenInstrument.name
+    }
+
     private func techniqueDetails() throws -> [JSON] {
         let items = techniques
         guard !items.isEmpty else { return [] }
@@ -69,8 +81,14 @@ extension SoundPreset {
 
     var summary: JSON {
         var result: JSON = ["id": id, "name": name, "revision": revision, "program": program,
-                            "writtenInstrument": writtenInstrument.name,
-                            "source": instrument?.name ?? "General MIDI"]
+                            "writtenInstrument": hasInstrumentMetadata ? suggestedPartName : writtenInstrument.name,
+                            "source": instrument?.name ?? "General MIDI", "sourceID": instrument?.sourceID ?? "builtin",
+                            "sourceStatus": sourceStatus,
+                            "needsPatchCapture": needsPatchCapture,
+                            "fallback": fallbackName,
+                            "partName": suggestedPartName, "clef": suggestedClef.rawValue]
+        result["family"] = family
+        result["collection"] = collection
         result["scope"] = Self.builtIns(for: program).contains(self) ? "builtin" : (revision == 0 ? "local" : "pinned")
         if isDrumKit { result["percussionBank"] = true }
         if let localMarks, !localMarks.isEmpty { result["localMarks"] = localMarks.map(\.rawValue) }
@@ -91,7 +109,7 @@ extension SoundPreset {
         result["canRevertTechniques"] = canRevertTechniques
         if revision > 0 {
             if let library = try? lookup.library {
-                if let latest = library.sounds.first(where: { $0.id == id && $0.program == program }) {
+                if let latest = library.sounds.first(where: { $0.id == id }) {
                     result["libraryRevision"] = latest.revision
                     result["techniquesChanged"] = latest.techniques != techniques
                     result["changedMappings"] = Articulation.allCases.filter {
@@ -126,7 +144,7 @@ extension SoundPreset {
         return result
     }
 
-    func inspection(in library: SoundLibrary, detailed: Bool) throws -> JSON {
+    func inspection(in library: SoundLibrary, detailed: Bool, full: Bool = true) throws -> JSON {
         var result = summary
         if revision > 0 { result["scope"] = "library" }
         result["default"] = library.defaultSound(for: program).id == id
@@ -140,7 +158,12 @@ extension SoundPreset {
             result["techniques"] = try techniqueDetails()
             result["firstFreeKeyswitch"] = firstFreeKeyswitch
             result["hasCustomTechniques"] = hasCustomTechniques
-            result["mappings"] = try jsonObject(Articulation.allCases.map { mapping(for: $0) })
+            let labels = Set(mappings.map(\.written))
+            let rows = Articulation.allCases.map { mapping(for: $0) }.filter {
+                full || $0.written == .normal || labels.contains($0.written) || $0.trigger.sendsMIDI
+            }
+            result["mappings"] = try jsonObject(rows)
+            if !full { result["omittedMappings"] = Articulation.allCases.count - rows.count }
             if let instrument { result["instrument"] = Canto.component(instrument) }
         }
         return result
@@ -149,7 +172,8 @@ extension SoundPreset {
 
 extension Track {
     var partSummary: JSON {
-        ["id": id, "name": name, "program": program, "writtenInstrument": currentSound.writtenInstrument.name,
+        ["id": id, "name": name, "clef": clef.rawValue, "program": program,
+         "writtenInstrument": currentSound.hasInstrumentMetadata ? currentSound.partName ?? name : currentSound.writtenInstrument.name,
          "sound": currentSound.summary, "sends": sends]
     }
 
@@ -157,11 +181,19 @@ extension Track {
         var preset = currentSound
         var row: ArticulationMapping?
         switch operation {
-        case "sound.apply":
-            preset = try sounds.resolve(args.required("sound"), program: program, revision: args["soundRevision"] as? Int)
+        case "sound.apply", "instrument.apply":
+            let key = operation == "sound.apply" ? "sound" : "instrument"
+            let name: String = try args.required(key)
+            let expected = SoundLookup.isSpecial(name) ? program : nil
+            let choice = try sounds.resolve(name, program: expected, revision: args[key + "Revision"] as? Int)
+            try choice.requireCapturedPatch()
+            try assignInstrument(choice)
+            return partSummary
         case "sound.template":
             guard let value = SoundTemplate(rawValue: try args.required("template")) else { throw Failure("Unknown template") }
-            guard value == .builtIn || program == 73 else { throw Failure("Choose a Flute track for this template.") }
+            guard value == .builtIn || program == 73 || preset.hasInstrumentMetadata else {
+                throw Failure("Choose a Flute track for this template.")
+            }
             preset.applyTemplate(value)
         case "sound.technique.set":
             let trigger: JSON = try args.required("trigger")
@@ -204,7 +236,7 @@ extension Track {
                     throw Failure("The selected techniqueId supplies the name and trigger. Omit technique and trigger.")
                 }
                 guard let item = preset.techniques.first(where: { $0.id == id }) else {
-                    throw Failure("Unknown technique \(id). List sound.techniques with playback analysis.")
+                    throw Failure("Unknown technique \(id). Inspect instruments --instrument NAME_OR_ID or analyze the track with --playback.")
                 }
                 preset.assignTechnique(item, to: written)
             }
@@ -257,6 +289,13 @@ private extension Dictionary where Key == String, Value == Any {
 extension Canto {
     static func libraryCommand(_ command: String, _ arguments: JSON, url: URL) throws -> JSON {
         let lookup = SoundLookup(url: url)
+        switch command {
+        case "instruments": return try instruments(arguments, lookup: lookup)
+        case "instrument-save": return try saveInstrument(arguments, lookup: lookup)
+        case "palettes", "palette-save", "palette-remove":
+            return try paletteCommand(command, arguments, lookup: lookup)
+        default: break
+        }
         var library = try lookup.library
         let program = try arguments.writtenProgram()
         if command == "sounds", arguments["sound"] == nil {
@@ -265,15 +304,17 @@ extension Canto {
             return ["sounds": try presets.map { try $0.inspection(in: library, detailed: false) },
                     "templates": SoundTemplate.allCases.map(\.rawValue)]
         }
-        let preset = try lookup.resolve(arguments.required("sound"), program: program,
-                                        revision: arguments["soundRevision"] as? Int, idOnly: command == "sound-remove")
+        let key = command == "instrument-remove" ? "instrument" : "sound"
+        let preset = try lookup.resolve(arguments.required(key), program: program,
+                                        revision: arguments[key + "Revision"] as? Int, idOnly: command.hasSuffix("-remove"))
         switch command {
-        case "sound-remove":
+        case "sound-remove", "instrument-remove":
             try library.remove(preset)
             let replacement = library.defaultSound(for: preset.program)
             return ["removed": try preset.inspection(in: library, detailed: false),
                     "default": try replacement.inspection(in: library, detailed: false)]
         case "sound-default":
+            try preset.requireCapturedPatch()
             try library.setDefault(preset)
             return ["default": try preset.inspection(in: library, detailed: false)]
         default:
@@ -293,7 +334,7 @@ extension Canto {
             guard let revision = arguments["soundRevision"] as? Int else {
                 throw Failure("Publishing a version requires soundRevision (--sound-revision). Read the current version in this library.")
             }
-            let current = try lookup.resolve(target, program: track.program, revision: revision, idOnly: true)
+            let current = try lookup.resolve(target, program: nil, revision: revision, idOnly: true)
             preset.id = current.id
             preset.revision = revision
             preset.name = arguments["name"] as? String ?? current.name
@@ -305,9 +346,15 @@ extension Canto {
             preset.name = name
             preset.revision = 0
         }
-        if let patch = arguments["patch"] as? String { preset.patch = patch }
+        try preset.configure(arguments)
+        if arguments["default"] as? Bool == true { try preset.requireCapturedPatch() }
         let saved = try library.save(preset, makeDefault: arguments["default"] as? Bool == true)
-        return ["id": score.id, "revision": score.revision, "sound": try saved.inspection(in: library, detailed: false),
-                "apply": ["op": "sound.apply", "track": id, "sound": saved.id, "soundRevision": saved.revision] as JSON]
+        var result: JSON = ["id": score.id, "revision": score.revision, "sound": try saved.inspection(in: library, detailed: false)]
+        if let capture = saved.captureInstructions {
+            result["capture"] = capture
+        } else {
+            result["apply"] = ["op": "sound.apply", "track": id, "sound": saved.id, "soundRevision": saved.revision] as JSON
+        }
+        return result
     }
 }

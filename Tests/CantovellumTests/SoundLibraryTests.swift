@@ -13,9 +13,9 @@ final class SoundLibraryTests: XCTestCase {
         let store = SoundStore { try SoundLibrary.load(from: url) }
         try store.update { try $0.setDefault(.drumKit) }
         for query in ["GM drum kit", "Drum Kit", "Built-in Drum Kit"] {
-            let groups = InstrumentBrowser.groups(in: store.library, search: query, savedOnly: false)
-            XCTAssertEqual(InstrumentBrowser.searchSound(in: store.library, search: query, groups: groups), .drumKit)
-            XCTAssertEqual(SoundLibraryView.partSoundResults(SoundPreset.builtIns(for: 117), search: query), [.drumKit])
+            let directory = InstrumentDirectory(library: store.library, search: query)
+            XCTAssertEqual(directory.submitted(currentProgram: 117), .drumKit)
+            XCTAssertEqual(directory.groups.flatMap(\.sounds), [.drumKit])
         }
         let part = store.makePart(.lookup(117))
         XCTAssertEqual(part.name, "Drum Kit")
@@ -123,9 +123,8 @@ final class SoundLibraryTests: XCTestCase {
         workspace.reviewPlugins = { _ in XCTFail("Unexpected review for a saved default."); return false }
         let external = SoundPreset(name: "External flute", program: 73,
                                    instrument: Plugin(subtype: "Fake", manufacturer: "Test", state: Data([1])))
-        var expected = try writer.save(external, makeDefault: true)
+        let expected = try writer.save(external, makeDefault: true)
         await store.refreshIfNeeded()
-        expected.instrument?.bypass = true
         XCTAssertEqual(workspace.makePart(flute).currentSound, expected)
         XCTAssertEqual(workspace.selectedTrack, bob)
     }
@@ -406,16 +405,16 @@ final class SoundLibraryTests: XCTestCase {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
         var library = SoundLibrary(url: url)
-        let groups = InstrumentBrowser.groups(in: library, search: "", savedOnly: false)
-        XCTAssertEqual(groups.flatMap { $0 }, Instrument.all)
-        XCTAssertTrue(groups.allSatisfy { Set($0.map(\.family)).count == 1 })
-        XCTAssertTrue(InstrumentBrowser.groups(in: library, search: "", savedOnly: true).isEmpty)
+        let groups = InstrumentDirectory(library: library).groups
+        XCTAssertEqual(groups.flatMap(\.sounds), Instrument.all.flatMap { SoundPreset.builtIns(for: $0.program) })
+        XCTAssertTrue(groups.allSatisfy { Set($0.sounds.map(\.writtenInstrument.family)).count == 1 })
         try library.save(SoundPreset(name: "Warm", program: 42))
         try library.save(SoundPreset(name: "Soft", program: 73), makeDefault: true)
         let plugin = Plugin(name: "Studio: Chamber Winds", state: Data([1]))
         try library.save(SoundPreset(name: "Section", program: 73, instrument: plugin, patch: "Airy"))
         func programs(_ query: String, savedOnly: Bool = false) -> [Int] {
-            InstrumentBrowser.groups(in: library, search: query, savedOnly: savedOnly).flatMap { $0.map(\.program) }
+            let results = InstrumentDirectory(library: library, search: query).groups.flatMap(\.sounds)
+            return Set(results.filter { !savedOnly || $0.revision > 0 }.map(\.program)).sorted()
         }
         XCTAssertEqual(programs("", savedOnly: true), [42, 73])
         XCTAssertEqual(programs("violoncello"), [42])
@@ -433,11 +432,10 @@ final class SoundLibraryTests: XCTestCase {
         let plugin = Plugin(name: "Studio: Chamber Winds", state: Data([1]))
         let solo = try library.save(SoundPreset(name: "Solo", program: 73, instrument: plugin), makeDefault: true)
         let alternate = try library.save(SoundPreset(name: "Solo breath", program: 73, instrument: plugin, patch: "Airy"))
-        try library.save(SoundPreset(name: "Cello", program: 42, patch: "Airy"))
+        let cello = try library.save(SoundPreset(name: "Cello", program: 42, patch: "Airy"))
 
         func submitted(_ search: String) -> SoundPreset? {
-            let groups = InstrumentBrowser.groups(in: library, search: search, savedOnly: true)
-            return InstrumentBrowser.searchSound(in: library, search: search, groups: groups)
+            InstrumentDirectory(library: library, search: search).submitted(currentProgram: 73)
         }
 
         XCTAssertEqual(submitted("flute AIRY"), alternate)
@@ -445,11 +443,71 @@ final class SoundLibraryTests: XCTestCase {
         XCTAssertEqual(submitted("solo"), solo)
         XCTAssertNil(submitted("chamber winds"))
         XCTAssertNil(submitted("airy"))
-        XCTAssertNil(submitted("cello"))
+        XCTAssertEqual(submitted("cello"), cello)
         XCTAssertNil(submitted("violoncello"))
         XCTAssertNil(submitted("strings"))
         XCTAssertNil(submitted("unknown"))
         XCTAssertNil(submitted(""))
+    }
+
+    @MainActor
+    func testLibraryCatalogSearchAndSelectionKeepScoreCopiesSeparate() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var library = SoundLibrary(url: url)
+        let source = Plugin(name: "Xfer: Serum", state: Data([1]))
+        let tide = try library.save(SoundPreset(name: "Glass Tide", instrument: source, patch: "Tidal"))
+        XCTAssertNil(InstrumentDirectory(library: library, search: "piano").key(for: tide))
+        var withFallback = tide
+        withFallback.program = 73
+        XCTAssertFalse(InstrumentSearch("flute").matches(withFallback))
+        var change = tide
+        change.family = "Ambient"
+        change.collection = "My synths"
+        change.partName = "Glass Atmosphere"
+        change.program = 89
+        let revision = try library.save(change)
+        let directory = InstrumentDirectory(library: library, current: tide, selected: revision)
+        XCTAssertEqual(directory.groups.prefix(2).map(\.id), [.score, .saved("Ambient")])
+        let pinned = try XCTUnwrap(directory.key(for: tide))
+        let saved = try XCTUnwrap(directory.key(for: revision))
+        XCTAssertNotEqual(pinned, saved)
+        XCTAssertEqual(directory.sound(for: pinned), tide)
+        XCTAssertEqual(directory.sound(for: saved), revision)
+        let search = InstrumentDirectory(library: library, search: "serum ambient synths atmosphere tidal")
+        XCTAssertEqual(search.submitted(currentProgram: 0), revision)
+        var local = revision
+        local.patch = "Another patch"
+        let variants = InstrumentDirectory(library: library, current: local, selected: local, search: "Glass Tide")
+        XCTAssertEqual(variants.groups.flatMap(\.sounds), [local, revision])
+        XCTAssertNil(variants.submitted(currentProgram: 89))
+        let exact = InstrumentDirectory(library: library, current: revision, selected: revision, search: "Glass Tide")
+        XCTAssertEqual(exact.groups.flatMap(\.sounds), [revision])
+    }
+
+    func testPluginBrowserGroupsEditionsAndNeverUsesAnAssignedPatchAsANewSource() throws {
+        let available = Plugin(subtype: "Sant", manufacturer: "SpFi", name: "BBC Symphony Orchestra")
+        var source = available
+        source.state = Data([1])
+        let core = SoundPreset(name: "BBC Core Flute", instrument: source, collection: "Core")
+        source.state = Data([2])
+        let discover = SoundPreset(name: "Solo Flute", instrument: source, collection: "Discover")
+        let opus = Plugin(subtype: "Opus", manufacturer: "East", name: "EastWest: Opus", state: Data([3]), bypass: true)
+        let pipes = SoundPreset(name: "Pipes", instrument: opus)
+        let sources = InstrumentSource.sources(installed: [available], saved: [core, discover, pipes], selected: opus)
+        XCTAssertEqual(sources.count, 3)
+        let bbc = try XCTUnwrap(sources.first { InstrumentSearch("bbcso spitfire").matches($0.plugin) })
+        let directory = InstrumentDirectory(library: SoundLibrary(), current: discover, search: "BBCSO Discover")
+        XCTAssertEqual(directory.submitted(currentProgram: 0), discover)
+        XCTAssertTrue(bbc.available)
+        XCTAssertEqual(bbc.instruments, [core, discover])
+        XCTAssertEqual(bbc.plugin, available)
+        let missing = try XCTUnwrap(sources.first { InstrumentSearch("Opus").matches($0.plugin) })
+        XCTAssertFalse(missing.available)
+        XCTAssertEqual(missing.instruments, [pipes])
+        XCTAssertNil(missing.plugin?.state)
+        XCTAssertEqual(missing.plugin?.bypass, false)
+        XCTAssertEqual(sources.last?.id, .builtIn)
     }
 
     @MainActor
@@ -518,15 +576,47 @@ final class SoundLibraryTests: XCTestCase {
             workspace.editSound(mark: .staccato)
             try snapshot(workspace, filename: advanced ? "SoundTriggers.png" : "SoundLibrary.png")
         }
-        _ = try store.update { try $0.save(SoundPreset(name: "Solo flute", program: 73), makeDefault: true) }
+        let solo = try store.update {
+            try $0.save(SoundPreset(name: "Solo flute", program: 73, instrument: Plugin(state: Data([1])),
+                                    patch: "Concert flute", family: "Woodwinds", collection: "Chamber"), makeDefault: true)
+        }
         _ = try store.update { try $0.save(SoundPreset(name: "Flute section", program: 73)) }
-        let workspace = Workspace(score: Score(tracks: [Track(name: "Bob", program: 73)]), sounds: store)
+        let plugin = Plugin(subtype: "Gone", manufacturer: "Test", name: "EastWest: Opus", state: Data([2]))
+        let pipes = SoundPreset(name: "Highland Pipes", program: 0, instrument: plugin, patch: "Pipes")
+        let parts = try [solo.makeTrack(name: "Flute I"), solo.makeTrack(name: "Flute II · Principal and Alto Doubling"),
+                         pipes.makeTrack(name: "Bagpipes")]
+        let workspace = Workspace(score: Score(title: "North Sea", tracks: parts), sounds: store)
         workspace.configureInstruments()
         try snapshot(workspace, filename: "InstrumentSetup.png")
+        workspace.soundEditor = nil
+        _ = try store.update { try $0.save(solo) }
+        workspace.editSound(trackID: parts[1].id)
+        try snapshot(workspace, filename: "InstrumentAssigned.png")
+        try snapshot(workspace, filename: "InstrumentAssignedCompact.png", compact: true)
+        workspace.soundEditor = nil
+        workspace.editSound(trackID: parts[2].id)
+        try snapshot(workspace, filename: "InstrumentMissing.png")
+        try snapshot(workspace, filename: "InstrumentMissingCompact.png", compact: true)
+        workspace.soundEditor = nil
+        workspace.configureInstruments(section: .plugins)
+        try snapshot(workspace, filename: "InstrumentPlugins.png")
+        workspace.soundEditor = nil
+        let ensemble = store.library.palette(name: "Concert Draft", tracks: parts)
+        _ = try store.update { try $0.savePalette(ensemble) }
+        workspace.configureInstruments(section: .palettes)
+        try snapshot(workspace, filename: "InstrumentPalettes.png")
+        try snapshot(workspace, filename: "InstrumentPalettesCompact.png", compact: true)
+        XCTAssertEqual(workspace.score.tracks, parts)
+        XCTAssertNil(workspace.undoName)
 
-        func snapshot(_ workspace: Workspace, filename: String) throws {
+        func snapshot(_ workspace: Workspace, filename: String, compact: Bool = false) throws {
             let editor = try XCTUnwrap(workspace.soundEditor)
-            let host = NSHostingView(rootView: SoundLibraryView(workspace: workspace, editor: editor))
+            let size = compact ? CGSize(width: 900, height: 580) : nil
+            let host = NSHostingView(rootView: SoundLibraryView(workspace: workspace, editor: editor, availableSize: size))
+            if let size {
+                XCTAssertLessThanOrEqual(host.fittingSize.width, size.width)
+                XCTAssertLessThanOrEqual(host.fittingSize.height, size.height)
+            }
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),
                                   styleMask: .borderless, backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false

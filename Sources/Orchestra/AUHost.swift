@@ -27,6 +27,14 @@ public enum AUHost {
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
+    package static func isRegistered(_ plugin: Plugin) -> Bool {
+        guard let type = value(plugin.type), types.contains(type),
+              let subtype = value(plugin.subtype), let vendor = value(plugin.manufacturer) else { return false }
+        var description = AudioComponentDescription(componentType: type, componentSubType: subtype,
+                                                    componentManufacturer: vendor, componentFlags: 0, componentFlagsMask: 0)
+        return !ConvolutionUnit.matches(description) && AudioComponentFindNext(nil, &description) != nil
+    }
+
     public static func makeUnit(_ plugin: Plugin) async throws -> AVAudioUnit {
         try await makeUnit(plugin, forRendering: false)
     }

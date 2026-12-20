@@ -4,6 +4,32 @@ import ScoreCore
 import XCTest
 
 final class InterchangeTests: XCTestCase {
+    func testInstrumentWithoutSuggestedNameExportsWrittenPartAndPrivateFallback() throws {
+        let file = temporary("musicxml")
+        var patch = SoundPreset(name: "Private patch", instrument: Plugin(name: "Serum"))
+        patch.program = 73
+        var part = try patch.makeTrack(name: "Glass & Wind")
+        part.notes = [Note(pitch: 72)]
+        try InterchangeIO.write(Score(tracks: [part]), to: file)
+        let xml = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertTrue(xml.contains("<instrument-name>Glass &amp; Wind</instrument-name>"))
+        XCTAssertTrue(xml.contains("<midi-program>74</midi-program>"))
+        XCTAssertFalse(xml.contains("Private patch"))
+        XCTAssertFalse(xml.contains("Serum"))
+    }
+
+    func testCustomInstrumentKeepsItsNameSeparateFromItsMIDIFallback() throws {
+        let file = temporary("musicxml")
+        let bass = SoundPreset(name: "Kontakt Bass Flute", family: "Woodwinds", partName: "Bass Flute")
+        var part = try bass.makeTrack(name: "Wind II")
+        part.notes = [Note(pitch: 48)]
+        try InterchangeIO.write(Score(tracks: [part]), to: file)
+        let xml = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertTrue(xml.contains("<part-name>Wind II</part-name>"))
+        XCTAssertTrue(xml.contains("<instrument-name>Bass Flute</instrument-name>"))
+        XCTAssertTrue(xml.contains("<midi-program>1</midi-program>"))
+    }
+
     private func temporary(_ suffix: String) -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(suffix)
         addTeardownBlock { try? FileManager.default.removeItem(at: url) }

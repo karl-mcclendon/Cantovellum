@@ -64,7 +64,8 @@ isolates its library in a temporary directory.
 
 | Capability | State and boundary | Acceptance gate |
 | --- | --- | --- |
-| Instrument Setup | Implemented. **Cantovellum → Instrument Setup…** and **Sounds** work without a selected part. The browser lists defaults by instrument. | With no parts, search by family and choose Flute. Edit and audition a map, save it, then find Flute by the saved sound’s name. Verify the score is unchanged. |
+| Instrument Setup | Implemented. **Cantovellum → Instrument Setup…** and **Instruments** work without a selected part. Plug-ins, instruments and palettes share a panel. | With no parts, search by family and choose Flute. Edit and audition a map, save it, then find Flute by the saved sound’s name. Verify the score is unchanged. |
+| Palettes | Ordered, named parts from any source. Existing scores retain the assignments they started with. | Run the [instrument workflows](InstrumentWorkflows.md) including repeated parts, versioning and missing plug-ins. |
 | Sound assignment | Implemented. Switching sounds preserves the written part, automation, mix and inserts. | Click a staccato dot in Select. Change Length to 30% and use the draft for Bob. Check the written dot and timing, then undo and verify the original map. |
 | Patch articulations | Implemented. Each sound lists its techniques independently of written markings. Supported BBCSO patches supply them automatically. | Add an articulation, assign it to a marking and audition. Edit the switch and verify the linked rule updates. Reset the marking and verify the articulation remains available. |
 | Note playback | Note Properties edits selected attacks and identifies the first note of a tie. Sound changes offer reassignment for unavailable overrides. | Assign conflicting switches to a chord. Verify the bar and beat, use **Select Chord** and assign one switch. Click a dot to check the override. Change sounds, review affected notes and undo. |

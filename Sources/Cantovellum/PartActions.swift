@@ -3,21 +3,30 @@ import ScoreCore
 
 extension Workspace {
     func addTrack() {
-        let menu = NSMenu(title: "Add Part")
-        let popular = [0, 73, 68, 60, 46, 40, 42]
-        for program in popular {
-            menu.command(Instrument.lookup(program).name) { self.addTrack(program: program) }
+        configureInstruments()
+    }
+
+    @discardableResult
+    func addInstrument(_ preset: SoundPreset) throws -> Bool {
+        try preset.requireCapturedPatch()
+        var part = try preset.makeTrack()
+        part.name = Self.availablePartName(part.name, in: score.tracks.map(\.name))
+        if !preset.unavailable {
+            guard sounds.approve(preset, for: Track(name: part.name, program: part.program), review: reviewPlugins) else { return false }
         }
-        menu.addItem(.separator())
-        var family: NSMenu?
-        for instrument in Instrument.all {
-            if family?.title != instrument.family { family = menu.section(instrument.family) }
-            if instrument.program == DrumKit.program {
-                family?.command("Drum Kit") { self.addTrack(program: DrumKit.program, drumKit: true) }
-            }
-            family?.command(instrument.name) { self.addTrack(program: instrument.program) }
+        insertTrack(part, after: selectedTrackID)
+        return score.tracks.contains(where: { $0.id == part.id })
+    }
+
+    static func availablePartName(_ name: String, in existing: [String]) -> String {
+        let used = Set(existing.map { $0.lowercased() })
+        var next = name
+        var suffix = 2
+        while used.contains(next.lowercased()) {
+            next = "\(name) \(suffix)"
+            suffix += 1
         }
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        return next
     }
 
     func addTrack(program: Int, drumKit: Bool = false) {
@@ -29,12 +38,7 @@ extension Workspace {
             do { try part.applySound(sound) }
             catch { report(error.localizedDescription); return }
         }
-        let name = part.name
-        var suffix = 2
-        while score.tracks.contains(where: { $0.name == part.name }) {
-            part.name = "\(name) \(suffix)"
-            suffix += 1
-        }
+        part.name = Self.availablePartName(part.name, in: score.tracks.map(\.name))
         insertTrack(part, after: selectedTrackID)
     }
 
@@ -43,6 +47,7 @@ extension Workspace {
         part.restrictSends(to: score.auxes)
         let index = score.tracks.firstIndex { $0.id == id }.map { $0 + 1 } ?? score.tracks.count
         edit("Add Part") { $0.tracks.insert(part, at: index) }
+        guard score.tracks.contains(where: { $0.id == part.id }) else { return }
         selectTrack(part.id)
         restSelected = true
     }
@@ -61,7 +66,7 @@ extension Workspace {
     func renameTrack(_ track: Track) {
         let alert = NSAlert()
         alert.messageText = "Rename “\(track.name)”"
-        alert.informativeText = "The instrument and sound stay the same."
+        alert.informativeText = "The assigned instrument stays the same."
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 270, height: 25))
         field.stringValue = track.name
         field.setAccessibilityLabel("Part name")
@@ -98,7 +103,7 @@ extension Workspace {
         let menu = NSMenu(title: track.name)
         menu.command("Part Settings…") { self.showPartSettings(track.id) }
         menu.command("Rename Part…") { self.renameTrack(track) }
-        menu.command("Change Sound…") { self.editSound(trackID: track.id) }
+        menu.command("Instrument Setup…") { self.editSound(trackID: track.id) }
         menu.addItem(.separator())
         menu.command("Duplicate Part") { self.duplicateTrack(track.id) }
         menu.command("Move Part Up", enabled: { self.score.tracks.first?.id != track.id }) {

@@ -151,7 +151,7 @@ final class StudioTests: XCTestCase {
             try XCTUnwrap(root.item(withTitle: menu)?.submenu?.item(withTitle: title) as? ActionItem, title)
         }
         let setup = try command("Cantovellum", "Instrument Setup…")
-        let part = try command("Edit", "Configure Part Sound…")
+        let part = try command("Edit", "Instrument Setup…")
         let add = try command("Edit", "Add Part")
         let undo = try command("Edit", "Undo")
         let cycle = try command("Transport", "Cycle")

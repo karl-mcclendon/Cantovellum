@@ -116,19 +116,6 @@ struct StudioView: View {
         .sheet(item: $workspace.soundEditor) { editor in
             SoundLibraryView(workspace: workspace, editor: editor).environmentObject(workspace)
         }
-        .sheet(item: $workspace.soundAssignment) { assignment in
-            let part = assignment.part
-            let target = assignment.sound
-            if assignment.updatesVersion {
-                SoundVersionSheet(workspace: workspace, sound: target, preferredPart: part.id)
-            } else {
-                OverrideReview(title: "\(part.name) · \(target.versionName)",
-                               action: assignment.instrument == nil ? "Change Sound" : "Change Instrument",
-                               part: part, target: target, score: workspace.score) { replacements in
-                    try workspace.applySound(target, on: part, for: assignment.instrument, replacements: replacements)
-                }
-            }
-        }
         .alert("Articulation conflict", isPresented: Binding(
             get: { workspace.playbackIssue != nil },
             set: { if !$0 { workspace.playbackIssue = nil } }
@@ -260,13 +247,13 @@ private struct TransportBar: View {
                                   action: w.configureInstruments)
                 } else {
                     Button(action: w.configureInstruments) {
-                        Label("Sounds", systemImage: "music.note.list").padding(.horizontal, 9).frame(height: 31)
+                        Label("Instruments", systemImage: "music.note.list").padding(.horizontal, 9).frame(height: 31)
                     }
                     .buttonStyle(StudioButton())
                     .fixedSize()
                     .disabled(!w.canPresentSheet)
-                    .accessibilityLabel("Sounds, Instrument Setup")
-                    .help("Instrument Setup • Manage sounds, articulation maps and defaults across projects")
+                    .accessibilityLabel("Instrument Setup")
+                    .help("Instrument Setup • Plug-ins, instruments and palettes")
                 }
                 ViewThatFits(in: .horizontal) {
                     Button { w.export(.audio) } label: {

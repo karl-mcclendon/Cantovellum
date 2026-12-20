@@ -101,10 +101,10 @@ Separate renders of randomized instruments can differ.
 
 ## Percussion
 
-Choose **Add Part → Percussion → Drum Kit** for the current kit. Select
+Choose **Add Part** and search for **Drum Kit** for the current kit. Select
 **Built-in Drum Kit** under **Part Settings → Sound** for General MIDI.
 Select a note, press **⌘I** and use **Drum** to change hits. The keyboard in
-**Part Sound** names the hit under the pointer. The kit uses the
+**Instrument Setup** names the hit under the pointer. The kit uses the
 [General MIDI drum map](https://www.somascape.org/midi/basic/gmins.html)
 from MIDI 35 to 81. The separate Melodic Tom sound keeps its pitched bank.
 
@@ -112,7 +112,7 @@ To play BBCSO Core, choose **BBCSO Core · Untuned Percussion** in that
 part’s **Sound** menu. **Hits** uses the white keys from C3 to D5. To use
 the individual drums, choose a patch articulation such as **Bass Drum 1**
 on a note, then choose a pitch highlighted for that articulation in
-**Part Sound**. Simultaneous hits requiring different switches need
+**Instrument Setup**. Simultaneous hits requiring different switches need
 separate parts. Timpani has its own pitched part.
 
 The two kits use different notes. Selecting another sound keeps written
@@ -179,7 +179,8 @@ With playback paused, click a note to hear its markings and controller
 context. **Audition** plays three notes, moving from Normal to the selected
 technique and back. **Instrument Setup** uses a separate preview with the
 default tempo and no controller, mix or insert settings from the score.
-**Part Sound** uses the score tempo and controller values at the playhead.
+Opening the panel from a part uses the score tempo and controller values
+at the playhead.
 
 ## Orchestra API
 

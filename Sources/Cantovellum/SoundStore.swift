@@ -3,6 +3,12 @@ import Combine
 import Orchestra
 import ScoreCore
 
+enum InstrumentSetupSection: String, CaseIterable {
+    case plugins = "Plug-ins"
+    case instruments = "Instruments"
+    case palettes = "Palettes"
+}
+
 struct SoundEditor: Identifiable {
     let id = UUID()
     let track: Track
@@ -11,6 +17,7 @@ struct SoundEditor: Identifiable {
     var editPatch = false
     var isGlobal = false
     var focusMapping = false
+    var section: InstrumentSetupSection = .instruments
 
     static func preview(for instrument: Instrument, library: SoundLibrary) -> Track {
         let sound = library.defaultSound(for: instrument.program)
@@ -19,15 +26,6 @@ struct SoundEditor: Identifiable {
         try? track.applySound(sound)
         return track
     }
-}
-
-struct SoundAssignment: Identifiable {
-    let id = UUID()
-    let part: Track
-    let sound: SoundPreset
-    let instrument: Instrument?
-
-    var updatesVersion: Bool { instrument == nil && sound.replacesVersion(on: part) }
 }
 
 private struct SoundConflict: LocalizedError {
@@ -84,7 +82,7 @@ final class SoundStore: ObservableObject {
             problem = nil
         case let .failure(error):
             library = SoundLibrary(url: library.url)
-            problem = "Sound Library unavailable. " + error.localizedDescription
+            problem = "Instrument library unavailable. " + error.localizedDescription
         }
     }
 
@@ -104,7 +102,6 @@ final class SoundStore: ObservableObject {
         var part = Track(name: written.name, program: instrument.program, clef: written.clef)
         do {
             try part.applySound(sound)
-            if sound.unavailable { part.instrument?.bypass = true }
         } catch {
             problem = error.localizedDescription
         }
@@ -151,16 +148,13 @@ extension SoundLibrary {
 }
 
 extension SoundPreset {
-    mutating func capturePatch(_ state: Data) {
-        guard var plugin = instrument else { return }
-        plugin.state = state
-        plugin.bypass = false
-        instrument = plugin
-    }
-
     var unavailable: Bool {
         guard let instrument else { return false }
         return !Catalog.instruments.contains { $0.matches(instrument) }
+    }
+
+    var fallbackName: String {
+        isBBCDrumKit || isDrumKit ? "Drum Kit" : Instrument.lookup(program).name
     }
 
     var versionName: String { revision > 0 ? "\(name) · v\(revision)" : name }
@@ -172,7 +166,18 @@ extension SoundPreset {
 
     func replacesVersion(on part: Track) -> Bool {
         let existing = part.currentSound
-        return revision > 0 && existing.id == id && existing.program == program && existing != self
+        return revision > 0 && existing.id == id && existing != self
+    }
+}
+
+extension Score {
+    func resolvingMissingInstruments(allowing: (Plugin) -> Bool = { _ in true }) -> Score {
+        var copy = self
+        for (index, track) in tracks.enumerated() {
+            guard let plugin = track.instrument, !plugin.bypass, allowing(plugin), track.currentSound.unavailable else { continue }
+            copy.tracks[index].instrument?.bypass = true
+        }
+        return copy
     }
 }
 
@@ -183,7 +188,7 @@ extension Track {
             playback.requestedTechniqueName ?? currentSound.techniques.first { $0.id == id }?.name ?? id
         }
         if sound.instrument?.bypass != true && sound.unavailable {
-            return (requested.map { "\($0) unavailable. " } ?? "") + "Restore or bypass \(sound.sourceName)."
+            return (requested.map { "\($0) unavailable. " } ?? "") + "\(sound.sourceName) missing. Playing \(sound.fallbackName) temporarily."
         }
         if let requested, playback.playbackTechnique != nil {
             return "Note override · \(requested) takes precedence over written markings."
@@ -194,15 +199,9 @@ extension Track {
         return "\(requested) unavailable. \(written)"
     }
 
-    func applyingSound(_ preset: SoundPreset, as replacement: Instrument? = nil,
-                       replacements: [String: String?] = [:], score: Score? = nil) throws -> Track {
+    func applyingSound(_ preset: SoundPreset, replacements: [String: String?] = [:], score: Score? = nil) throws -> Track {
         var part = self
-        if let replacement {
-            if name == currentSound.writtenInstrument.name { part.name = preset.writtenInstrument.name }
-            part.program = replacement.program
-            part.clef = preset.writtenInstrument.clef
-        }
-        try part.applySound(preset)
+        try part.assignInstrument(preset)
         if !replacements.isEmpty {
             let choices = preset.playableArticulations
             for index in part.notes.indices {
@@ -233,11 +232,29 @@ extension Workspace {
     }
 
     func configureInstruments() {
+        configureInstruments(section: .instruments)
+    }
+
+    func configureInstruments(section: InstrumentSetupSection) {
         guard canPresentSheet else { return }
         sounds.reload()
+        let library = sounds.library
         let instrument = Instrument.lookup(selectedTrack?.program ?? 0)
-        let preview = SoundEditor.preview(for: instrument, library: sounds.library)
-        soundEditor = SoundEditor(track: preview, mark: .normal, isGlobal: true)
+        let preferred = library.defaultSound(for: instrument.program)
+        let preset: SoundPreset
+        if let current = selectedTrack?.currentSound,
+           let latest = library.sounds.first(where: { $0.id == current.id }),
+           current.instrument != nil || current.hasInstrumentMetadata || preferred.revision == 0 {
+            preset = latest
+        } else if let first = library.sounds.first, selectedTrack == nil || preferred.revision == 0 {
+            preset = first
+        } else {
+            preset = preferred
+        }
+        let previewName = preset.hasInstrumentMetadata ? preset.suggestedPartName : preset.writtenInstrument.name
+        let preview = (try? preset.makeTrack(name: previewName)) ??
+            SoundEditor.preview(for: instrument, library: library)
+        soundEditor = SoundEditor(track: preview, mark: .normal, isGlobal: true, section: section)
     }
 
     func editSound(trackID: String? = nil, mark: Articulation? = nil, editPatch: Bool = false) {
@@ -252,23 +269,12 @@ extension Workspace {
                                   editPatch: editPatch, focusMapping: mark != nil)
     }
 
-    func requestSound(_ sound: SoundPreset, on track: Track, for instrument: Instrument? = nil) {
-        guard canPresentSheet, finishPluginEdits(for: track.id),
-              let current = score.tracks.first(where: { $0.id == track.id }) else { return }
-        let assignment = SoundAssignment(part: current, sound: sound, instrument: instrument)
-        if assignment.updatesVersion || !OverrideImpact.groups(part: current, target: sound).isEmpty {
-            soundAssignment = assignment
-        } else {
-            useSound(sound, on: current.id, for: instrument)
-        }
-    }
-
     @discardableResult
-    func useSound(_ sound: SoundPreset, on trackID: String, for instrument: Instrument? = nil,
+    func useSound(_ sound: SoundPreset, on trackID: String,
                   replacements: [String: String?] = [:]) -> Bool {
         guard let original = score.tracks.first(where: { $0.id == trackID }) else { return false }
         do {
-            return try applySound(sound, on: original, for: instrument, replacements: replacements)
+            return try applySound(sound, on: original, replacements: replacements)
         } catch let conflict as SoundConflict {
             playbackIssue = conflict.issue
             return false
@@ -278,30 +284,28 @@ extension Workspace {
         }
     }
 
-    func applySound(_ sound: SoundPreset, on original: Track, for instrument: Instrument? = nil,
+    func applySound(_ sound: SoundPreset, on original: Track,
                     replacements: [String: String?] = [:]) throws -> Bool {
         guard finishPluginEdits(for: original.id) else { return false }
         guard let current = score.tracks.first(where: { $0.id == original.id }),
               current.currentSound == original.currentSound, current.notes == original.notes else {
             throw ScoreError.invalid("\(original.name) changed. Reopen the sound to review the current notes and articulations.")
         }
-        let part = try current.applyingSound(sound, as: instrument, replacements: replacements, score: score)
+        let part = try current.applyingSound(sound, replacements: replacements, score: score)
         guard sounds.approve(sound, for: current, review: reviewPlugins) else { return false }
-        editTrack(part.id, instrument == nil ? "Change Sound" : "Change Instrument") { $0 = part }
+        editTrack(part.id, "Assign Instrument") { $0 = part }
         return score.tracks.first { $0.id == part.id } == part
     }
 
-    func toggleSoundBypass(_ trackID: String) {
-        guard finishPluginEdits(for: trackID),
-              let part = score.tracks.first(where: { $0.id == trackID }), part.instrument != nil else { return }
+    func toggleSoundBypass(on original: Track) throws {
+        guard let part = score.tracks.first(where: { $0.id == original.id }),
+              part.currentSound == original.currentSound, part.instrument != nil else {
+            throw ScoreError.invalid("The instrument changed. Reopen Instrument Setup.")
+        }
         var preset = part.currentSound
         preset.instrument?.bypass.toggle()
-        do {
-            _ = try part.applyingSound(preset, score: score)
-            editTrack(trackID, "Toggle Built-in Playback") { $0.instrument?.bypass.toggle() }
-        } catch let conflict as SoundConflict {
-            playbackIssue = conflict.issue
-        } catch { report(error.localizedDescription) }
+        _ = try part.applyingSound(preset, score: score)
+        editTrack(part.id, "Toggle Built-in Playback") { $0.instrument?.bypass.toggle() }
     }
 
     func updateSoundVersion(_ sound: SoundPreset, parts: [Track], byPart: [String: [String: String?]] = [:]) throws -> Bool {
@@ -325,20 +329,5 @@ extension Workspace {
         }
         edit("Update Sound Version") { $0 = result }
         return score == result
-    }
-
-    func changeInstrument(_ item: Instrument, on track: Track) {
-        guard track.program != item.program else { return }
-        sounds.reload()
-        let next = sounds.library.defaultSound(for: item.program)
-        if !track.notes.isEmpty || track.instrument != nil || track.sound != nil || track.clef != item.clef {
-            let alert = NSAlert()
-            alert.messageText = "Change \(track.name) to \(item.name)?"
-            alert.informativeText = "Use the \(item.clef.rawValue) clef and \(next.versionName). Written pitches, markings, mix and effects will be retained."
-            alert.addButton(withTitle: "Change Instrument")
-            alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
-        }
-        requestSound(next, on: track, for: item)
     }
 }

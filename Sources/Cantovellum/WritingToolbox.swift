@@ -20,7 +20,7 @@ struct WritingMarkings {
         }
         let mapped = choices.patch.filter { !quick.contains($0) }
         var sections = [MarkingChoices.Group]()
-        if !mapped.isEmpty { sections.append(.init(id: "On This Sound", marks: mapped)) }
+        if !mapped.isEmpty { sections.append(.init(id: "On This Instrument", marks: mapped)) }
         for family in ArticulationGroup.allCases {
             if let marks = families[family] { sections.append(.init(id: family.rawValue, marks: marks)) }
         }

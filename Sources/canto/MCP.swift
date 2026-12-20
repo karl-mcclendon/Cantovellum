@@ -44,6 +44,10 @@ enum MCP {
                         Canto.sketchGuidanceHelp + " " +
                         "Use canto_active for the open project in this directory. Check ready before reusing reference (file, projectId, revision). " +
                         "Use canto_list for other files and canto_overview for a project index. " +
+                        "Search configured instruments with canto_instruments. Use canto_instrument_save to create or revise. " +
+                        "In canto_edit set instrument on track.add or instrument.apply. " +
+                        "Find palettes with canto_palettes, save ordered parts with canto_palette_save or capture a score with canto_palette_capture. " +
+                        "Use palette in canto_new to copy the assignments into an independent score. " +
                         "Pass Copy Reference JSON to canto_read, or select track and bars, motif (piano sketch), spot (timed direction) or passage (linked notes). " +
                         "Use compact to omit preset bytes or bars with exact for chronological notes and positions. " +
                         "For a composer review, call canto_skill with no arguments. Use canto_structure for form and recurrence, " +
@@ -62,7 +66,7 @@ enum MCP {
                         "Preview with canto_edit dryRun or canto_render with operations. Save with canto_edit using the same projectId, revision and operations. " +
                         "When adding independent sketches, save each verified sketch before starting the next so the composer can audition it. " +
                         "Honor preview-only or single-transaction requests. Refresh canto_active after each save. On conflict read again and reconcile. " +
-                        (sharedSounds ? "The sound library is shared with the Mac app and CLI. Saved sounds are reusable there. " +
+                        (sharedSounds ? "The sound library is shared with the Mac app and CLI. Instruments and palettes are reusable there. " +
                             "Changing a default affects future parts across projects." :
                             "The sound library is isolated to this server's root directory.")
                 ]

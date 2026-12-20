@@ -74,7 +74,7 @@ struct PluginReview {
         let alert = NSAlert()
         alert.alertStyle = .warning
         if let librarySound {
-            alert.messageText = "Review Audio Unit from Sound Library"
+            alert.messageText = "Review Audio Unit from Instrument Library"
             alert.informativeText = "“\(clean(librarySound))” can run an installed plug-in and apply its saved settings. Trust this preset only if you recognize its source. Approval lasts for this session."
         } else {
             alert.messageText = "Review Audio Unit changes before reloading"

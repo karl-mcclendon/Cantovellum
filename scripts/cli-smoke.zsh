@@ -678,6 +678,7 @@ jq -e '.error.path == "operations[0].points[1].step"' err >/dev/null
 cmp proposal.canto before-curve
 /bin/zsh "$repo/scripts/sketch-intent-smoke.zsh" "$binary"
 /bin/zsh "$repo/scripts/sound-smoke.zsh" "$binary"
+python3 -B "$repo/scripts/instrument-workflows.py" "$binary"
 /bin/zsh "$repo/scripts/score-review-smoke.zsh" "$binary"
 /bin/zsh "$repo/scripts/structure-review-smoke.zsh" "$binary"
 print 'canto smoke checks passed'

@@ -183,6 +183,10 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
 
         let file = root.section("File")
         file.command("New Score", "n") { w.newProject() }
+        file.command("New Empty Score") { w.newEmptyProject() }
+        file.command("New Score from Palette…", enabled: canPresentSheet) {
+            w.configureInstruments(section: .palettes)
+        }
         file.command("New Score with Current Ensemble", "n", [.command, .shift],
                      enabled: { !w.score.tracks.isEmpty }) { w.newFromEnsemble() }
         file.command("Open Demo Score") { w.newProject(demo: true) }
@@ -255,7 +259,7 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
         edit.command("Part Settings…", enabled: { w.panel.editsParts && w.selectedTrack != nil && canPresentSheet() }) {
             w.showPartSettings(w.selectedTrackID)
         }
-        edit.command("Configure Part Sound…", enabled: { w.panel.editsParts && w.selectedTrack != nil && canPresentSheet() }) { w.editSound() }
+        edit.command("Instrument Setup…", enabled: { w.panel.editsParts && w.selectedTrack != nil && canPresentSheet() }) { w.editSound() }
 
         let hasEditor = { w.noteEditor?.selectedTrack != nil && canPresentSheet() && scoreFocus() }
         edit.command("Select Tool     V", enabled: hasEditor) { w.noteEditor?.chooseTool(.pointer) }

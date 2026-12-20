@@ -36,10 +36,12 @@ indirect enum Field {
     case bool
     case nullable(Field)
     case namedNumber(String, Int, Int)
+    case namedObject(Field, Field)
     case object(Fields, Fields, oneOf: [String] = [], together: [String] = [])
     case array(Field, Int, max: Int? = nil)
     case marks
     case operations
+    case rules
 
     var schema: JSON { schema(discovery: false) }
 
@@ -57,6 +59,8 @@ indirect enum Field {
         case .nullable(let field): return ["anyOf": [field.schema, ["type": "null"]]]
         case .namedNumber(let description, let min, let max):
             return ["anyOf": [Field.text(description).schema, Field.integer(min, max).schema]]
+        case .namedObject(let name, let object):
+            return ["anyOf": [name.schema, object.schema]]
         case .object(let required, let optional, let choices, let together):
             let fields = required.merging(optional) { old, _ in old }
             var value: JSON = ["type": "object", "properties": fields.mapValues { $0.schema(discovery: discovery) },
@@ -75,16 +79,25 @@ indirect enum Field {
         case .marks:
             return ["type": "array", "items": Field.choice(Canto.writtenMarks).schema, "uniqueItems": true,
                     "description": "Unique written marks such as [\"staccato\",\"accent\"]. Use [] for ordinary notes."]
-        case .operations:
+        case .operations, .rules:
+            let fields: Fields
+            let help: String
+            if case .rules = self {
+                fields = Canto.instrumentRules
+                help = "Articulation edits without track. See canto_schema instrument-save. Example [{\"op\":\"sound.map\",\"written\":\"staccato\",\"gate\":0.35}]."
+            } else {
+                fields = Canto.operations
+                help = "Ordered objects. Call canto_schema with command set to an op name for fields and an example. Example [{\"op\":\"note.add\",\"track\":\"piano\",\"pitch\":\"C4\",\"start\":0}]."
+            }
             if discovery {
                 return [
                     "type": "array", "minItems": 1,
-                    "description": "Ordered objects. Call canto_schema with command set to an op name for fields and an example. Example [{\"op\":\"note.add\",\"track\":\"piano\",\"pitch\":\"C4\",\"start\":0}].",
+                    "description": help,
                     "items": ["type": "object", "required": ["op"], "additionalProperties": true,
-                              "properties": ["op": Field.choice(Canto.operations.keys.sorted()).schema]] as JSON
+                              "properties": ["op": Field.choice(fields.keys.sorted()).schema]] as JSON
                 ]
             }
-            let variants = Canto.operations.keys.sorted().compactMap { Canto.operations[$0]?.schema }
+            let variants = fields.keys.sorted().compactMap { fields[$0]?.schema }
             return ["type": "array", "items": ["oneOf": variants], "minItems": 1]
         }
     }
@@ -124,6 +137,8 @@ indirect enum Field {
             if !(value is NSNull) { try field.check(value, path) }
         case .namedNumber(let description, let min, let max):
             try (value is String ? Field.text(description) : .integer(min, max)).check(value, path)
+        case .namedObject(let name, let object):
+            try (value is String ? name : object).check(value, path)
         case .object(let required, let optional, let choices, let together):
             guard let object = value as? JSON else { throw Failure("\(path) requires an object") }
             for key in required.keys.sorted() where object[key] == nil {
@@ -155,15 +170,25 @@ indirect enum Field {
                   marks.allSatisfy(Canto.writtenMarks.contains) else {
                 throw Failure("\(path) needs unique marks from \(Canto.writtenMarks.joined(separator: ", ")). Use [] for ordinary notes.")
             }
-        case .operations:
+        case .operations, .rules:
+            let fields: Fields
+            let key: String
+            if case .rules = self {
+                fields = Canto.instrumentRules
+                key = "rules"
+            } else {
+                fields = Canto.operations
+                key = "operations"
+            }
             guard let items = value as? [Any], !items.isEmpty else {
                 throw Failure("\(path) requires a nonempty array of edit objects")
             }
             for (index, item) in items.enumerated() {
-                let location = "operations[\(index)]"
+                let location = "\(key)[\(index)]"
                 let operation = (item as? JSON)?["op"] as? String
-                guard let name = operation, let field = Canto.operations[name] else {
-                    throw Failure("Unknown or missing \(location).op. See canto schema operations.",
+                guard let name = operation, let field = fields[name] else {
+                    let topic = key == "rules" ? "instrument-save" : "operations"
+                    throw Failure("Unknown or missing \(location).op. See canto schema \(topic).",
                                   details: ["path": "\(location).op"]).inOperation(index, operation)
                 }
                 do {
@@ -213,6 +238,13 @@ struct Command {
             if options["operations"] != nil { dependencies["operations"] = ["revision"] }
             if options["arrangement"] != nil { dependencies["arrangement"] = ["revision"] }
             if options["originalBars"] != nil { dependencies["originalBars"] = ["arrangement"] }
+            if name == "new" { dependencies["paletteRevision"] = ["palette"] }
+            if options["update"] != nil {
+                let guardKey = name == "sound-save" ? "soundRevision" : (name == "instrument-save" ? "instrumentRevision" : "paletteRevision")
+                dependencies["update"] = [guardKey]
+                dependencies[guardKey] = ["update"]
+            }
+            if options["fromRevision"] != nil { dependencies["fromRevision"] = ["from"] }
             if options["start"] != nil {
                 dependencies["start"] = ["end"]
                 dependencies["end"] = ["start"]
@@ -225,6 +257,10 @@ struct Command {
                 if options["motif"] != nil { conflicts.append(["motif", "arrangement"]) }
             }
             if options["sections"] != nil { conflicts.append(["sections", "limit"]) }
+            if name == "new" { conflicts.append(["template", "palette"]) }
+            if name == "instruments" { conflicts.append(["search", "instrument"]) }
+            if name == "palettes" { conflicts.append(["search", "palette"]) }
+            if name == "instrument-save" { conflicts += [["from", "plugin"], ["from", "update"], ["plugin", "update"]] }
             if !conflicts.isEmpty { schema["not"] = ["anyOf": conflicts.map { ["required": $0] }] }
             if offersAudio {
                 let selectors: [JSON] = alternatives.map { ["required": [$0]] }
@@ -234,7 +270,8 @@ struct Command {
             }
         }
         if offersAudio && !supportsAudio { schema["required"] = (Array(required.keys) + ["output"]).sorted() }
-        let destructive = name == "edit" || name == "sketch-delete" || name.hasPrefix("sound-")
+        let destructive = name == "edit" || name == "sketch-delete" || name.hasPrefix("sound-") ||
+            name.hasPrefix("palette-") || name.hasPrefix("instrument-")
         return ["name": toolName, "description": summary, "inputSchema": schema,
                 "annotations": ["readOnlyHint": readOnly, "destructiveHint": destructive,
                                 "openWorldHint": false]]
@@ -247,6 +284,8 @@ enum Canto {
     static let revision = Field.integer(1, Int.max - 1)
     static let program = Field.namedNumber("Written instrument name, e.g. Flute, or zero-based GM program", 0, 127)
     static let sound = Field.text("Saved sound ID or unique name, builtin for GM, builtin-drums for the drum kit (117), default for program default")
+    static let instrument = Field.text("Configured instrument ID or unique name from canto_instruments, or a built-in ID such as builtin-73")
+    static let palette = Field.text("Palette ID or unique name from canto_palettes")
     static let commands: [Command] = {
         let identity: Fields = ["projectId": .text("Expected project ID"), "revision": revision]
         let editOptions: Fields = ["projectId": .text("Previously read project ID, recommended for shared projects"),
@@ -288,11 +327,12 @@ enum Canto {
                     options: ["projectId": .text("Expected project ID"), "message": .text("One line, up to 160 characters"), "done": .bool],
                     oneOf: ["message", "done"], readOnly: false),
             Command("list", "List visible local .canto file names in the configured directory, excluding symbolic links."),
-            Command("new", "Create a score with piano, blank for no tracks, or template for an existing ensemble. " +
-                    "Template and blank are mutually exclusive. Options override the inherited project settings.",
+            Command("new", "Create a piano score or choose one of blank, template or palette. " +
+                    "A palette creates independent parts with the listed names and assignments. Use paletteRevision to reject changes.",
                     ["file"], options: [
                 "title": .text(), "bars": .integer(1, 10000), "tempo": .number(20, 400), "blank": .bool,
                 "template": .text("Existing .canto project. Keep parts, mix, patches and meter. Clear music and reset mute and solo."),
+                "palette": palette, "paletteRevision": revision,
                 "key": .integer(-7, 7), "mode": mode,
                 "meter": .text("Time signature such as 6/8. Numerator 1-32 and denominator a power of two from 1 to 64.")
             ], readOnly: false),
@@ -353,8 +393,6 @@ enum Canto {
                     "A dry run previews the deletion without saving." + deliveryHelp,
                     ["file"], required: ["revision": revision, "id": .text("Sketch ID from motifs in canto_overview")],
                     options: editOptions, readOnly: false),
-            Command("instruments", "List General MIDI names, zero-based programs, families and clefs."),
-            Command("plugins", "List registered Audio Unit instruments and effects without loading them."),
             Command("sounds", "List saved sounds and defaults. Filter by program, e.g. Flute, to include built-in playback. " +
                     "Pass sound to inspect .sound.techniques and .sound.mappings. Drum kits include .sound.drumHits. Use technique IDs in canto_edit.",
                     options: ["program": program, "sound": sound]),
@@ -362,9 +400,10 @@ enum Canto {
                     "Provide name for a new sound or update and soundRevision to publish a version. " +
                     "Set default to use for new parts. Apply to existing parts separately with sound.apply.",
                     ["file"], required: ["track": .text("Track ID"), "revision": revision],
-                    options: ["projectId": .text("Project ID from read"), "name": .text("Display name"),
-                              "patch": .text("Edition and patch label"), "update": .text("Saved sound ID"),
-                              "soundRevision": revision, "default": .bool], readOnly: false),
+                    options: instrumentMetadata.merging([
+                        "projectId": .text("Project ID from read"), "update": .text("Saved instrument ID"),
+                        "soundRevision": revision, "default": .bool
+                    ]) { old, _ in old }, readOnly: false),
             Command("sound-default", "Set the sound for future parts only. Use sound builtin with program to reset.",
                     required: ["sound": sound], options: ["program": program, "soundRevision": revision], readOnly: false),
             Command("sound-remove", "Remove one library entry by ID and version. Scores retain their pinned copies.",
@@ -391,7 +430,7 @@ enum Canto {
             Command("schema", "Get schemas and examples. Set command to commands for the tool index, markings for written IDs and titles, " +
                     "operations for a summary or an operation such as motif.place for details.",
                     options: ["command": .text("Command or operation name, commands, operations, markings or full. Omit for tool discovery.")])
-        ]
+        ] + instrumentCommands
     }()
 
     static let operations: Fields = {
@@ -405,7 +444,8 @@ enum Canto {
             "name": .text(), "program": program, "sound": sound, "soundRevision": revision,
             "bypass": .bool, "patch": .text("Patch and edition label for this track"),
             "clef": .choice(Clef.allCases.map(\.rawValue)), "volume": .number(0, 1), "pan": .number(-1, 1),
-            "reverb": .number(0, 1), "mute": .bool, "solo": .bool, "instrument": .nullable(plugin),
+            "reverb": .number(0, 1), "mute": .bool, "solo": .bool, "instrument": .nullable(.namedObject(instrument, plugin)),
+            "instrumentRevision": revision,
             "effects": .array(plugin, 0)
         ]
         let aux: Fields = [
@@ -461,6 +501,7 @@ enum Canto {
         register("effect.move", ["index": slot, "to": slot], channel, oneOf: ["track", "aux"])
         register("effect.remove", ["index": slot], channel, oneOf: ["track", "aux"])
         register("sound.apply", ["track": id, "sound": sound], ["soundRevision": revision])
+        register("instrument.apply", ["track": id, "instrument": instrument], ["instrumentRevision": revision])
         register("sound.template", ["track": id, "template": .choice(SoundTemplate.allCases.map(\.rawValue))])
         register("sound.technique.set", ["track": id, "id": id, "name": .text(), "trigger": trigger])
         register("sound.technique.remove", ["track": id, "id": techniqueID])

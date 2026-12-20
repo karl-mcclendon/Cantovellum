@@ -15,8 +15,8 @@ final class SoundEditorActionsTests: XCTestCase {
         var part = Track(name: "Bob", program: 73)
         let preview = actions(part, selecting: flute)
         XCTAssertTrue(preview.previewing)
-        XCTAssertEqual(preview.closeTitle, "Cancel")
-        XCTAssertEqual(preview.primary?.rawValue, "Apply to Part")
+        XCTAssertEqual(preview.closeTitle, "Cancel Preview")
+        XCTAssertEqual(preview.primary?.title(for: part), "Assign to Bob")
         XCTAssertFalse(preview.disabled)
         XCTAssertFalse(preview.unsaved)
         XCTAssertEqual(part.currentSound, .builtIn(program: 73))
@@ -41,8 +41,8 @@ final class SoundEditorActionsTests: XCTestCase {
         }
         let setup = actions(part, selecting: flute, draft: edited, global: true)
         XCTAssertTrue(setup.unsaved)
-        XCTAssertEqual(setup.closeTitle, "Close")
-        XCTAssertNil(setup.primary)
+        XCTAssertEqual(setup.closeTitle, "Cancel")
+        XCTAssertEqual(setup.primary, .add)
         XCTAssertFalse(setup.previewing)
     }
 
@@ -68,13 +68,96 @@ final class SoundEditorActionsTests: XCTestCase {
         var update = flute
         update.revision += 1
         let review = actions(part, selecting: update)
-        XCTAssertEqual(review.closeTitle, "Cancel")
+        XCTAssertEqual(review.closeTitle, "Cancel Preview")
         XCTAssertEqual(review.primary?.rawValue, "Review Updates…")
         XCTAssertFalse(review.unsaved)
         XCTAssertFalse(review.disabled)
         var edited = update
         edited.patch = "Custom"
         XCTAssertEqual(actions(part, selecting: update, draft: edited).primary, .apply)
-        XCTAssertNil(actions(part, selecting: update, global: true).primary)
+        XCTAssertEqual(actions(part, selecting: update, global: true).primary, .add)
+    }
+
+    func testNewDraftAndSavedChangesUseDifferentExitActions() {
+        let part = Track(name: "Flute II", program: 73)
+        let new = SoundPreset(name: "Glass Tide", program: 0)
+        let draft = SoundEditorActions(isGlobal: false, part: part, base: new, draft: new, isSaved: false,
+                                       invalid: false, hasReplacements: false, creating: true)
+        XCTAssertTrue(draft.unsaved)
+        XCTAssertEqual(draft.closeTitle, "Cancel")
+        XCTAssertEqual(draft.primary?.title(for: part), "Assign to Flute II")
+        var saved = new
+        saved.revision = 1
+        let complete = SoundEditorActions(isGlobal: false, part: part, base: saved, draft: saved, isSaved: true,
+                                          invalid: false, hasReplacements: false, justSaved: true)
+        XCTAssertTrue(complete.previewing)
+        XCTAssertFalse(complete.unsaved)
+        XCTAssertEqual(complete.closeTitle, "Close")
+        XCTAssertEqual(complete.primary, .apply)
+        XCTAssertEqual(part.currentSound, .builtIn(program: 73))
+    }
+
+    func testMissingNameOrChangedTargetBlocksAssignment() {
+        let part = Track(program: 73)
+        let unnamed = SoundPreset(name: "   ", program: 0)
+        XCTAssertTrue(actions(part, selecting: unnamed).disabled)
+        XCTAssertTrue(actions(part, selecting: unnamed, global: true).disabled)
+        let stale = SoundEditorActions(isGlobal: false, part: part, base: flute, draft: flute, isSaved: true,
+                                       invalid: false, hasReplacements: false, stale: true)
+        XCTAssertTrue(stale.disabled)
+    }
+
+    @MainActor
+    func testReassigningAnotherFamilyKeepsPartIdentityAndOtherParts() throws {
+        var first = Track(name: "Flute I", program: 73)
+        var second = Track(name: "Flute II", program: 73, clef: .alto, volume: 0.48, pan: -0.1,
+                           notes: [Note(pitch: 62, articulation: .staccato)], controls: [Control(number: 11)])
+        try first.applySound(flute)
+        try second.applySound(flute)
+        let score = Score(tracks: [first, second])
+        let workspace = Workspace(score: score, sounds: SoundStore { SoundLibrary() })
+        let synth = SoundPreset(name: "Glass Tide", program: 0)
+        XCTAssertEqual(actions(second, selecting: synth).primary, .apply)
+        XCTAssertTrue(try workspace.applySound(synth, on: second))
+        let changed = try XCTUnwrap(workspace.score.tracks.last)
+        XCTAssertEqual(changed.currentSound, synth)
+        XCTAssertEqual(changed.id, second.id)
+        XCTAssertEqual(changed.name, second.name)
+        XCTAssertEqual(changed.clef, second.clef)
+        XCTAssertEqual(changed.notes, second.notes)
+        XCTAssertEqual(changed.controls, second.controls)
+        XCTAssertEqual(changed.volume, second.volume)
+        XCTAssertEqual(changed.pan, second.pan)
+        XCTAssertEqual(workspace.score.tracks.first, first)
+        workspace.undo()
+        XCTAssertEqual(workspace.score, score)
+    }
+
+    func testChangingFallbackStillOffersReviewForANewerRevision() throws {
+        let part = try Track(name: "Flute II", program: 73).applyingSound(flute)
+        var next = flute
+        next.program = 0
+        next.revision += 1
+        XCTAssertEqual(actions(part, selecting: next).primary, .review)
+        let lines = SoundChange(part: part, target: next).lines
+        XCTAssertTrue(lines.contains { $0.contains("Flute") && $0.contains("Piano") })
+    }
+
+    func testDuplicateKeepsCurrentMappingWithoutInheritingVersionHistory() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var library = SoundLibrary(url: url)
+        try library.save(SoundPreset(name: "Solo flute Copy", program: 73))
+        var pinned = flute
+        pinned.setMapping(.init(written: .staccato, technique: "Staccatissimo", gate: 0.2))
+        let copy = SoundEditorActions.duplicate(pinned, in: library)
+        XCTAssertEqual(copy.name, "Solo flute Copy 2")
+        XCTAssertNotEqual(copy.id, pinned.id)
+        XCTAssertEqual(copy.revision, 0)
+        XCTAssertEqual(copy.usesProgramAsFallback, true)
+        XCTAssertNil(copy.localMarks)
+        XCTAssertEqual(pinned.localMarks, [.staccato])
+        XCTAssertEqual(try copy.makeTrack().currentSound.mappings, pinned.mappings)
+        XCTAssertEqual(library.sounds.count, 1)
     }
 }

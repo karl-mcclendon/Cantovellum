@@ -1,314 +1,250 @@
 import ScoreCore
 import SwiftUI
 
-struct BuiltInQuery {
-    private let terms: [Substring]
-    private let exact: Instrument?
-
-    init?(_ search: String) {
-        var words = search.lowercased().split(whereSeparator: \.isWhitespace)
-        if let index = words.firstIndex(where: { $0 == "gm" || $0 == "built-in" }) {
-            words.remove(at: index)
-        } else if let index = words.firstIndex(of: "general"), words.dropFirst(index + 1).first == "midi" {
-            words.removeSubrange(index...index + 1)
-        } else {
-            return nil
+struct InstrumentDirectory {
+    struct Group: Identifiable {
+        enum ID: Hashable {
+            case score, draft, saved(String), builtIn(String)
         }
-        terms = words
-        exact = Instrument.find(words.joined(separator: " "))
+
+        let id: ID
+        let sounds: [SoundPreset]
+
+        var title: String {
+            switch id {
+            case .score: return "In this score"
+            case .draft: return "Instrument draft"
+            case .saved(let family): return family.isEmpty ? "My Instruments" : family
+            case .builtIn(let family): return "Built-in · \(family)"
+            }
+        }
     }
 
-    func matches(_ item: Instrument, sound: SoundPreset? = nil) -> Bool {
-        if let exact { return item == exact }
-        let text = item.name + " " + item.family + " " + (sound?.name ?? "")
-        return terms.allSatisfy { text.localizedStandardContains(String($0)) }
+    struct Key: Hashable {
+        let group: Group.ID
+        let id: String
+    }
+
+    private static let builtIns = Catalog.families.map { family in
+        Group(id: .builtIn(family[0].family), sounds: family.flatMap { SoundPreset.builtIns(for: $0.program) })
+    }
+
+    let groups: [Group]
+    private let filter: InstrumentSearch
+
+    init(library: SoundLibrary, current: SoundPreset? = nil, selected: SoundPreset? = nil, search: String = "") {
+        let filter = InstrumentSearch(search)
+        self.filter = filter
+        func isCopy(_ sound: SoundPreset) -> Bool {
+            !SoundPreset.builtIns(for: sound.program).contains(sound) && !library.sounds.contains(sound)
+        }
+
+        var groups: [Group] = []
+        if let current, isCopy(current), filter.matches(current) {
+            groups.append(Group(id: .score, sounds: [current]))
+        }
+        if let selected, selected != current, isCopy(selected), filter.matches(selected) {
+            groups.append(Group(id: .draft, sounds: [selected]))
+        }
+        let saved = Dictionary(grouping: library.sounds.filter(filter.matches)) { $0.family ?? "" }
+        for name in saved.keys.sorted(by: { $0.localizedStandardCompare($1) == .orderedAscending }) {
+            let sorted = saved[name, default: []].sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            groups.append(Group(id: .saved(name), sounds: sorted))
+        }
+        for group in Self.builtIns {
+            let sounds = filter.query.isEmpty ? group.sounds : group.sounds.filter(filter.matches)
+            if !sounds.isEmpty { groups.append(Group(id: group.id, sounds: sounds)) }
+        }
+        self.groups = groups
+    }
+
+    func key(for sound: SoundPreset) -> Key? {
+        guard let group = groups.first(where: { $0.sounds.contains(sound) }) else { return nil }
+        return Key(group: group.id, id: sound.id)
+    }
+
+    func sound(for key: Key) -> SoundPreset? {
+        groups.first { $0.id == key.group }?.sounds.first { $0.id == key.id }
+    }
+
+    func submitted(currentProgram: Int) -> SoundPreset? {
+        let query = filter.query
+        guard !query.isEmpty else { return nil }
+        let hits = groups.flatMap(\.sounds)
+        if filter.builtInOnly {
+            return hits.first { $0.program == currentProgram } ?? hits.first
+        }
+        if hits.count == 1 { return hits.first }
+        let named = hits.filter { $0.name.localizedCaseInsensitiveCompare(query) == .orderedSame }
+        if named.count == 1 { return named.first }
+        let matches = hits.filter { !$0.id.hasPrefix("builtin-") && $0.name.localizedStandardContains(query) }
+        return matches.count == 1 ? matches.first : nil
+    }
+}
+
+enum BrowserFocus { case search, list }
+
+struct BrowserSearch: View {
+    let noun: String
+    @Binding var search: String
+    var focus: FocusState<BrowserFocus?>.Binding
+    let submit: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button { focus.wrappedValue = .search } label: { Image(systemName: "magnifyingglass") }
+                .keyboardShortcut("f")
+                .accessibilityLabel("Find \(noun)")
+                .help("Find \(noun)  ⌘F")
+            TextField("Search \(noun)", text: $search)
+                .textFieldStyle(.plain)
+                .focused(focus, equals: .search)
+                .onSubmit(submit)
+                .onKeyPress(.downArrow) {
+                    focus.wrappedValue = .list
+                    return .handled
+                }
+            if !search.isEmpty {
+                Button {
+                    search = ""
+                    focus.wrappedValue = .search
+                } label: { Image(systemName: "xmark.circle.fill") }
+                    .accessibilityLabel("Clear search")
+            }
+        }
+        .font(.system(size: 12))
+        .buttonStyle(.plain)
+        .padding(.horizontal, 8)
+        .frame(height: 28)
+        .background(Color.studioBase, in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(focus.wrappedValue == .search ? Color.studioAccent : .studioLine))
+        .padding(10)
     }
 }
 
 struct InstrumentBrowser: View {
     let library: SoundLibrary
-    let program: Int
     let selected: SoundPreset
-    let onInstrument: (Instrument) -> Void
+    let current: SoundPreset?
+    @Binding var search: String
     let onSound: (SoundPreset) -> Void
-    let onNew: (Plugin) -> Void
+    let onNew: () -> Void
+    var focusRequest = 0
 
-    @State private var search = ""
-    @State private var savedOnly = false
-    @State private var requestedProgram: Int?
-    @State private var requestedSound: Int?
-    @FocusState private var focus: Focus?
-
-    private enum Focus { case search, catalog }
-
-    private static func matches(_ terms: [Substring], item: Instrument, sound: SoundPreset? = nil) -> Bool {
-        var text = item.name + " " + item.family
-        if let sound {
-            text += " " + [sound.name, sound.patch, sound.instrument?.name ?? "General MIDI"].joined(separator: " ")
-        }
-        return terms.allSatisfy { text.localizedStandardContains(String($0)) }
-    }
-
-    static func groups(in library: SoundLibrary, search: String, savedOnly: Bool) -> [[Instrument]] {
-        let terms = search.split(whereSeparator: \.isWhitespace)
-        let builtIn = BuiltInQuery(search)
-        let exact = Instrument.find(search)
-        let sounds = Dictionary(grouping: library.sounds, by: \.program)
-        return Catalog.families.compactMap { family in
-            let rows = family.filter { item in
-                let saved = sounds[item.program] ?? []
-                guard !savedOnly || !saved.isEmpty else { return false }
-                let choices = SoundPreset.builtIns(for: item.program)
-                if let builtIn { return choices.contains { builtIn.matches(item, sound: $0) } }
-                if terms.isEmpty || exact == item { return true }
-                return (choices + saved).contains { sound in
-                    matches(terms, item: item, sound: sound)
-                }
-            }
-            return rows.isEmpty ? nil : rows
-        }
-    }
-
-    static func searchSound(in library: SoundLibrary, search: String, groups: [[Instrument]],
-                            currentProgram: Int? = nil) -> SoundPreset? {
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        let terms = query.split(whereSeparator: \.isWhitespace)
-        let instrument = Instrument.find(query)
-        let items = groups.joined()
-        if let builtIn = BuiltInQuery(search), let item = items.first(where: { $0.program == currentProgram }) ?? items.first {
-            return SoundPreset.builtIns(for: item.program).first { builtIn.matches(item, sound: $0) }
-        }
-        guard !terms.isEmpty, !items.contains(where: { $0 == instrument || matches(terms, item: $0) }) else { return nil }
-        let programs = Set(items.map(\.program))
-        let results = ([SoundPreset.drumKit] + library.sounds).filter { sound in
-            programs.contains(sound.program) && matches(terms, item: .lookup(sound.program), sound: sound)
-        }
-        let named = results.filter { $0.name.localizedCaseInsensitiveCompare(query) == .orderedSame }
-        if named.count == 1 { return named.first }
-        return results.count == 1 ? results.first : nil
-    }
-
-    private var choices: [SoundPreset] {
-        let sounds = SoundPreset.builtIns(for: program) + library.sounds(for: program)
-        return sounds.contains(selected) ? sounds : [selected] + sounds
-    }
+    @State private var requested: InstrumentDirectory.Key?
+    @FocusState private var focus: BrowserFocus?
 
     var body: some View {
-        let groups = Self.groups(in: library, search: search, savedOnly: savedOnly)
-        GeometryReader { geometry in
-            let compact = geometry.size.height < 500
-            VStack(spacing: 0) {
-                filters(groups)
-                Divider()
-                if groups.isEmpty {
-                    empty
-                } else {
-                    catalog(groups, compact: compact)
-                }
-                Divider()
-                sounds(choices, compact: compact)
-                newSound
+        let directory = InstrumentDirectory(library: library, current: current, selected: selected, search: search)
+        return VStack(spacing: 0) {
+            BrowserSearch(noun: "instruments", search: $search, focus: $focus) {
+                guard !directory.groups.isEmpty else { return }
+                focus = .list
+                if let sound = directory.submitted(currentProgram: selected.program), sound != selected { onSound(sound) }
             }
+            Divider()
+            if directory.groups.isEmpty {
+                VStack(spacing: 10) {
+                    Text("No matching instruments").font(.headline)
+                    Button("Show All Instruments") { search = ""; focus = .search }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                catalog(directory)
+            }
+            Divider()
+            Button(action: onNew) {
+                Label("New Instrument", systemImage: "plus")
+                    .frame(maxWidth: .infinity)
+            }
+            .help("Choose a plug-in and capture a patch")
+            .padding(10)
         }
         .frame(width: 260)
         .background(Color.studioPanel)
-    }
-
-    private func filters(_ groups: [[Instrument]]) -> some View {
-        let count = Set(library.sounds.map(\.program)).count
-        return VStack(spacing: 8) {
-            HStack(spacing: 6) {
-                Button { focus = .search } label: { Image(systemName: "magnifyingglass") }
-                    .keyboardShortcut("f")
-                    .accessibilityLabel("Find instrument")
-                    .help("Find instrument  ⌘F")
-                TextField("Search instruments or sounds", text: $search)
-                    .textFieldStyle(.plain)
-                    .focused($focus, equals: .search)
-                    .onSubmit {
-                        guard !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-                        let exact = Instrument.find(search)
-                        if let sound = Self.searchSound(in: library, search: search, groups: groups, currentProgram: program) {
-                            focus = .catalog
-                            if selected != sound { onSound(sound) }
-                        } else if let item = groups.joined().first(where: { $0 == exact }) ?? groups.first?.first {
-                            focus = .catalog
-                            if item.program != program { onInstrument(item) }
-                        }
-                    }
-                if !search.isEmpty {
-                    Button {
-                        search = ""
-                        focus = .search
-                    } label: { Image(systemName: "xmark.circle.fill") }
-                        .accessibilityLabel("Clear search")
-                }
-            }
-            .font(.system(size: 12))
-            .buttonStyle(.plain)
-            .padding(.horizontal, 8)
-            .frame(height: 26)
-            .background(Color.studioBase, in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(focus == .search ? Color.studioAccent : .studioLine))
-            Picker("Instruments", selection: $savedOnly) {
-                Text("All \(Instrument.all.count)").tag(false)
-                Text("Saved \(count)").tag(true)
-            }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .accessibilityValue(savedOnly ? "\(count) instruments with saved sounds" : "All \(Instrument.all.count) instruments")
-            .help("Show all \(Instrument.all.count) instruments or only the \(count) with saved sounds")
+        .defaultFocus($focus, .search)
+        .onChange(of: focusRequest) { _, _ in
+            search = ""
+            focus = .search
         }
-        .padding(10)
     }
 
-    private var empty: some View {
-        VStack(spacing: 10) {
-            Text(search.isEmpty ? "No saved sounds" : "No matching instruments")
-                .font(.headline)
-            Button("Show All Instruments") {
-                search = ""
-                savedOnly = false
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func catalog(_ groups: [[Instrument]], compact: Bool) -> some View {
-        let selection = Binding<Int?>(get: { requestedProgram ?? program }, set: { requestedProgram = $0 })
+    private func catalog(_ directory: InstrumentDirectory) -> some View {
+        let active = directory.key(for: selected)
+        let selection = Binding(get: { requested ?? active }, set: { requested = $0 })
         return ScrollViewReader { proxy in
             List(selection: selection) {
-                ForEach(groups, id: \.first?.family) { group in
-                    Text(group[0].family.uppercased())
+                ForEach(directory.groups) { group in
+                    Text(group.title.uppercased())
                         .font(.system(size: 10, weight: .semibold))
                         .tracking(0.6)
                         .foregroundStyle(.secondary)
                         .accessibilityAddTraits(.isHeader)
                         .selectionDisabled()
-                    ForEach(group) { item in
-                        instrumentRow(item, compact: compact).tag(item.program)
+                    ForEach(group.sounds) { sound in
+                        let key = InstrumentDirectory.Key(group: group.id, id: sound.id)
+                        row(sound, assigned: sound == current, pinned: group.id == .score)
+                            .tag(key).id(key)
                     }
                 }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .focused($focus, equals: .catalog)
+            .focused($focus, equals: .list)
             .accessibilityLabel("Instruments")
-            .onChange(of: requestedProgram) { _, id in
-                guard let id else { return }
-                requestedProgram = nil
-                if id != program { onInstrument(Instrument.lookup(id)) }
+            .onChange(of: requested) { _, key in
+                guard let key else { return }
+                requested = nil
+                if let sound = directory.sound(for: key), sound != selected { onSound(sound) }
             }
-            .onChange(of: groups, initial: true) { _, items in
-                if items.joined().contains(where: { $0.program == program }) {
-                    proxy.scrollTo(program, anchor: .center)
-                } else if let first = items.first?.first {
-                    proxy.scrollTo(first.program, anchor: .top)
+            .onChange(of: active, initial: true) { _, key in
+                if let key { proxy.scrollTo(key, anchor: .center) }
+            }
+            .onChange(of: search) { _, text in
+                if text.isEmpty, let active {
+                    proxy.scrollTo(active, anchor: .center)
+                } else if let group = directory.groups.first, let first = group.sounds.first {
+                    proxy.scrollTo(InstrumentDirectory.Key(group: group.id, id: first.id))
                 }
             }
-            .onChange(of: program) { _, id in proxy.scrollTo(id) }
         }
     }
 
-    private func instrumentRow(_ item: Instrument, compact: Bool) -> some View {
-        let preferred = library.defaultSound(for: item.program)
-        let builtIn = preferred.revision == 0
-        let layout = compact ? AnyLayout(HStackLayout(spacing: 6)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-        return layout {
-            Text(item.name)
-                .font(.system(size: 12, weight: .medium))
-                .layoutPriority(1)
-            if compact { Spacer(minLength: 0) }
-            Text(builtIn ? "Built-in" : preferred.name)
-                .font(.system(size: 11))
-                .foregroundStyle(item.program == program ? Color.primary : builtIn ? .secondary : .studioAccent)
-        }
-        .lineLimit(1)
-        .padding(.vertical, 2)
-        .browserRow(selected: item.program == program)
-        .help("\(item.name) · Default for new parts · \(preferred.versionName)")
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(item.name)
-        .accessibilityValue("Default \(preferred.versionName)")
-    }
-
-    private func sounds(_ options: [SoundPreset], compact: Bool) -> some View {
-        let instrument = Instrument.lookup(program)
-        let preferred = library.defaultSound(for: program)
-        let selection = Binding<Int?>(get: { requestedSound ?? options.firstIndex(of: selected) }, set: { requestedSound = $0 })
-        return VStack(spacing: 0) {
-            Text("\(instrument.name) sounds")
-                .font(.system(size: 12, weight: .semibold))
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12)
-                .frame(height: 30)
-                .background(Color.studioRaised)
-            ScrollViewReader { proxy in
-                List(options.indices, id: \.self, selection: selection) { index in
-                    let sound = options[index]
-                    soundRow(sound, isDefault: sound == preferred, compact: compact)
-                        .tag(index)
-                }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .accessibilityLabel("Sounds for \(instrument.name)")
-                .onChange(of: requestedSound) { _, index in
-                    guard let index else { return }
-                    requestedSound = nil
-                    if options.indices.contains(index), options[index] != selected { onSound(options[index]) }
-                }
-                .onChange(of: selected, initial: true) { _, next in
-                    if let index = options.firstIndex(of: next) { proxy.scrollTo(index) }
-                }
-            }
-            .frame(height: CGFloat(min(options.count, 4)) * (compact ? 28 : 44) + 8)
-        }
-    }
-
-    private func soundRow(_ sound: SoundPreset, isDefault: Bool, compact: Bool) -> some View {
+    private func row(_ sound: SoundPreset, assigned: Bool, pinned: Bool) -> some View {
         let missing = sound.unavailable
-        let usage = [isDefault ? "Default for new parts" : nil, missing ? "Plug-in unavailable" : nil]
-            .compactMap { $0 }.joined(separator: ", ")
-        return HStack(spacing: 8) {
-            Image(systemName: isDefault ? "star.fill" : "waveform")
-                .foregroundStyle(isDefault ? Color.studioLoop : .studioAccent)
-                .frame(width: 16)
+        let preferred = (sound.revision > 0 || sound.isDrumKit) && library.defaultSound(for: sound.program) == sound
+        let builtIn = sound.id.hasPrefix("builtin-") && !pinned
+        let description = [sound.sourceName, sound.collection, sound.revision > 0 ? "v\(sound.revision)" : nil,
+                           missing ? "Missing" : nil].compactMap { $0 }.joined(separator: " · ")
+        let usage = [pinned ? "Pinned to this score" : assigned ? "Assigned to this part" : nil,
+                     preferred ? "Default for new parts" : nil].compactMap { $0 }.joined(separator: ", ")
+        return HStack(spacing: 7) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(sound.name).font(.system(size: 12, weight: .medium))
-                if !compact {
-                    Text(sound.sourceName + (sound.revision > 0 ? " · v\(sound.revision)" : ""))
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(builtIn ? sound.writtenInstrument.name : sound.name).font(.system(size: 12, weight: .medium))
+                if !builtIn {
+                    Text(description).font(.system(size: 11)).foregroundStyle(.secondary)
                 }
             }
             .lineLimit(1)
+            .truncationMode(.middle)
             Spacer(minLength: 0)
+            if preferred { Image(systemName: "star.fill").foregroundStyle(Color.studioLoop).help("Default for new parts") }
+            if assigned { Image(systemName: "pin.fill").foregroundStyle(Color.studioAccent).help("Assigned to this part") }
             if missing { Image(systemName: "exclamationmark.triangle").foregroundStyle(Color.studioLoop) }
         }
         .browserRow(selected: sound == selected)
-        .help([sound.versionName, sound.sourceName, sound.patch, usage].filter { !$0.isEmpty }.joined(separator: " · "))
+        .help([sound.versionName, description, sound.patch, usage].filter { !$0.isEmpty }.joined(separator: " · "))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(sound.versionName)
-        .accessibilityValue([sound.sourceName, usage].filter { !$0.isEmpty }.joined(separator: ", "))
-    }
-
-    private var newSound: some View {
-        Menu {
-            UnitChoices(choices: Catalog.instruments, selected: nil, choose: onNew)
-            if Catalog.instruments.isEmpty { Text("No Audio Units available") }
-        } label: {
-            Label("New Audio Unit Sound", systemImage: "plus")
-        }
-        .help("Create a sound for \(Instrument.lookup(program).name) using an installed Audio Unit")
-        .padding(10)
+        .accessibilityValue([description, usage].filter { !$0.isEmpty }.joined(separator: ", "))
     }
 }
 
-private extension View {
+extension View {
     func browserRow(selected: Bool) -> some View {
         frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
             .background(selected ? Color.studioAccent.opacity(0.2) : .clear)
             .overlay(alignment: .leading) { if selected { Color.studioAccent.frame(width: 3) } }
             .listRowInsets(EdgeInsets())

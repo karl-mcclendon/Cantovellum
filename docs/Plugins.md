@@ -1,44 +1,71 @@
-# Sounds and Audio Units
+# Instruments, palettes and Audio Units
 
-The part name identifies a line in the score. **Instrument** sets its written
-instrument and default clef. **Sound** sets playback. For example, Bob can
-play Flute through built-in General MIDI or a sampled flute. Changing Bob's
-sound keeps his notes, marks, clef, mix, automation and insert effects.
+Open **Cantovellum → Instrument Setup…** or click **Instruments** in the
+toolbar. The same panel opens when you click the assigned instrument
+under a part name. The header identifies the part you are editing.
+
+| Section | Purpose | Example |
+| --- | --- | --- |
+| Plug-ins | Find an installed Audio Unit or the built-in source. | BBC Symphony Orchestra, Kontakt, SWAM, Serum |
+| Instruments | Save a named patch, articulation rules and optional defaults for new parts. | Core Flute, Discover Flute, Glass Tide |
+| Palettes | Arrange instruments in order and give each part a name. | Flute I, Flute II, Bass Flute, Violin, Highland Pipes, Pad |
+
+A score keeps each part’s written name, clef, music, mix and a copy of
+its assigned instrument. You can switch Flute II from Core to Discover
+and keep the name Flute II. A score can open without the original library.
 
 ## Configure a sound
 
-Choose **Cantovellum → Instrument Setup…** or click **Sounds** in the
-toolbar. You can set up sounds even when the score has no parts.
+1. In **Plug-ins**, press **⌘F** and search for a source such as BBCSO.
+   Choose **New Instrument**, select the patch in its editor, wait for
+   the samples and click **Capture Patch**. For a custom built-in sound,
+   select an existing instrument and click **Duplicate**.
+2. In **Setup**, name the instrument. Use **Collection** to distinguish
+   editions such as Core and Discover. Family, suggested part name and
+   clef are optional. The built-in fallback defaults to piano. A synth
+   patch needs no orchestral classification. If an agent has created an
+   entry without a patch, use **Load Patch…**, **Capture Patch** and
+   **Save Instrument** before assigning it. **Edit Patch…** changes
+   the actual patch. The patch text field is a label.
+3. For patches with articulations, open **Articulations**. Supported
+   BBCSO patches supply their techniques. **Add Articulation…** lets
+   you enter a name and [patch trigger](#map-a-patch) manually.
+4. Click a linked marking to edit its playback or use **Assign to Marking**
+   to add or replace a link. Check the existing technique before replacing it.
+5. Pause playback and [try the sound](#try-a-sound). **Audition** plays
+   Normal, the selected technique and Normal again.
+6. Click **Save Instrument** to keep it in the library. Existing parts
+   keep their versions. From the global panel, choose **Add as Part** to
+   add a new line to the score.
 
-1. The left pane lists all 128 instruments by family and shows each default.
-   Press **⌘F** to search by instrument, family, saved sound, patch or plug-in.
-   **Saved** shows only instruments with saved sounds.
-2. Select an instrument. Its built-in and saved sounds appear below the
-   list. A star marks the default. Choose a sound to edit.
-   For an installed plug-in, choose **New Audio Unit Sound**, load the patch,
-   wait for the samples and click **Capture Patch**. The patch or edition
-   field is a label. Use **Edit Patch…** to change the actual patch.
-3. In **Articulations**, select a technique for this patch. Cantovellum
-   reads supported BBCSO patches from their saved state. For other patches,
-   check the saved assignments or choose **Add Articulation…** to enter a
-   name and [patch trigger](#map-a-patch).
-4. Check the **Marking** column. Click a linked mark to edit its playback,
-   or use **Assign to Marking** to add or replace a link. The menu shows
-   current assignments beside each mark. Review the old and new techniques
-   before replacing a link.
-5. Pause playback and [try the sound](#try-a-sound) on the keyboard.
-   Click **Audition** to hear Normal, the selected technique and Normal
-   again. Check that the last note returns to the original sound.
-6. Choose **Save As…** and name the sound. **Make Default** sets it for
-   new parts across projects. To reset the default, select the built-in
-   sound and click **Make Default**. Click **Close** when finished.
-   Existing parts keep their sounds.
+## Start a score
+
+- Choose **File → New Empty Score** and use **⌥⌘N** to add individual
+  instruments. **File → New Score** retains the piano starting part.
+- Choose **File → New Score from Palette…** to open **Palettes**.
+  Select a palette and click **New Score from Palette**.
+- To build a reusable template, click **New Palette**. Choose an
+  instrument by name, plug-in or family and click **Add Part** for each
+  line. You can use the same
+  instrument twice. Name the parts independently. Focus a part name and
+  use **⌥↑** or **⌥↓** to reorder. Click **Save Palette**.
+- **Save Ensemble as Palette** copies names, clefs, order and instrument
+  assignments from the score. It leaves out notes, automation and mix.
+  For an exact copy of the current ensemble including its routing, use
+  **File → New Score with Current Ensemble**.
+
+Ordinary rows use the latest saved version when you start a score.
+A **Pinned copy** preserves an older or locally edited assignment captured
+from a score. Selecting a library instrument in that row replaces the copy.
+Changing or deleting a palette leaves existing scores intact.
+
+See the [workflow checklist](InstrumentWorkflows.md) for a mixed ensemble.
 
 ## Choose a written marking
 
-In **Instrument Setup** or **Part Sound**, **Assign to Marking** suggests a
+In **Instrument Setup**, **Assign to Marking** suggests a
 mark for recognized techniques. Common marks are always available.
-**On This Sound** groups additional marks from the patch and its rules.
+**On This Instrument** groups additional marks from the patch and its rules.
 Browse the remaining choices by category, including **Ornaments**,
 **Winds & brass**, **Strings**, **Muted** and **Percussion & harp**.
 
@@ -69,7 +96,7 @@ If the patch state has changed, verify restored switches again.
 
 ## Try a sound
 
-In **Instrument Setup** or **Part Sound**, hold a piano key or drag across
+In **Instrument Setup**, hold a piano key or drag across
 keys to play the selected draft. Release to end the note. The arrows at
 the right shift the keyboard by an octave. With the keyboard focused,
 use **←** and **→** to choose a pitch and hold **Space** to play.
@@ -94,23 +121,21 @@ pitch, you can still try individual available keys on the keyboard.
 
 ## Configure a part
 
-Select Bob and choose **Configure Part Sound…** from **Edit** or the
-**Sound** menu in **Part Settings**. In **Part Sound**, press **⌘F** and type a
-sound, patch or plug-in name. Return previews the first match. In Select,
-clicking a printed staccato dot opens its mapping and shows any note
-override that takes precedence. The keyboard and **Audition** use the score
-tempo and Bob’s controller values at the playhead. **Instrument Setup**
-previews sounds independently of the score.
+Click the assignment under Flute II, or select the part and choose
+**Edit → Instrument Setup…**. **⌘F** focuses search. Type a name,
+family, collection, patch or plug-in. Press **Return** to preview the first
+match if unique. With multiple results, choose one in the list. Select
+the version next to **Assigned** to return to the score copy.
 
-**Current sound** shows what Bob plays. Select a sound to hear it in
-**Preview**. To reuse edits in other projects, choose **Save As…** first.
+Clicking a printed staccato dot in Select opens its mapping and shows any
+note override. Auditioning from a part uses the score tempo and controller
+values at the playhead. Opening the library directly previews independently.
 
-- **Apply to Part** changes Bob’s sound and closes the editor. Press
-  **⌘S** to save the score.
-- **Cancel** or **Esc** keeps Bob’s current sound. If you made edits,
+- **Assign** or **⌘Return** changes the target part, preserving its name,
+  clef, notes, marks, controllers, mix and inserts. Save the score with **⌘S**.
+- **Cancel Preview** or **Esc** keeps the assignment. With unsaved edits,
   choose **Keep Editing** or **Discard**. Library saves stay in effect.
 - **Review Updates…** lets you choose which parts get a newer version.
-- **Close** appears when there’s no pending change.
 
 To use a technique on individual notes without assigning a marking, select
 them in the score, press **⌘I** and open **Articulation**. Choose
@@ -118,7 +143,7 @@ them in the score, press **⌘I** and open **Articulation**. Choose
 
 Before removing an articulation used by notes, review the count and
 locations for each affected group. Choose a replacement or **As written ·
-clear overrides**. **Apply to Part** updates the sound and notes
+clear overrides**. **Assign** updates the sound and notes
 together. Changing sounds or updating versions also lets you **Keep
 unavailable**. Those notes follow their written markings until the same
 articulation ID is available again.
@@ -127,29 +152,30 @@ articulation ID is available again.
 
 | Action | Effect |
 | --- | --- |
-| **Save As…** | Creates version 1 with a unique name for this instrument. |
-| **Save Version…** | Replaces the library version. If the sound is the default, new parts use the latest version automatically. Existing parts keep their patch and map. |
-| **Make Default** | Sets the sound for new parts of this instrument across projects. Existing parts keep their copies. |
-| **Review Updates…** in **Part Sound** | Compares the library sound against parts using the same sound ID, including local changes. |
-| **Remove from Library…** | Removes the entry and its default, if any. Saved scores retain their copies. |
+| **Duplicate** | Creates a separate draft. Name it and click **Save Instrument** to create version 1. |
+| **Save Instrument** | Saves the current instrument in the library. Existing assignments stay pinned. |
+| **… → Make Default** | Sets the default for the indicated built-in program. Select the built-in version to reset it. |
+| **Review Updates…** | Compares the latest library version with parts using the same instrument ID, including local changes. |
+| **… → Remove from Library…** | Removes the instrument and default. Replace linked palette rows first. Saved scores retain their copies. |
 
-In **Part Sound**, select the latest library sound and open **Review Updates…**.
+In **Instrument Setup**, select the latest version and open **Review Updates…**.
 Check the patch, trigger and playback differences for each part.
 **Update Selected Parts** replaces the checked parts' patches and maps,
 including local edits.
 **⌘Z** undoes the score update as one action. Library saves, defaults and
 removals persist independently of score undo.
 
-By default, the app, CLI and [MCP](CLI.md#mcp-over-stdio) share sounds and
-defaults in `~/Library/Application Support/Cantovellum/Sounds.json`. To
-share another library, set `CANTOVELLUM_SOUND_LIBRARY` to the same absolute
-path in each process. An MCP server started with `--isolated-sounds` uses a
+By default, the app, CLI and [MCP](CLI.md#mcp-over-stdio) share instruments,
+palettes and defaults in
+`~/Library/Application Support/Cantovellum/Sounds.json`. To share another
+library, set `CANTOVELLUM_SOUND_LIBRARY` to the same absolute path in each
+process. An MCP server started with `--isolated-sounds` uses a
 separate library inside its root.
 
 The app checks for changes every second and when it becomes active.
-**Instrument Setup** and the **Sound** menu refresh automatically. Your draft
+**Instrument Setup** refreshes automatically. Your draft
 and the versions assigned to existing parts stay intact. If another client
-saves a newer version, choose **Save As…** to keep a separate copy of your
+saves a newer version, choose **Duplicate** to keep a separate copy of your
 draft or select the latest version to review it.
 
 ## Map a patch
@@ -191,17 +217,23 @@ for a stereo insert. Audition, close the editor and save the score. The
 score stores the settings each Audio Unit supplies. Other Macs need the
 same plug-ins, licenses and sample libraries.
 
-**Sound → Use Built-in Temporarily** bypasses the instrument and its
-switches while retaining the patch and map. Choose **Restore** after the
-instrument becomes available. Bypass missing effects separately. Selecting
-the built-in sound as a replacement overwrites the current assignment.
+If the Audio Unit is missing, the app plays the built-in fallback
+automatically and retains the assigned patch and articulation map. Click
+the assignment to see which fallback is playing. **Keep Fallback** keeps
+the original assignment. **Choose Replacement** lets you assign another
+instrument. Undo restores the original assignment.
+
+For an installed instrument, **Use Built-in Temporarily** saves an explicit
+bypass. Choose **Restore Plug-in** to enable it again. Missing insert
+effects need separate attention. An installed plug-in may still require
+its samples or license.
 For a preview without any plug-ins, use `canto render FILE preview.wav --builtin`.
 
 ## Reviewing shared scores
 
 Open scores only from trusted sources. Opening a score stops playback
 without a prompt. The editor silently prepares built-in sounds, instruments
-matching your Sound Library and presets you trusted in this session.
+matching your instrument library and presets you trusted in this session.
 Other embedded presets and inserts wait for an audio action. Playback,
 audition, plug-in editing and audio export can run installed Audio Units and
 apply settings embedded in the score.
@@ -219,7 +251,7 @@ plug-in prompt. If a draft no longer matches the library, **Trust Sound**
 approves that preset for the current session only.
 
 When reloading external changes, the editor skips review for each
-instrument that matches the current Sound Library. An external edit that
+instrument that matches the current instrument library. An external edit that
 adds or changes an unmatched instrument or an insert effect pauses automatic
 reload, even if the plug-in is bypassed. The editor checks all assignments
 when the project ID changes.

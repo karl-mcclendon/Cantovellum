@@ -13,6 +13,17 @@ extension Canto {
 
     private static let commandExamples: [String: JSON] = [
         "skill": [:],
+        "new": ["file": "cue.canto", "palette": "Chamber", "paletteRevision": 1],
+        "plugins": ["search": "BBCSO"],
+        "instruments": ["search": "Flute"],
+        "instrument-save": ["name": "Airy flute", "from": "builtin-73", "family": "Woodwinds", "partName": "Flute",
+                            "rules": [["op": "sound.map", "written": "staccato", "gate": 0.35]]],
+        "instrument-remove": ["instrument": "instrument-id", "instrumentRevision": 1],
+        "palettes": ["palette": "Chamber"],
+        "palette-save": ["name": "Chamber", "parts": [["name": "Flute I", "instrument": "Airy flute"],
+                                                       ["name": "Flute II", "instrument": "Airy flute"]]],
+        "palette-capture": ["file": "cue.canto", "revision": 2, "name": "Concert Draft"],
+        "palette-remove": ["palette": "palette-id", "paletteRevision": 1],
         "sketch-delete": ["file": "cue.canto", "id": "rise", "revision": 2, "dryRun": true],
         "structure": ["file": "cue.canto", "bars": "1-4", "sections": [["bars": "1-2", "name": "A"], ["bars": "3-4"]]],
         "harmony": ["file": "cue.canto", "at": "2:3"],
@@ -32,10 +43,10 @@ extension Canto {
                      ["start": "3:1:0", "end": "5:1:0", "enabled": true, "intro": true]),
         "loop.selection": ("Enable the cycle from first attack to last release. Choose noteIDs, passage or bars (attacks only) on one track.",
                            ["track": "vln", "passage": "answer"]),
-        "track.add": ("Add a track. Choose a stable ID to refer to it later in the same batch. " +
-                      "Program sets written instrument and clef. New parts use its default sound unless explicitly overridden. " +
-                      "See canto sounds --program Flute. Use instrument for a raw Audio Unit.",
-                      ["id": "fl", "name": "Bob", "program": "Flute", "sound": "default", "pan": -0.25]),
+        "track.add": ("Add a part. Choose an instrument by ID or name from canto instruments. " +
+                      "Omit name and clef to use its suggestions. Supply instrumentRevision to reject changes. " +
+                      "Alternatively set program for its default sound or supply an Audio Unit object in instrument.",
+                      ["id": "fl", "name": "Flute I", "instrument": "Airy flute", "instrumentRevision": 1]),
         "track.set": ("Patch one part. Set bypass true to temporarily use built-in playback and retain a pinned Audio Unit. " +
                       "Use instrument:null to replace it permanently. Use effects:[] to clear inserts. " +
                       "Use patch for the edition and patch label or clearPatch:true to remove only the label. " +
@@ -61,6 +72,10 @@ extension Canto {
                         ["aux": "hall", "index": 1, "to": 0]),
         "effect.remove": ("Remove one insert on a track or aux by zero-based index. Later indices shift down.",
                           ["track": "vln", "index": 0]),
+        "instrument.apply": ("Assign a configured instrument to one part by ID or unique name. " +
+                             "Omit instrumentRevision to use the current version. Preserves name, clef, mix and music. " +
+                             "Check warnings for existing note overrides and preview with dryRun before saving.",
+                             ["track": "fl", "instrument": "Airy flute", "instrumentRevision": 1]),
         "sound.apply": ("Pin the current library version by ID or unique name. Optional soundRevision rejects a changed version. " +
                         "Use builtin to replace the sound or default to adopt this instrument's current default. Retains mix and music.",
                         ["track": "fl", "sound": "Airy flute", "soundRevision": 1]),

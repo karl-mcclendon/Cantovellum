@@ -39,9 +39,13 @@ private extension SoundTrigger {
     }
 }
 
+enum InstrumentInspectorTab {
+    case setup, articulations, mappings
+}
+
 struct PatchArticulations: View {
     @Binding var draft: SoundPreset
-    @Binding var showingMappings: Bool
+    @Binding var tab: InstrumentInspectorTab
     @Binding var mark: Articulation
     @Binding var techniqueID: String?
     @Binding var editing: PatchTechnique?
@@ -52,6 +56,8 @@ struct PatchArticulations: View {
     let review: (Change, SoundPreset) -> Void
     let template: (SoundTemplate) -> Void
     let compact: Bool
+    let onPlugin: (Plugin) -> Void
+    let onPatch: () -> Void
     @State private var showStaff = false
 
     struct Change {
@@ -66,7 +72,9 @@ struct PatchArticulations: View {
         let items = draft.instrument == nil ? [] : draft.techniques
         VStack(alignment: .leading, spacing: 0) {
             controls(items)
-            if showingMappings {
+            if tab == .setup {
+                InstrumentDetails(draft: $draft, onPlugin: onPlugin, onPatch: onPatch)
+            } else if tab == .mappings {
                 mappings
             } else if let current = draft.selectedTechnique(id: techniqueID) {
                 let links = Dictionary(grouping: Articulation.allCases, by: { draft.technique(for: $0)?.id })
@@ -77,6 +85,7 @@ struct PatchArticulations: View {
                         Divider()
                         details(current, marks: links[current.id] ?? [])
                             .frame(width: min(252, max(210, space.size.width * 0.32)))
+                            .disabled(draft.unavailable)
                     }
                 }
             } else {
@@ -102,16 +111,30 @@ struct PatchArticulations: View {
     }
 
     private func controls(_ items: [PatchTechnique]) -> some View {
-        HStack(spacing: 10) {
-            Picker("Edit", selection: $showingMappings) {
-                Text(items.isEmpty ? "Articulations" : "Articulations (\(items.count))").tag(false)
-                Text("Written Markings").tag(true)
+        let layout = compact ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                             : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            Picker("Instrument editor", selection: $tab) {
+                Text("Setup").tag(InstrumentInspectorTab.setup)
+                Text(items.isEmpty ? "Articulations" : "Articulations (\(items.count))").tag(InstrumentInspectorTab.articulations)
+                Text("Written Markings").tag(InstrumentInspectorTab.mappings)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
+            if tab != .setup && (!draft.unavailable || (tab == .mappings && compact)) {
+                tools
+            }
+        }
+        .controlSize(.small)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 10)
+    }
+
+    private var tools: some View {
+        HStack(spacing: 10) {
             Spacer()
-            if showingMappings {
+            if tab == .mappings {
                 if compact {
                     Button("Staff") { showStaff = true }
                         .help("Select a written marking on the staff")
@@ -124,7 +147,7 @@ struct PatchArticulations: View {
                             .padding(8)
                         }
                 }
-                if draft.localMarks != nil {
+                if !draft.unavailable, draft.localMarks != nil {
                     Button("Restore Saved Rules…") {
                         guard let next = restored() else { return }
                         confirmation = Change(title: "Restore all written rules from v\(draft.revision)?",
@@ -137,14 +160,13 @@ struct PatchArticulations: View {
                 }
                 Menu("Map Templates") {
                     Button("General MIDI") { template(.builtIn) }
-                    if draft.program == 73 {
+                    if draft.instrument != nil {
                         Button("BBCSO Core · Solo Flute") { template(.bbcsoCoreFlute) }
-                            .disabled(draft.instrument == nil)
                         Button("Berlin Orchestra Created with Berklee · Flute") { template(.berkleeFlute) }
-                            .disabled(draft.instrument == nil)
                     }
                 }
-                .fixedSize().help("Replace this map. Verify switches against the loaded patch.")
+                .fixedSize().disabled(draft.unavailable)
+                .help("Replace this map. Verify switches against the loaded patch.")
             } else if draft.instrument != nil {
                 Button("Add Articulation…", systemImage: "plus") {
                     editing = PatchTechnique(name: "", trigger: .init(kind: .unverified))
@@ -159,9 +181,6 @@ struct PatchArticulations: View {
                 }
             }
         }
-        .controlSize(.small)
-        .padding(.horizontal, 16)
-        .padding(.bottom, 12)
     }
 
     private var mappings: some View {
@@ -182,6 +201,7 @@ struct PatchArticulations: View {
                                select: { mark = $0 })
                     .frame(width: 252)
                     .id(mark)
+                    .disabled(draft.unavailable)
             }
         }
     }
@@ -193,12 +213,13 @@ struct PatchArticulations: View {
                 .font(.system(size: 28)).foregroundStyle(Color.studioAccent)
             Text(builtIn ? "Built-in \(Instrument.lookup(draft.program).name)" : "No patch articulations configured")
                 .font(.headline)
-            Text(builtIn ? "This General MIDI sound uses timing and velocity to interpret written markings."
-                 : "Add the articulations and switches from the instrument’s patch, or use written playback rules.")
+            Text(builtIn ? "This built-in instrument uses timing and velocity to interpret written markings." :
+                 draft.unavailable ? "The saved instrument has no custom articulations." :
+                 "Add the articulations and switches from the instrument’s patch, or use written playback rules.")
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 360)
-            Button("Edit Written Markings") { showingMappings = true }
+            Button(draft.unavailable ? "View Written Markings" : "Edit Written Markings") { tab = .mappings }
         }
         .padding(18)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -345,7 +366,7 @@ struct PatchArticulations: View {
 
     private func show(_ written: Articulation) {
         mark = written
-        showingMappings = true
+        tab = .mappings
     }
 
     private func restored(_ written: Articulation? = nil) -> SoundPreset? {
@@ -358,7 +379,7 @@ struct PatchArticulations: View {
             let title = written.map { "Cannot restore \($0.title)" } ?? "Cannot restore saved rules"
             confirmation = Change(title: title, message: error.localizedDescription,
                                   action: "Show Articulations", role: nil) {
-                showingMappings = false
+                tab = .articulations
             }
             return nil
         }
@@ -398,7 +419,7 @@ struct PatchArticulations: View {
             var next = draft
             try next.removeTechnique(id: item.id)
             stage(next, title: "Remove \(item.name)?", action: "Remove",
-                  message: "This removes the articulation from the draft. Other parts keep their current sound.")
+                  message: "This removes the articulation from the draft. Other parts keep their current instrument.")
         } catch { problem = error.localizedDescription }
     }
 

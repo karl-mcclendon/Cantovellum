@@ -10,22 +10,21 @@ final class ArticulationEditorTests: XCTestCase {
         var library = SoundLibrary(url: url)
         let horn = try library.save(SoundPreset(name: "BBCSO Horn", program: 60), makeDefault: true)
         try library.save(SoundPreset(name: "BBCSO Violin", program: 40), makeDefault: true)
-        func submitted(_ query: String, savedOnly: Bool = false) -> SoundPreset? {
-            let groups = InstrumentBrowser.groups(in: library, search: query, savedOnly: savedOnly)
-            return InstrumentBrowser.searchSound(in: library, search: query, groups: groups, currentProgram: 60)
+        func submitted(_ query: String) -> SoundPreset? {
+            InstrumentDirectory(library: library, search: query).submitted(currentProgram: 60)
         }
         let builtIn = SoundPreset.builtIn(program: 60)
         for query in [" GM ", "General MIDI", "Built-in French Horn", "gm horn", "French Horn general midi"] {
             XCTAssertEqual(submitted(query), builtIn, query)
-            XCTAssertEqual(SoundLibraryView.partSoundResults([horn, builtIn], search: query), [builtIn], query)
+            XCTAssertNil(InstrumentDirectory(library: library, search: query).key(for: horn), query)
         }
         XCTAssertEqual(submitted("Built-in Violin"), .builtIn(program: 40))
-        XCTAssertEqual(submitted("General MIDI violin", savedOnly: true), .builtIn(program: 40))
-        XCTAssertNil(submitted("Built-in Flute", savedOnly: true))
+        XCTAssertEqual(submitted("General MIDI violin"), .builtIn(program: 40))
+        XCTAssertEqual(submitted("Built-in Flute"), .builtIn(program: 73))
         XCTAssertNil(submitted("French Horn"))
         XCTAssertEqual(submitted("BBCSO Horn"), horn)
-        XCTAssertEqual(SoundLibraryView.partSoundResults([horn, builtIn], search: "BBCSO"), [horn])
-        XCTAssertTrue(SoundLibraryView.partSoundResults([horn, builtIn], search: "Built-in Violin").isEmpty)
+        XCTAssertNotNil(InstrumentDirectory(library: library, search: "BBCSO").key(for: horn))
+        XCTAssertNil(InstrumentDirectory(library: library, search: "Built-in Violin").key(for: builtIn))
     }
 
     private func patch() throws -> SoundPreset {
@@ -83,7 +82,7 @@ final class ArticulationEditorTests: XCTestCase {
         var horn = Track(program: sound.program)
         try horn.applySound(sound)
         let patchMarks = WritingMarkings(track: horn)
-        XCTAssertEqual(patchMarks.sections.first?.id, "On This Sound")
+        XCTAssertEqual(patchMarks.sections.first?.id, "On This Instrument")
         XCTAssertEqual(patchMarks.sections.first?.marks, [.flutterTongue, .conSordino])
         XCTAssertTrue(patchMarks.quick.contains(.trill))
         let violin = Track(program: 40)

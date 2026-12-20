@@ -2,7 +2,7 @@ import Foundation
 import Orchestra
 import ScoreCore
 
-private extension Failure {
+extension Failure {
     func located(at location: String) -> Failure {
         var result = self
         if let child = details["path"] as? String {
@@ -124,31 +124,37 @@ extension Dictionary where Key == String, Value == Any {
     }
 
     func track(updating source: Track? = nil, sounds: SoundLookup) throws -> Track {
-        let specified = try writtenProgram() ?? source?.program
+        let named = self["instrument"] as? String
+        let specified = try writtenProgram() ?? (named == nil ? source?.program : nil)
         let changed = source?.program != specified
         if let source, changed, source.instrument != nil, self["instrument"] == nil, self["sound"] == nil {
             throw Failure("Changing this instrument would replace the Audio Unit. Choose sound default, builtin or a saved sound.")
         }
         guard self["instrument"] == nil || self["sound"] == nil else {
-            throw Failure("Provide a saved sound or a raw Audio Unit instrument, not both.")
+            throw Failure("Choose instrument or sound.")
         }
         guard self["soundRevision"] == nil || self["sound"] != nil else {
             throw Failure("soundRevision requires sound")
         }
+        guard self["instrumentRevision"] == nil || named != nil else {
+            throw Failure("instrumentRevision requires an instrument ID or name.")
+        }
         var selected: SoundPreset?
-        if let name = self["sound"] as? String {
-            selected = try sounds.resolve(name, program: specified ?? (SoundLookup.isSpecial(name) ? 0 : nil),
-                                          revision: self["soundRevision"] as? Int)
+        if let name = named ?? self["sound"] as? String {
+            selected = try sounds.resolve(name, program: specified ?? (SoundLookup.isSpecial(name) ? source?.program ?? 0 : nil),
+                                          revision: self[named == nil ? "soundRevision" : "instrumentRevision"] as? Int)
         } else if self["instrument"] == nil, source == nil || changed {
             let preset = try sounds.resolve("default", program: specified ?? 0)
             if preset.revision > 0 || preset.isDrumKit { selected = preset }
         }
         let program = specified ?? selected?.program ?? 0
         let instrument = selected?.writtenInstrument ?? Instrument.lookup(program)
+        let explicit = named != nil || self["sound"] != nil && selected?.hasInstrumentMetadata == true
+        let suggestedName = explicit ? selected?.suggestedPartName : selected?.partName
         var track = source ?? Track(id: self["id"] as? String ?? UUID().uuidString,
-                                    name: instrument.name, clef: instrument.clef)
+                                    name: suggestedName ?? instrument.name, clef: selected?.suggestedClef ?? instrument.clef)
         track.program = program
-        if changed { track.clef = instrument.clef }
+        if source != nil, changed, named == nil { track.clef = instrument.clef }
         if let name = self["name"] as? String { track.name = name }
         if let name = self["clef"] as? String, let clef = Clef(rawValue: name) { track.clef = clef }
         if let volume = number("volume") { track.volume = volume }
@@ -168,7 +174,10 @@ extension Dictionary where Key == String, Value == Any {
                 try track.stageSound(next)
             }
         }
-        if let selected { try track.applySound(selected) }
+        if let selected {
+            try selected.requireCapturedPatch()
+            try track.applySound(selected)
+        }
         if let bypass = self["bypass"] as? Bool {
             guard track.instrument != nil else { throw Failure("Bypass requires an Audio Unit instrument.") }
             track.instrument?.bypass = bypass
@@ -211,7 +220,7 @@ struct Editor {
         self.loadImpulse = loadImpulse
     }
 
-    mutating func apply(_ operations: [JSON]) throws -> [JSON] {
+    mutating func apply(_ operations: [JSON], path: String = "operations") throws -> [JSON] {
         let original = score
         var results: [JSON] = []
         var mapped = [String: [Int]]()
@@ -226,7 +235,7 @@ struct Editor {
                 results.append(result)
             } catch {
                 let issue = error as? Failure ?? Failure(error.localizedDescription)
-                var failure = issue.located(at: "operations[\(index)]").inOperation(index, operation["op"] as? String)
+                var failure = issue.located(at: "\(path)[\(index)]").inOperation(index, operation["op"] as? String)
                 if let path = failure.details["path"] as? String { failure.message = "\(path) — \(failure.message)" }
                 throw failure
             }
@@ -348,7 +357,7 @@ struct Editor {
             guard let level = data.number("level") else { throw Failure("Invalid send level") }
             score.tracks[index].setSend(level, to: id)
             return ["track": score.tracks[index].id, "aux": id, "level": level]
-        case "sound.map", "sound.map.reset", "sound.apply", "sound.template", "sound.technique.set",
+        case "sound.map", "sound.map.reset", "sound.apply", "instrument.apply", "sound.template", "sound.technique.set",
              "sound.technique.remove", "sound.technique.reset":
             let index = try trackIndex(data, key: "track")
             let removing = name == "sound.technique.remove" || name == "sound.technique.reset"

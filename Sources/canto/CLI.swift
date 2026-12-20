@@ -17,7 +17,7 @@ struct CLI {
       canto active
       canto list [DIRECTORY]
       canto progress FILE --revision N [--project-id ID] (--message TEXT | --done)
-      canto new FILE [--blank | --template PROJECT.canto] [--title TEXT]
+      canto new FILE [--blank | --template PROJECT.canto | --palette NAME_OR_ID [--palette-revision N]] [--title TEXT]
                      [--bars N] [--meter N/D] [--tempo BPM] [--key FIFTHS] [--mode major|minor]
       canto demo FILE
       canto overview FILE
@@ -40,7 +40,16 @@ struct CLI {
                       [--json ARRAY | --input PATH]
       canto sketch-delete FILE --id ID --revision N [--project-id ID] [--dry-run] [--full]
       canto schema [COMMAND | OPERATION | commands | operations | markings | full]
-      canto instruments | plugins
+      canto plugins [--search TEXT]
+      canto instruments [--search TEXT | --instrument NAME_OR_ID [--full]]
+      canto instrument-save (--name NAME | --update ID --instrument-revision N)
+                            [--from NAME_OR_ID | --plugin NAME_OR_ID] [--fallback PROGRAM]
+                            [--family TEXT] [--collection TEXT] [--part-name TEXT] [--clef CLEF] [--rules JSON]
+      canto instrument-remove --instrument ID --instrument-revision N
+      canto palettes [--search TEXT | --palette NAME_OR_ID]
+      canto palette-save (--name NAME --parts JSON | --update ID --palette-revision N [--parts JSON] [--name NAME])
+      canto palette-capture FILE --revision N (--name NAME | --update ID --palette-revision N)
+      canto palette-remove --palette ID --palette-revision N
       canto sounds [--program NAME] [--sound NAME_OR_ID]
       canto sound-save FILE --revision N --track ID [--project-id ID] [--patch TEXT]
                        (--name TEXT | --update ID --sound-revision N) [--default]
@@ -150,9 +159,17 @@ struct CLI {
       Pre-delay uses ms, decay is a multiplier and filter cutoffs use Hz.
       --bus dry omits returns, wet isolates them, aux:hall selects the hall return.
 
-    Sounds
-      Part name, written program and playback sound are independent. New tracks
-      inherit the program default. Use sound "builtin" to opt out. Use
+    Instruments and palettes
+      Search saved instruments with canto instruments --search "BBCSO flute".
+      Search registered sources with canto plugins --search BBCSO. Capture a
+      particular patch in Instrument Setup on the Mac. CLI edits never load it.
+      Use instrument-save to create, duplicate or revise a named instrument.
+      The fallback defaults to piano. A palette lists independent parts in order.
+      New scores retain their assignments when a palette or instrument changes.
+      Try canto help instrument-save and canto help palette-save for examples.
+      In edit, track.add accepts instrument by ID or unique name. Change one
+      assignment with instrument.apply. Use instrumentRevision to check versions.
+      Program-based tracks inherit a default. Use sound "builtin" to opt out. Use
       canto sounds --program Flute to find sounds. Read .sound.techniques
       and .sound.mappings with canto sounds --sound ID.
       Use sound "builtin-drums" for the drum kit. List the playable hits with
@@ -215,7 +232,7 @@ struct CLI {
       track.add   track.set   track.move    track.remove    track.duplicate
       aux.add     aux.set     aux.move      aux.remove    send.set
       effect.add  effect.set  effect.move   effect.remove
-      sound.apply sound.map   sound.map.reset   sound.template
+      instrument.apply        sound.apply    sound.map   sound.map.reset   sound.template
       sound.technique.set     sound.technique.remove     sound.technique.reset
       note.add    notes.add   note.set      note.remove     notes.set    notes.remove    notes.duplicate
       cc.set      cc.ramp     cc.curve      cc.remove
@@ -275,6 +292,8 @@ struct CLI {
 
     private static let flags = ["--dry-run": "dryRun", "--project-id": "projectId",
                                 "--original-bars": "originalBars",
+                                "--instrument-revision": "instrumentRevision", "--palette-revision": "paletteRevision",
+                                "--part-name": "partName", "--from-revision": "fromRevision",
                                 "--note-ids": "noteIDs", "--sound-revision": "soundRevision"]
 
     private static func help(for topic: String) throws -> String {
@@ -283,7 +302,7 @@ struct CLI {
             return """
             canto mcp [--root DIRECTORY] [--isolated-sounds | --shared-sounds]
             Serve MCP over stdio. Files must be directly inside the root (default cwd).
-            Sounds and defaults are shared with the Mac app unless --isolated-sounds is set.
+            Instruments, palettes and defaults are shared with the Mac app unless --isolated-sounds is set.
             """
         }
         if case .object(let required, let optional, let choices, _) = Canto.operations[topic] {
@@ -321,7 +340,7 @@ struct CLI {
                 switch field {
                 case .bool: break
                 case .integer, .number: option += " N"
-                case .array: option += " JSON"
+                case .array, .rules: option += " JSON"
                 case .choice(let values): option += " " + values.joined(separator: "|")
                 case .operations: option = "--json ARRAY | --input PATH"
                 default:
@@ -350,6 +369,29 @@ struct CLI {
         if command.allowsPluginTrust { usage += " [--trust-plugins]" }
         var extra = ""
         switch command.name {
+        case "new":
+            extra = "\ncanto new cue.canto --palette Chamber --palette-revision 1"
+        case "instruments":
+            extra = "\ncanto instruments --search \"BBCSO flute\"\ncanto instruments --instrument builtin-73"
+        case "instrument-save":
+            extra = """
+
+            Use --name to create, --update ID --instrument-revision N to revise.
+            --plugin takes a sources ID from canto plugins. Capture patch state in the Mac app.
+            --fallback accepts a program number or name. --part-name and --clef set defaults for new parts.
+            --rules takes a JSON array of sound.map, sound.template and sound.technique edits without track.
+            canto instrument-save --name "Airy flute" --from builtin-73 --part-name Flute --family Woodwinds \\
+              --rules '[{"op":"sound.map","written":"staccato","gate":0.35}]'
+            """
+        case "palette-save":
+            extra = """
+
+            canto palette-save --name Chamber --parts '[{"name":"Flute I","instrument":"builtin-73"},{"name":"Flute II","instrument":"builtin-73"}]'
+            Inspect with canto palettes --palette Chamber. To reorder and retain snapshots, use --update ID --palette-revision N
+            and supply all rows in the desired order, e.g. --parts '[{"id":"row-b"},{"id":"row-a","name":"Solo"}]'.
+            """
+        case "palette-capture":
+            extra = "\ncanto palette-capture cue.canto --revision 2 --name \"Concert Draft\""
         case "active":
             extra = "\nRead the saved score with canto active | canto read --reference - --compact."
         case "read":
@@ -512,7 +554,7 @@ struct CLI {
                 throw Failure("Unknown or duplicate option \(token). See canto \(command.name) --help", code: "usage")
             }
             if case .bool = field { input[key] = true; continue }
-            guard let value = tokens.next(), !["id", "message", "output", "source", "arrangement", "sections", "originalBars"].contains(key) || !value.hasPrefix("--") else {
+            guard let value = tokens.next(), !value.hasPrefix("--") else {
                 throw Failure("Missing value for \(token)", code: "usage")
             }
             switch field {
@@ -526,7 +568,7 @@ struct CLI {
                 if let tick = Int(value) { input[key] = tick } else { input[key] = value }
             case .array where key == "arrangement" && !value.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("["):
                 input[key] = value.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            case .array:
+            case .array, .rules:
                 guard let items = try? JSONSerialization.jsonObject(with: Data(value.utf8)) as? [Any] else {
                     throw Failure("\(token) requires a JSON array")
                 }

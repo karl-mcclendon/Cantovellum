@@ -130,17 +130,14 @@ final class Workspace: ObservableObject {
             if soundEditor != nil { properties = nil; setStepSource(.off) }
         }
     }
-    @Published var soundAssignment: SoundAssignment? {
-        didSet { if soundAssignment != nil { properties = nil; setStepSource(.off) } }
-    }
     @Published var playbackIssue: PlaybackIssue? {
         didSet { if playbackIssue != nil { properties = nil } }
     }
     var hasUnsavedSoundDraft = false
     var confirmDiscardSound: () -> Bool = {
         let alert = NSAlert()
-        alert.messageText = "Discard sound changes?"
-        alert.informativeText = "Unsaved patch and articulation changes will be lost."
+        alert.messageText = "Discard changes in Instrument Setup?"
+        alert.informativeText = "Unsaved changes to instruments and palettes will be lost."
         alert.addButton(withTitle: "Keep Editing")
         alert.addButton(withTitle: "Discard Changes").hasDestructiveAction = true
         return alert.runModal() == .alertSecondButtonReturn
@@ -203,7 +200,7 @@ final class Workspace: ObservableObject {
     @Published var showComposition = false {
         didSet { if showComposition { properties = nil; setStepSource(.off) } }
     }
-    var editingSound: Bool { soundEditor != nil || soundAssignment != nil }
+    var editingSound: Bool { soundEditor != nil }
     var canPresentSheet: Bool { loadingProgress == nil && !showSettings && !showComposition && !editingSound && sketchDirection == nil }
     @Published var stepSource = StepSource.off
     @Published var stepOctave = 4
@@ -416,13 +413,13 @@ final class Workspace: ObservableObject {
         if isPlaying || isLoading {
             conductor.update(playbackScore)
         } else {
-            conductor.preload(score, allowing: canPreload)
+            conductor.preload(score.resolvingMissingInstruments(allowing: canPreload), allowing: canPreload)
         }
     }
 
     func invalidateAudioUnit(trackID: String, effectIndex: Int?) {
         conductor.invalidateAudioUnit(trackID: trackID, effectIndex: effectIndex)
-        if !isPlaying && !isLoading { conductor.preload(score, allowing: canPreload) }
+        if !isPlaying && !isLoading { conductor.preload(score.resolvingMissingInstruments(allowing: canPreload), allowing: canPreload) }
     }
 
     private func reconcileSelection(previousSketches: [Motif]) {
@@ -508,7 +505,6 @@ final class Workspace: ObservableObject {
             deferUnrecognizedPlugins(in: next)
             mixerAuxID = nil
             if soundEditor != nil { soundEditor = nil }
-            if soundAssignment != nil { soundAssignment = nil }
             selectedTrackID = next.tracks.first?.id ?? ""
             selectedNoteIDs = []
             panel = .score
@@ -704,9 +700,10 @@ final class Workspace: ObservableObject {
     }
 
     func audition(note: Note, trackID: String? = nil) {
-        guard !isPlaying, !isLoading,
-              let track = score.tracks.first(where: { $0.id == (trackID ?? selectedTrackID) }) else { return }
-        conductor.audition(track, note: note, in: score)
+        guard !isPlaying, !isLoading else { return }
+        let source = score.resolvingMissingInstruments()
+        guard let track = source.tracks.first(where: { $0.id == (trackID ?? selectedTrackID) }) else { return }
+        conductor.audition(track, note: note, in: source)
     }
 
     func seek(to tick: Int) {
@@ -737,7 +734,7 @@ final class Workspace: ObservableObject {
     }
 
     var playbackScore: Score {
-        var copy = score
+        var copy = score.resolvingMissingInstruments()
         if playIntroOnce && canPlayIntro { copy.loopIntro = true }
         return copy
     }
@@ -779,7 +776,7 @@ final class Workspace: ObservableObject {
         noteEditor?.stepChord = StepChord()
         conductor.stop()
         preview = (playhead, excerpt, revision)
-        conductor.play(excerpt, from: lower, until: upper)
+        conductor.play(excerpt.resolvingMissingInstruments(), from: lower, until: upper)
     }
 
     func stopPreview() {

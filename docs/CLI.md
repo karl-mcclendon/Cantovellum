@@ -37,6 +37,9 @@ rendering or exporting. If it changed, inspect the project again.
 
 | Goal | CLI | MCP |
 | --- | --- | --- |
+| Find an instrument | `instruments --search "BBCSO flute"` | `canto_instruments` with `search` |
+| Inspect an ensemble | `palettes --palette Chamber` | `canto_palettes` with `palette` |
+| Start from a palette | `new cue.canto --palette Chamber` | `canto_new` with `file` and `palette` |
 | Get the composer review guide | `skill` | `canto_skill` with `{}` |
 | Map the form of a score | `structure cue.canto` | `canto_structure` with `file` |
 | Audition a shorter ending | `compare cue.canto --revision 2 --arrangement 1-2,4` | `canto_compare` with `file`, `revision` and `arrangement: ["1-2","4"]` |
@@ -386,8 +389,8 @@ The loop is disabled and spans the new
 project. The default title is `Untitled`. Override settings with `--title`,
 `--bars`, `--meter`, `--tempo`, `--key` or `--mode`. For a new project or
 template, `--meter N/D` accepts numerators 1–32 and power-of-two denominators
-1–64. The loop spans the resulting bar count and meter. Choose either
-`--template` or `--blank`.
+1–64. The loop spans the resulting bar count and meter. Choose one of
+`--template`, `--blank` or [a palette](#instruments-and-palettes).
 
 Use `read --compact` to inspect projects with large presets. Each instrument and
 effect retains its name, component codes and bypass flag. The read-only
@@ -397,10 +400,124 @@ filters. Compact reads also replace custom impulse samples with the recording
 name, channel count and frame count. Edit responses omit preset and impulse
 bytes unless `--full` is set.
 
+## Instruments and palettes
+
+An **instrument** combines a plug-in or built-in source with a patch,
+articulation rules and a built-in fallback. A **palette** lists named parts
+and their instruments in score order. `new --palette` copies those assignments
+into an empty score. Subsequent changes to the palette, library or score stay
+independent. Use `--template` to copy a score's mix and project settings too.
+
+This zsh example uses a disposable library and built-in sounds. The two flute
+parts share a starting instrument. Only the second part changes on assignment.
+
+```zsh
+(
+  set -eu
+  canto="$PWD/.build/debug/canto"
+  cd "$(mktemp -d)"
+  export CANTOVELLUM_SOUND_LIBRARY="$PWD/library.json"
+  "$canto" instrument-save --name "Core Flute" --from builtin-73 \
+    --family Woodwinds --part-name Flute \
+    --rules '[{"op":"sound.map","written":"staccato","gate":0.35}]'
+  "$canto" instrument-save --name "Glass Tide" --fallback "Warm Pad" --family Synths
+  "$canto" palette-save --name Chamber --parts '[
+    {"name":"Flute I","instrument":"Core Flute"},
+    {"name":"Flute II","instrument":"Core Flute"},
+    {"name":"Highland Pipes","instrument":"builtin-109"}]'
+  "$canto" new cue.canto --palette Chamber --palette-revision 1 > score.json
+  second=$(jq -r '.tracks[1].id' score.json)
+  jq -n --arg part "$second" '[
+    {op:"instrument.apply",track:$part,instrument:"Glass Tide",instrumentRevision:1}
+  ]' > assign.json
+  "$canto" edit cue.canto --revision 1 --input assign.json --dry-run
+  "$canto" edit cue.canto --revision 1 --input assign.json
+  "$canto" palette-capture cue.canto --revision 2 --name "Concert Draft"
+)
+```
+
+### Configure and assign an instrument
+
+1. Search `plugins --search BBCSO` for registered sources and
+   `instruments --search "BBCSO flute"` for saved instruments. Results
+   include `configured` and built-in `instruments`. Select by stable ID or
+   unique name. A saved name takes precedence over a built-in program name.
+2. Use `instrument-save --name NAME --plugin ID` to reference a registered
+   source. The command leaves the plug-in unloaded. If `needsPatchCapture`
+   is true, open [Instrument Setup](Plugins.md#configure-a-sound) on the Mac
+   to capture and save the patch before assigning it, making it a default
+   or adding it to a palette. `--patch` only sets a label.
+   `--from ID` copies an existing instrument, including its captured state.
+   Use `--from-revision N` to verify the source version. Omitting a source
+   creates a built-in instrument. `--fallback` defaults to piano.
+3. Inspect `instruments --instrument ID` for the source, fallback, techniques
+   and mappings. Add `--full` to include generic mappings. Use
+   `instrument-save --update ID --instrument-revision N`
+   to publish new settings. Pass `--rules` an ordered array of `sound.map`,
+   `sound.template` or `sound.technique.*` operations without `track`.
+   `--clear '["family","collection","partName","clef","patch"]'` clears the
+   listed fields. `sound-save` publishes an existing score assignment instead.
+4. Add a part with `{"op":"track.add","id":"solo","instrument":"Glass Tide"}`.
+   An explicit `name` or `clef` overrides the instrument's suggestions. Use
+   `instrument.apply` for an existing part. Its name, clef, notes, controllers,
+   effects and mix stay intact. Inspect preview warnings for techniques absent
+   from the replacement. Supply `instrumentRevision` to reject stale assignments.
+
+`overview FILE` includes `soundID`, `soundRevision`, `fallback` and
+`sourceStatus` for each part. A source can be `builtin`, `available` or
+`missing`. A registered plug-in may still need its patch or samples. If a
+plug-in is unavailable, the score keeps its saved state. Use `render --builtin`
+for a plug-in-free preview. `analyze --playback` also shows the assigned and
+current library revisions.
+
+### Revise a palette
+
+Use `palettes --search TEXT` to find a palette by name, part, instrument,
+source or collection. `palettes --palette NAME_OR_ID` returns ordered rows
+in `palette.parts`.
+Each row has an independent `id`, a part `name`, an `instrument` ID, a `clef`
+and an assignment summary. New rows use the current instrument at score
+creation. `palette-capture FILE --revision N --name NAME` preserves local
+edits and older assignments as snapshots. These rows have `snapshot: true`.
+
+Revise with `palette-save --update ID --palette-revision N`. Pass only
+`--name` to rename. When supplying `--parts`, give the complete list in the
+desired order. Keep a snapshot by passing its row ID alone. A new `instrument`
+explicitly replaces that assignment. Omitted rows are removed. For example,
+`[{"id":"row-b"},{"id":"row-a","name":"Solo"},{"instrument":"Glass Tide"}]`
+moves the second part first, renames the first and adds a new part. Each new
+row can specify `instrumentRevision` to check the library at save time.
+
+Use `palette-remove --palette ID --palette-revision N` to delete a palette.
+`instrument-remove --instrument ID --instrument-revision N` rejects deletion
+while any palette has a live reference. Existing scores retain their copies.
+
+### MCP equivalents
+
+Use the same objects with camelCase argument names and native arrays. An
+example `canto_palette_save` call uses these arguments.
+
+```json
+{
+  "name": "Chamber",
+  "parts": [
+    {"name": "Flute I", "instrument": "builtin-73"},
+    {"name": "Flute II", "instrument": "builtin-73"}
+  ]
+}
+```
+
+Use `canto_new` with `{"file":"cue.canto","palette":"Chamber","paletteRevision":1}`.
+The result includes new track IDs for `canto_edit`. Discover the full rules
+schema through `canto_schema` with `{"command":"instrument-save"}`. For a
+private test library, start `canto mcp --root DIRECTORY --isolated-sounds`.
+
 ## Sounds and written marks
 
-The part name is independent of the written instrument (`program`) and playback
-sound (`sound`). The app, CLI and MCP share one sound library by default.
+The part name is independent of its playback assignment (`sound`).
+`program` selects the built-in fallback for configured instruments and
+remains the written instrument for older program-based parts. The app, CLI
+and MCP share one sound library by default.
 This example sets `CANTOVELLUM_SOUND_LIBRARY` to a temporary file in a subshell.
 
 ```zsh
@@ -440,8 +557,9 @@ patch, articulation catalog and mappings into a new library entry. The score
 stays unchanged.
 Use `--update SOUND_ID --sound-revision VERSION` to publish a new version.
 Optionally supply a new name with `--name`. Add `--project-id` to guard against
-score replacement. The response contains a ready-to-apply `apply` operation.
-Review it, then use `edit` to adopt the sound. The score retains that version
+score replacement. The response contains a ready-to-apply `apply` operation
+or `capture` instructions when an instrument still needs patch state.
+Review `apply`, then use `edit` to adopt the sound. The score retains that version
 even after library updates or removal. Mix, inserts and automation stay local.
 
 `sound-default --sound ID` changes future parts. Reset with
@@ -971,12 +1089,13 @@ missing or repeated ID, invalid pitch or out-of-bounds shift rejects the batch.
 | `score.set` | Patch title, brief, tempo, bars, numerator, denominator, key and mode. Meter changes preserve absolute note ticks. A loop ending at project end follows the new length. |
 | `loop.set` | Patch start, end, enabled or intro. Both switches default to false. |
 | `loop.selection` | Enable the cycle from the first selected attack to the last selected note end. |
-| `track.add`, `track.set`, `track.remove`, `track.move` | Use track ID. The move index is zero-based. Use `canto instruments` for General MIDI programs and names. Track creation infers the clef from the program. |
+| `track.add`, `track.set`, `track.remove`, `track.move` | Use track ID. The move index is zero-based. Add by `instrument` ID or name to use its suggested part name and clef. `program` alone selects its default sound. |
 | `track.duplicate` | Copy `source` immediately after the original, with its sound, mix, music and controls. Optionally set the new `id` and `name`. |
 | `aux.add`, `aux.set`, `aux.remove`, `aux.move` | Use a stable aux ID. Supply a name when adding. Moving changes the zero-based display index. Removing also clears the sends. |
 | `send.set` | Set a post-fader send by `track` and `aux` ID. Linear `level` runs from 0 (off) to 1 (unity). |
 | `effect.add` | Choose `track` or `aux`. Supply an effect from `canto plugins` in `plugin` and an optional zero-based `index`. The default appends. |
 | `effect.set`, `effect.move`, `effect.remove` | Select one channel and `index`. Set `bypass`, move `to` another zero-based index, or remove the insert. Remaining presets stay intact. |
+| `instrument.apply` | Set `track` and `instrument` by ID or unique name. Optional `instrumentRevision` guards against a changed version. Keeps the written part, mix and music. |
 | `sound.apply` | Set `track` and `sound` by ID, unique name, `builtin` or `default`. Optional `soundRevision` guards against a changed library version. |
 | `sound.template` | Replace one part’s mappings using `builtIn`, `bbcsoCoreFlute` or `berkleeFlute`. |
 | `sound.map` | Map a `written` mark to a `techniqueId` or supply `technique` and `trigger` manually. Adjust `match`, `gate`, `velocity` offset or `repeatTremolo`. |
@@ -1148,19 +1267,20 @@ must exist. The default is the working directory. Scores, imports and exports
 must use plain file names directly inside the root. Projects end in `.canto`.
 Hidden files, symbolic links and nested paths are rejected.
 
-**The app, CLI and MCP share saved sounds and instrument defaults** in
+**The app, CLI and MCP share saved instruments, defaults and palettes** in
 `~/Library/Application Support/Cantovellum/Sounds.json`. A connected client
-can read, create, update and remove sounds and change defaults. The editor
+can read, create, update and remove instruments and palettes, and change
+defaults. The editor
 accepts [matching instruments and presets](Plugins.md#reviewing-shared-scores)
 saved by the client without prompting. An explicit `--shared-sounds` still
 selects this default behavior. To use another shared
 file, set `CANTOVELLUM_SOUND_LIBRARY` to the same absolute path in each
 process's environment.
 
-- Save a flute sound in the app. List it with `canto sounds --program Flute`
-  or call `canto_sounds` with `{"program":"Flute"}`.
-- Save a sound with `canto_sound_save` or `canto sound-save`. The app's
-  [Sound Library](Plugins.md#save-and-compare-versions) refreshes automatically.
+- Save a flute in the app. List it with `canto instruments --search Flute`
+  or call `canto_instruments` with `{"search":"Flute"}`.
+- Save an instrument with `canto_instrument_save` or `canto instrument-save`.
+  [Instrument Setup](Plugins.md#save-and-compare-versions) refreshes automatically.
   A new default applies to future parts. Open drafts and existing parts
   keep their copies.
 

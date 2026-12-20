@@ -76,7 +76,7 @@ struct PlaybackRanges {
 
     init(_ track: Track, sound: SoundPreset, plan: [NotePlayback]? = nil) {
         self.sound = sound
-        suggested = Instrument.lookup(track.program).suggestedRange
+        suggested = track.currentSound.suggestedRange
         if sound.hasPercussionRanges {
             owners = track.articulationControllerIDs
             attacks = Dictionary(uniqueKeysWithValues: (plan ?? track.playbackPlan).map { ($0.noteID, $0) })

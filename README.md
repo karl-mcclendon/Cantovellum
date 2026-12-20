@@ -65,8 +65,8 @@ below with your scores folder.
 ```
 
 This limits the server to scores directly in that folder and keeps
-its sound library there. **Without `--isolated-sounds`, the client can
-modify your shared sound library and instrument defaults.** See
+its instrument library there. **Without `--isolated-sounds`, the client can
+modify your shared instruments, palettes and defaults.** See
 [MCP setup](docs/CLI.md#mcp-over-stdio) and [access and audio sharing](SECURITY.md#mcp-access).
 
 **For an agent with shell access**, give it the path to `canto`
@@ -114,8 +114,9 @@ See how to [write on the staff](docs/GUI.md#write-on-the-staff),
 ## Shape the sound
 
 Use [Expression & Markers](docs/COMPOSITION.md) (**⌘E**) to draw a swell.
-Set how each instrument plays written markings in
-[Instrument Setup](docs/Plugins.md). Mix the parts and shared reverb in
+Use [Instrument Setup](docs/Plugins.md) to capture patches, map written
+markings and [save a starting palette](docs/Plugins.md#start-a-score)
+with instruments from multiple plug-ins. Mix the parts and shared reverb in
 [Mixer](docs/AUDIO.md#auxiliary-channels) (**⌘3**). Press **⌘B** to
 [bounce](docs/AUDIO.md#bounce-formats) a mix or stems as WAV, M4A
 (AAC or Apple Lossless) or MP3. MP3 requires LAME or FFmpeg with the
@@ -136,7 +137,7 @@ LAME encoder.
   not support print-ready parts.
 - Install [Audio Units](docs/Plugins.md) and sample libraries separately.
   Use only trusted scores and plug-ins. [External edits](docs/Plugins.md#reviewing-shared-scores)
-  that add or change an instrument outside the Sound Library or an insert
+  that add or change an instrument outside the instrument library or an insert
   effect pause automatic reload for review.
 - The CLI requires `--trust-plugins` to render Audio Units. MCP cannot
   enable it. Use `--builtin` or MCP's `"builtin":true` for a General MIDI

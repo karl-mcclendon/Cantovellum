@@ -13,6 +13,14 @@ enum MixerFamily: String, CaseIterable {
     case other = "Other"
 
     init(_ track: Track) {
+        if let family = track.currentSound.family {
+            self = Self.allCases.first { $0.rawValue.localizedCaseInsensitiveCompare(family) == .orderedSame } ?? .other
+            return
+        }
+        if track.currentSound.hasInstrumentMetadata {
+            self = track.currentSound.isBBCDrumKit || track.currentSound.isDrumKit ? .percussion : .other
+            return
+        }
         switch track.program {
         case 64...79: self = .winds
         case 56...63: self = .brass
@@ -49,8 +57,9 @@ struct MixerPart: Identifiable {
 
     func matches(_ query: String) -> Bool {
         let term = query.trimmingCharacters(in: .whitespaces)
+        let sound = track.currentSound
         return term.isEmpty || track.name.localizedStandardContains(term) ||
-            track.currentSound.writtenInstrument.name.localizedStandardContains(term) ||
+            InstrumentSearch(term).matches(sound) ||
             number == term || Int(term) == index + 1
     }
 }

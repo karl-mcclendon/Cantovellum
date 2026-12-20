@@ -20,7 +20,9 @@ extension Score {
         let parts: [JSON] = tracks.map { part in
             let sound = part.currentSound
             return ["id": part.id, "name": part.name, "program": part.program, "clef": part.clef.rawValue,
-                    "sound": sound.name, "soundID": sound.id, "mute": part.mute, "solo": part.solo,
+                    "sound": sound.name, "soundID": sound.id, "soundRevision": sound.revision,
+                    "sourceStatus": sound.sourceStatus, "fallback": sound.fallbackName,
+                    "mute": part.mute, "solo": part.solo,
                     "noteCount": part.notes.count, "controlCount": part.controls.count]
         }
         let sketches: [JSON] = try motifs.map { motif in

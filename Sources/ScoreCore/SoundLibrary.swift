@@ -7,17 +7,18 @@ public struct SoundLibrary: Sendable {
         var revision = 0
         var sounds: [SoundPreset] = []
         var defaults: [Int: String] = [:]
+        var palettes: [InstrumentPalette]?
 
         private static let reserved = Set(["builtin", "default", SoundPreset.drumKit.name.lowercased()] + Instrument.all.map {
             SoundPreset.builtIn(program: $0.program).name.lowercased()
         })
 
         func validate() throws {
-            guard schemaVersion == 1, (0..<Int.max).contains(revision) else {
+            guard (1...2).contains(schemaVersion), (0..<Int.max).contains(revision) else {
                 throw ScoreError.invalid("Unsupported sound library version.")
             }
             var ids = Set<String>()
-            var programs = [String: Int]()
+            var instruments = [String: SoundPreset]()
             var names = [Int: Set<String>]()
             for sound in sounds {
                 let key = sound.id.lowercased()
@@ -26,7 +27,7 @@ public struct SoundLibrary: Sendable {
                       ids.insert(key).inserted else {
                     throw ScoreError.invalid("Invalid or duplicate sound ID in the library.")
                 }
-                programs[sound.id] = sound.program
+                instruments[sound.id] = sound
             }
             for sound in sounds {
                 try sound.validate()
@@ -39,9 +40,31 @@ public struct SoundLibrary: Sendable {
                     throw ScoreError.invalid("Choose a unique sound name for \(Instrument.lookup(sound.program).name).")
                 }
             }
-            for (program, id) in defaults where programs[id] != program {
+            for (program, id) in defaults {
                 if program == DrumKit.program && id == SoundPreset.drumKit.id { continue }
-                throw ScoreError.invalid("The default sound for program \(program) is missing or incompatible.")
+                guard let sound = instruments[id], sound.program == program else {
+                    throw ScoreError.invalid("The default sound for program \(program) is missing or incompatible.")
+                }
+                try sound.requireCapturedPatch()
+            }
+            var paletteIDs = Set<String>()
+            var paletteNames = [String: String]()
+            for palette in palettes ?? [] {
+                try palette.validate()
+                guard palette.revision > 0, paletteIDs.insert(palette.id.lowercased()).inserted else {
+                    throw ScoreError.invalid("Invalid palette revision or duplicate palette ID.")
+                }
+                let label = palette.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                guard paletteNames.updateValue(palette.id.lowercased(), forKey: label) == nil else {
+                    throw ScoreError.invalid("A palette named \(palette.name) already exists.")
+                }
+                for part in palette.parts {
+                    let preset = try part.resolve { instruments[$0] }
+                    try preset.requireCapturedPatch()
+                }
+            }
+            for (name, id) in paletteNames where name != id && paletteIDs.contains(name) {
+                throw ScoreError.invalid("The palette name \(name) matches another palette’s ID.")
             }
         }
     }
@@ -59,6 +82,7 @@ public struct SoundLibrary: Sendable {
     public let url: URL
     private var catalog = Catalog()
     public var sounds: [SoundPreset] { catalog.sounds }
+    public var palettes: [InstrumentPalette] { catalog.palettes ?? [] }
     public var revision: Int { catalog.revision }
 
     public init(url: URL = Self.defaultURL) {
@@ -112,9 +136,19 @@ public struct SoundLibrary: Sendable {
             sound.id = UUID().uuidString
         }
         var update = catalog
-        if let i = update.sounds.firstIndex(where: { $0.id == sound.id }) {
-            guard update.sounds[i].revision == sound.revision, update.sounds[i].program == sound.program else {
+        let index = update.sounds.firstIndex { $0.id == sound.id }
+        let label = sound.name.lowercased()
+        if index.map({ update.sounds[$0].name.lowercased() }) != label,
+           update.sounds.contains(where: { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == label }) {
+            throw ScoreError.invalid("An instrument named \(sound.name) already exists.")
+        }
+        if let i = index {
+            let previous = update.sounds[i]
+            guard previous.revision == sound.revision else {
                 throw ScoreError.invalid("This sound changed in the library. Reload it or save a new sound.")
+            }
+            if previous.program != sound.program, update.defaults[previous.program] == sound.id {
+                update.defaults[previous.program] = nil
             }
             sound.revision += 1
             update.sounds[i] = sound
@@ -147,15 +181,81 @@ public struct SoundLibrary: Sendable {
         guard let index = sounds.firstIndex(of: sound) else {
             throw ScoreError.invalid("Select the current library version of this sound to remove it.")
         }
+        if let palette = palettes.first(where: { palette in
+            palette.parts.contains { $0.instrumentID == sound.id && $0.snapshot == nil }
+        }) {
+            throw ScoreError.invalid("Replace or remove \(sound.name) in the \(palette.name) palette before deleting it.")
+        }
         var update = catalog
         update.sounds.remove(at: index)
         if update.defaults[sound.program] == sound.id { update.defaults[sound.program] = nil }
         try commit(update)
     }
 
+    @discardableResult
+    public mutating func savePalette(_ palette: InstrumentPalette) throws -> InstrumentPalette {
+        var entry = palette
+        entry.name = entry.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        var entries = palettes
+        if let i = entries.firstIndex(where: { $0.id == entry.id }) {
+            guard entries[i].revision == entry.revision else {
+                throw ScoreError.invalid("This palette changed in the library. Reload it or save a new palette.")
+            }
+            entry.revision += 1
+            entries[i] = entry
+        } else {
+            guard entry.revision == 0 else {
+                throw ScoreError.invalid("This palette is no longer in the library. Save it as a new palette.")
+            }
+            entry.revision = 1
+            entries.append(entry)
+        }
+        var update = catalog
+        update.palettes = entries
+        try commit(update)
+        return entry
+    }
+
+    public mutating func removePalette(_ palette: InstrumentPalette) throws {
+        var entries = palettes
+        guard let index = entries.firstIndex(of: palette) else {
+            throw ScoreError.invalid("Select the current library version of this palette to remove it.")
+        }
+        entries.remove(at: index)
+        var update = catalog
+        update.palettes = entries
+        try commit(update)
+    }
+
+    public func resolve(_ part: PalettePart) throws -> SoundPreset {
+        try part.resolve { id in sounds.first { $0.id == id } }
+    }
+
+    public func palette(name: String, tracks: [Track]) -> InstrumentPalette {
+        let parts = tracks.map { track in
+            let assigned = track.currentSound
+            let current = PalettePart.builtIns[assigned.id] ?? sounds.first { $0.id == assigned.id }
+            return PalettePart(name: track.name, instrumentID: assigned.id, clef: track.clef,
+                               snapshot: current == assigned ? nil : assigned)
+        }
+        return InstrumentPalette(name: name, parts: parts)
+    }
+
+    public func tracks(for palette: InstrumentPalette) throws -> [Track] {
+        try palette.validate()
+        return try palette.parts.map { part in
+            let preset = try resolve(part)
+            try preset.requireCapturedPatch()
+            return try preset.makeTrack(name: part.name, clef: part.clef)
+        }
+    }
+
     private mutating func commit(_ update: Catalog) throws {
         guard url.isFileURL else { throw ScoreError.invalid("Choose a local sound library.") }
         var next = update
+        if next.palettes != nil || next.sounds.contains(where: \.hasInstrumentMetadata) {
+            next.schemaVersion = 2
+        }
         next.revision += 1
         try next.validate()
         let folder = url.deletingLastPathComponent()

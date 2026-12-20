@@ -31,6 +31,16 @@ struct SoundChange: Identifiable {
         overrides = (old.localPatch == true ? ["Patch"] : []) + (old.localMarks ?? []).map(\.title)
         var changes: [String] = []
         if old.name != target.name { changes.append("Name   \(old.name) → \(target.name)") }
+        if old.fallbackName != target.fallbackName {
+            let label = target.instrument == nil ? "Built-in" : "Fallback"
+            changes.append("\(label)   \(old.fallbackName) → \(target.fallbackName)")
+        }
+        if old.family != target.family || old.collection != target.collection {
+            changes.append("Library family or collection changed.")
+        }
+        if old.partName != target.partName || old.preferredClef != target.preferredClef {
+            changes.append("Suggestions for new parts changed. Existing names and clefs stay the same.")
+        }
         if old.patch != target.patch || old.instrument != target.instrument {
             let before = old.patch.isEmpty ? old.sourceName : old.patch
             let after = target.patch.isEmpty ? target.sourceName : target.patch
@@ -111,7 +121,7 @@ struct SoundVersionSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Label("Review \(sound.versionName)", systemImage: "waveform")
                 .font(.title3.weight(.semibold)).lineLimit(2)
-            Text("Selected parts replace their patch, articulations and map. Unchecked parts keep their versions.")
+            Text("Update the instrument on the checked parts. Part names, clefs, notes and mix stay the same.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -155,6 +165,9 @@ struct SoundVersionSheet: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Update Selected Parts") {
                     do {
+                        guard workspace.sounds.libraryForReview()?.sounds.contains(sound) == true else {
+                            throw ScoreError.invalid("The library changed. Select the latest instrument and review again.")
+                        }
                         var replacements = [String: [String: String?]]()
                         for change in checked {
                             for group in change.impacts {

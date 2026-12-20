@@ -303,6 +303,30 @@ final class PatchTechniqueTests: XCTestCase {
         }
     }
 
+    func testCapturingVerifiedBBCUntunedPercussionSelectsTheDrumBank() throws {
+        let meta = #"<META family="Percussion" name="Core - Untuned Percussion"/>"#
+        let kit = try sound(["Hits", "Anvil"], extra: meta, settings: [bounds(48, 74), bounds(48, 53)])
+        let state = try XCTUnwrap(kit.instrument?.state)
+        var patch = SoundPreset(name: "Core percussion", instrument: Plugin(subtype: "Sant", manufacturer: "SpFi", bypass: true))
+        XCTAssertEqual(patch.program, 0)
+        patch.capturePatch(state)
+        XCTAssertEqual(patch.program, DrumKit.program)
+        XCTAssertTrue(patch.isBBCDrumKit)
+        XCTAssertEqual(patch.instrument?.bypass, false)
+        XCTAssertEqual(try patch.makeTrack().clef, .bass)
+        XCTAssertEqual(patch.auditionRange().hitNames[48], "Bass Drum")
+        let fromState = SoundPreset(name: patch.name, instrument: kit.instrument)
+        XCTAssertTrue(fromState.isBBCDrumKit)
+        let pitched = try sound(["Hits"], settings: [bounds(48, 74)])
+        patch.capturePatch(try XCTUnwrap(pitched.instrument?.state))
+        XCTAssertFalse(patch.isBBCDrumKit)
+        XCTAssertEqual(patch.program, 0)
+        var other = SoundPreset(name: "Different plug-in", instrument: Plugin())
+        other.capturePatch(state)
+        XCTAssertEqual(other.program, 0)
+        XCTAssertFalse(other.isBBCDrumKit)
+    }
+
     func testAuditionUntunedGapsRequireMatchingPatchSwitchAndBounds() throws {
         let meta = #"<META family="Percussion" name="Core - Untuned Percussion"/>"#
         let settings = [bounds(48, 74), bounds(48, 53), bounds(48, 58), bounds(48, 59), bounds(48, 60)]

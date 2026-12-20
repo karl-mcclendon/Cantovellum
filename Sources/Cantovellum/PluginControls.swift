@@ -40,120 +40,39 @@ struct UnitChoices: View {
     }
 }
 
-struct InstrumentSlot: View {
-    @EnvironmentObject private var workspace: Workspace
-    let track: Track
-
-    var body: some View {
-        let written = track.currentSound.writtenInstrument
-        Menu {
-            ForEach(Catalog.families.indices, id: \.self) { index in
-                let family = Catalog.families[index]
-                Menu(family[0].family) {
-                    ForEach(family) { item in
-                        Button {
-                            workspace.changeInstrument(item, on: track)
-                        } label: {
-                            if item.program == track.program {
-                                Label(written.name, systemImage: "checkmark")
-                            } else {
-                                Text(item.name)
-                            }
-                        }
-                    }
-                }
-            }
-        } label: {
-            Text(written.name).lineLimit(1)
-        }
-        .accessibilityLabel("Written instrument")
-        .accessibilityValue(written.name)
-        .help("Written instrument • \(written.name)")
-    }
-}
-
-struct SoundPicker: View {
-    @EnvironmentObject private var workspace: Workspace
-    let track: Track
-
-    var body: some View {
-        SoundMenu(track: track, store: workspace.sounds)
-    }
-}
-
-private struct SoundMenu: View {
-    @EnvironmentObject private var workspace: Workspace
-    let track: Track
-    @ObservedObject var store: SoundStore
-
-    var body: some View {
-        let sound = track.currentSound
-        let preferred = store.library.defaultSound(for: track.program)
-        let bypass = track.instrument?.bypass == true
-        Menu {
-            Section("Sounds for \(sound.writtenInstrument.name)") {
-                let choices = SoundPreset.builtIns(for: track.program) + store.library.sounds(for: track.program)
-                ForEach(choices, id: \.id) { choice in
-                    Button {
-                        workspace.requestSound(choice, on: track)
-                    } label: {
-                        let title = choice.versionName + (choice.id == preferred.id ? "  ★" : "")
-                        if choice == sound {
-                            Label(title, systemImage: "checkmark")
-                        } else {
-                            Text(title + (choice.unavailable ? " (missing)" : ""))
-                        }
-                    }
-                    .disabled(choice.unavailable)
-                }
-            }
-            Divider()
-            Button("Configure Part Sound…") { workspace.editSound(trackID: track.id) }
-            if let plugin = track.instrument {
-                Button("Edit \(plugin.shortName)…") { workspace.editPlugin(in: track) }
-                    .disabled(sound.unavailable)
-                Button(bypass ? "Restore \(sound.name)" : "Use Built-in Temporarily") {
-                    workspace.toggleSoundBypass(track.id)
-                }
-                .disabled(bypass && sound.unavailable)
-            }
-        } label: {
-            Text(bypass ? "Built-in · \(sound.name) bypassed" : sound.versionName)
-                .lineLimit(1)
-        }
-        .accessibilityLabel("Playback sound")
-        .accessibilityValue(sound.versionName)
-        .help("Playback sound • \(sound.versionName)")
-    }
-}
-
 struct PartSoundControls: View {
     @EnvironmentObject private var workspace: Workspace
     let track: Track
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("Instrument").foregroundStyle(.secondary).frame(width: 70, alignment: .leading)
-                InstrumentSlot(track: track)
-            }
-            HStack {
-                Text("Sound").foregroundStyle(.secondary).frame(width: 70, alignment: .leading)
-                SoundPicker(track: track)
-            }
-            if let plugin = track.instrument {
-                PluginRow(track: track, plugin: plugin, index: nil) {
-                    Button("Configure Part Sound…") { workspace.editSound(trackID: track.id) }
+        let sound = track.currentSound
+        HStack(alignment: .firstTextBaseline) {
+            Text("Instrument").foregroundStyle(.secondary).frame(width: 70, alignment: .leading)
+            Button {
+                workspace.editSound(trackID: track.id)
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(sound.versionName).lineLimit(1).truncationMode(.middle)
+                        if track.instrument?.bypass == true {
+                            Text("Using built-in temporarily").foregroundStyle(.secondary)
+                        } else if sound.unavailable {
+                            Label("Missing · \(sound.fallbackName)", systemImage: "exclamationmark.triangle")
+                                .foregroundStyle(Color.studioLoop)
+                        } else if track.instrument != nil {
+                            Text(sound.sourceName).lineLimit(1).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right").font(.caption)
                 }
-                if track.currentSound.unavailable {
-                    Label(plugin.bypass ? "Missing plug-in · Using built-in" : "Missing plug-in",
-                          systemImage: "exclamationmark.triangle")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color.studioLoop)
-                } else if plugin.bypass {
-                    Text("Using built-in temporarily").font(.system(size: 11)).foregroundStyle(.secondary)
-                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.studioAccent)
+            .accessibilityLabel("Instrument Setup for \(track.name)")
+            .accessibilityValue(sound.versionName)
+            .help("Open \(sound.versionName) in Instrument Setup")
         }
     }
 }
@@ -207,20 +126,16 @@ private struct PluginRow<Choices: View>: View {
     @EnvironmentObject private var workspace: Workspace
     let track: Track
     let plugin: Plugin
-    let index: Int?
+    let index: Int
     @ViewBuilder let choices: () -> Choices
-    private var tint: Color { plugin.bypass ? .secondary : index == nil ? .studioAccent : .mint }
+    private var tint: Color { plugin.bypass ? .secondary : .mint }
 
     var body: some View {
         let unavailable = !Catalog.units.contains { $0.matches(plugin) }
         HStack(spacing: 0) {
             Button {
-                if let index {
-                    workspace.changePlugins(on: track.id, "Toggle Bypass") {
-                        $0.effects[index].bypass.toggle()
-                    }
-                } else {
-                    workspace.toggleSoundBypass(track.id)
+                workspace.changePlugins(on: track.id, "Toggle Bypass") {
+                    $0.effects[index].bypass.toggle()
                 }
             } label: {
                 Image(systemName: "power").font(.system(size: 11, weight: .semibold))
@@ -254,8 +169,8 @@ private struct PluginRow<Choices: View>: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .accessibilityLabel(index == nil ? "Part sound actions" : "Effect actions")
-            .help(index == nil ? "Configure part sound" : "Manage effect")
+            .accessibilityLabel("Effect actions")
+            .help("Manage effect")
         }
         .foregroundStyle(tint)
         .background(tint.opacity(0.16), in: RoundedRectangle(cornerRadius: 4))

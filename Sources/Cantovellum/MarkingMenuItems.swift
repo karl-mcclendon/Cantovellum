@@ -56,11 +56,11 @@ struct MarkingMenuItems: View {
         if !choices.patch.isEmpty {
             Divider()
             if choices.patch.count <= 6 {
-                Section("On This Sound") {
+                Section("On This Instrument") {
                     ForEach(choices.patch, id: \.self) { choice($0) }
                 }
             } else {
-                Menu("On This Sound") {
+                Menu("On This Instrument") {
                     ForEach(choices.patch, id: \.self) { choice($0) }
                 }
             }

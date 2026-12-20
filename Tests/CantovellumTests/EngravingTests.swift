@@ -40,7 +40,7 @@ final class EngravingTests: XCTestCase {
             XCTAssertEqual(labels, selected ? controls.union(["Drag to change duration"]) : controls)
             XCTAssertTrue(canvas.owners.contains(canvas))
             for (rect, title) in [(canvas.nameButton(row: row), "\(part.name) · Double-click to rename"),
-                                  (canvas.soundButton(row: row), "Configure sound · \(part.currentSound.name)")] {
+                                  (canvas.soundButton(row: row), "Instrument Setup · \(part.currentSound.name)")] {
                 let tag = try XCTUnwrap(canvas.partLabels.first { $0.value == rect }?.key)
                 let point = NSPoint(x: rect.midX, y: rect.midY)
                 XCTAssertEqual(canvas.view(canvas, stringForToolTip: tag, point: point, userData: nil), title)

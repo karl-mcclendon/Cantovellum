@@ -178,12 +178,12 @@ or `nil` follows the written marks. See [playback rules](AUDIO.md).
 
 ## Reusable sounds
 
-The part name is independent of its written instrument (`program`) and
-playback configuration (`currentSound`). A score stores a copy of each
-assigned sound's metadata in `track.sound` and its optional Audio Unit once
-in `track.instrument`. The Swift `sound` accessor combines both. Library
-changes leave existing projects untouched. The plug-in and sample files must
-still be installed for Audio Unit playback.
+A part has an independent name, clef and assigned instrument
+(`currentSound`). `program` is the built-in playback program and can
+serve as a fallback for a named patch. A score stores metadata in
+`track.sound` and the optional Audio Unit once in `track.instrument`.
+The Swift `sound` accessor combines both. Library revisions leave
+existing scores untouched.
 
 ```swift
 var library = try SoundLibrary.load()
@@ -199,14 +199,15 @@ assert(bob.sound == saved)
 Use `sounds(for:)` for saved alternatives. With no default, `defaultSound(for:)`
 returns the built-in sound. `setDefault(_:)` accepts a current library sound
 or the standard `SoundPreset.builtIn(program:)`. Applying a different sound
-preserves clef, notation, controller curves, mix and insert effects. The
-program must match. Bypassing the instrument retains its state for later use.
+preserves clef, notation, controller curves, mix and insert effects. Use
+`assignInstrument(_:)` to switch programs. `applySound(_:)` requires the
+same program. Bypassing the instrument retains its state for later use.
 
 The library retains the latest version of each sound. Save a new ID at
 revision zero, or edit a saved copy and pass its current revision to
-`save(_:makeDefault:)`. Names are unique per instrument. Sound IDs, built-in
-labels, `default`, `builtin` and names starting with `builtin-` or `local-`
-are reserved, ignoring case. `remove(_:)`
+`save(_:makeDefault:)`. New library names are unique across programs.
+Sound IDs, built-in labels, `default`, `builtin` and names starting with
+`builtin-` or `local-` are reserved, ignoring case. `remove(_:)`
 clears a matching default. Writes lock the directory, check for concurrent
 changes and replace the file atomically. Reload after a conflict.
 
@@ -215,6 +216,33 @@ Use `CANTOVELLUM_SOUND_LIBRARY` or `SoundLibrary.load(from:)` to select a
 different file. Loading a missing file returns an empty library. Invalid
 files and symbolic links fail. The file size limit is 256 MiB. UTF-8 limits
 are 128 bytes per ID, 512 per sound or technique name and 1,024 per patch.
+
+### Instruments and palettes
+
+Creating a `SoundPreset` without a program makes piano the initial
+fallback. Optional `family`, `collection`, `partName` and `preferredClef`
+describe the instrument and provide defaults for `makeTrack()`.
+`capturePatch(_:)` saves state supplied by the assigned Audio Unit.
+The instrument library upgrades to schema 2 on saving new metadata
+or palettes.
+
+```swift
+let flute = try library.save(SoundPreset(name: "Chamber Flute", program: 73,
+                                        family: "Woodwinds", partName: "Flute"))
+let duet = try library.savePalette(InstrumentPalette(name: "Duet", parts: [
+    PalettePart(name: "Flute I", instrumentID: flute.id),
+    PalettePart(name: "Flute II", instrumentID: flute.id)
+]))
+let score = Score(tracks: try library.tracks(for: duet))
+let captured = library.palette(name: "Tour", tracks: score.tracks)
+```
+
+Palettes store ordered names, optional clefs and instrument references.
+`palette(name:tracks:)` keeps snapshots for local or older assignments.
+Each call to `tracks(for:)` produces independent parts with unique IDs.
+`savePalette(_:)` and `removePalette(_:)` check the supplied version.
+A referenced library instrument must be removed from linked rows before
+deletion. Pinned copies remain usable.
 
 ### Patch articulations
 

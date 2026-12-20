@@ -6,7 +6,7 @@ import XCTest
 
 final class WritingToolboxTests: XCTestCase {
     @MainActor
-    private struct Studio {
+    struct Studio {
         let window: EditorWindow
         let host: NSView
 
@@ -35,22 +35,30 @@ final class WritingToolboxTests: XCTestCase {
             return nil
         }
 
-        func key(_ text: String, _ code: UInt16, up: Bool = false) throws {
+        func key(_ text: String, _ code: UInt16, up: Bool = false, modifiers: NSEvent.ModifierFlags = []) throws {
             let event = try XCTUnwrap(NSEvent.keyEvent(with: up ? .keyUp : .keyDown, location: .zero,
-                modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber, context: nil,
                 characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
             window.sendEvent(event)
         }
 
-        func click(_ staff: StaffCanvas, at point: NSPoint) throws {
-            XCTAssertTrue(staff.visibleRect.contains(point))
-            func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
-                try XCTUnwrap(NSEvent.mouseEvent(with: type, location: staff.convert(point, to: nil),
-                    modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
-                    eventNumber: 1, clickCount: 1, pressure: 1))
+        func mouse(_ type: NSEvent.EventType, in view: NSView, at point: NSPoint,
+                   modifiers: NSEvent.ModifierFlags = []) throws {
+            XCTAssertTrue(view.visibleRect.contains(point))
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil),
+                modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 1, clickCount: 1, pressure: 1))
+            switch type {
+            case .leftMouseDown: view.mouseDown(with: event)
+            case .leftMouseDragged: view.mouseDragged(with: event)
+            case .leftMouseUp: view.mouseUp(with: event)
+            default: XCTFail("Unexpected event")
             }
-            staff.mouseDown(with: try mouse(.leftMouseDown))
-            staff.mouseUp(with: try mouse(.leftMouseUp))
+        }
+
+        func click(_ view: NSView, at point: NSPoint, modifiers: NSEvent.ModifierFlags = []) throws {
+            try mouse(.leftMouseDown, in: view, at: point, modifiers: modifiers)
+            try mouse(.leftMouseUp, in: view, at: point, modifiers: modifiers)
         }
 
         func image(in rect: NSRect) throws -> Data {
@@ -89,7 +97,7 @@ final class WritingToolboxTests: XCTestCase {
     }
 
     @MainActor
-    func testWritingAndStepReserveStaffSpaceUntilEscape() async throws {
+    func testSwitchingSelectWriteAndStepKeepsTheStaffInPlace() async throws {
         for size in [NSSize(width: 900, height: 580), NSSize(width: 1440, height: 900)] {
             let w = Workspace()
             let original = w.score
@@ -108,16 +116,19 @@ final class WritingToolboxTests: XCTestCase {
             w.togglePaletteMark(.accent)
             w.placeCaret(at: 720)
             let write = try await studio.staffWidth("Writing-Staff-\(width)")
-            XCTAssertTrue(w.showsWriteToolbox)
-            XCTAssertTrue((220...255).contains(full - write), "Toolbox width \(full - write)")
+            XCTAssertFalse(w.showsWriteToolbox)
+            XCTAssertEqual(write, full, accuracy: 1)
             w.setStepSource(.keyboard)
             try studio.key("a", 0)
             try studio.key("e", 14)
             try studio.key("g", 5)
             let step = try await studio.staffWidth("Writing-Step-\(width)")
-            XCTAssertTrue(w.showsWriteToolbox)
+            XCTAssertFalse(w.showsWriteToolbox)
             XCTAssertFalse(w.stepChord.isEmpty)
             XCTAssertEqual(step, write, accuracy: 1)
+            try studio.key("\u{1b}", 53)
+            XCTAssertTrue(w.stepChord.isEmpty)
+            XCTAssertEqual(w.stepSource, .keyboard)
             try studio.key("\u{1b}", 53)
             let restored = try await studio.staffWidth("Writing-Closed-\(width)")
             XCTAssertEqual(restored, full, accuracy: 1)
@@ -135,6 +146,7 @@ final class WritingToolboxTests: XCTestCase {
         let w = Workspace()
         let original = w.score
         w.chooseTool(.pencil)
+        w.writingInspector = true
         let studio = Studio(w, size: NSSize(width: 1440, height: 900))
         defer { studio.window.close() }
         let width = try await studio.staffWidth("Writing-MarkingsDefault-1440")
@@ -162,7 +174,9 @@ final class WritingToolboxTests: XCTestCase {
         XCTAssertEqual(w.expandedMarkingSections, ["Ornaments"])
         XCTAssertEqual(w.nextMarks, marks)
         try studio.key("\u{1b}", 53)
-        XCTAssertFalse(w.showsWriteToolbox)
+        XCTAssertTrue(w.showsWriteToolbox)
+        let selected = try await studio.staffWidth("Writing-MarkingsSelected-900")
+        XCTAssertEqual(selected, 670, accuracy: 1)
         await Task.yield()
         studio.host.layoutSubtreeIfNeeded()
         try studio.key("n", 45)
@@ -173,6 +187,7 @@ final class WritingToolboxTests: XCTestCase {
         w.openSketch("flight")
         let piano = try XCTUnwrap(w.pianoEditor)
         piano.chooseTool(.pencil)
+        piano.writingInspector = true
         piano.togglePaletteMark(.glissando)
         studio.window.setContentSize(NSSize(width: 1440, height: 1250))
         try await studio.snapshot("Writing-MarkingsSketch-1440")
@@ -191,6 +206,7 @@ final class WritingToolboxTests: XCTestCase {
     func testLastMarkingSectionRevealsItsFinalRow() async throws {
         let w = Workspace()
         w.selectTrack("harp")
+        w.writingInspector = true
         w.chooseTool(.pencil)
         w.expandedMarkingSections = ["Expression", "Ornaments"]
         let studio = Studio(w, size: NSSize(width: 1440, height: 900))
@@ -255,7 +271,7 @@ final class WritingToolboxTests: XCTestCase {
         studio.host.layoutSubtreeIfNeeded()
         try click(near: 1250)
         XCTAssertEqual(w.entryTick, 1280)
-        XCTAssertEqual(w.playhead, 1280)
+        XCTAssertEqual(w.playhead, 0)
         XCTAssertEqual(w.selectedTrack?.notes, written)
         try studio.key("d", 2)
         try studio.key("d", 2, up: true)
@@ -263,7 +279,7 @@ final class WritingToolboxTests: XCTestCase {
         XCTAssertEqual(w.selectedNotes.map(\.duration), [160])
         XCTAssertEqual(w.selectedNotes.map(\.pitch), [64])
         XCTAssertEqual(w.entryTick, 1440)
-        XCTAssertEqual(w.playhead, 1440)
+        XCTAssertEqual(w.playhead, 0)
     }
 
     @MainActor
@@ -283,7 +299,7 @@ final class WritingToolboxTests: XCTestCase {
         let visible = try XCTUnwrap(studio.find(StaffCanvas.self))
         let x = visible.grid.x(tick) - visible.offset.x
         XCTAssertEqual(w.entryTick, tick)
-        XCTAssertTrue(w.showsWriteToolbox)
+        XCTAssertFalse(w.showsWriteToolbox)
         XCTAssertGreaterThan(x, visible.grid.origin)
         XCTAssertLessThan(x, visible.visibleRect.maxX)
     }
@@ -335,6 +351,7 @@ final class WritingToolboxTests: XCTestCase {
         let piano = try XCTUnwrap(w.pianoEditor)
         let tick = piano.score.ticksPerBar
         piano.chooseTool(.pencil)
+        piano.writingInspector = true
         piano.placeCaret(at: tick)
         let studio = Studio(w)
         defer { piano.conductor.stop(); studio.window.close() }
@@ -403,8 +420,8 @@ final class WritingToolboxTests: XCTestCase {
         XCTAssertTrue(studio.window.makeFirstResponder(try XCTUnwrap(studio.find(StaffCanvas.self))))
         try studio.key("n", 45)
         let writing = try await studio.staffWidth("Writing-Sketch-900")
-        XCTAssertTrue((220...255).contains(full - writing), "Sketch toolbox width \(full - writing)")
-        XCTAssertTrue(piano.showsWriteToolbox)
+        XCTAssertEqual(writing, full, accuracy: 1)
+        XCTAssertFalse(piano.showsWriteToolbox)
         XCTAssertFalse(w.showsWriteToolbox)
         piano.setStepSource(.keyboard)
         let step = try await studio.staffWidth("Writing-SketchStep-900")

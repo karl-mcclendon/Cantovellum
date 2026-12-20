@@ -109,7 +109,7 @@ extension Workspace {
         }
         menu.command("Select All Notes") {
             self.selectTrack(track.id)
-            self.selectedNoteIDs = Set(track.notes.map(\.id))
+            self.selectAllNotes()
         }
         menu.command("Bounce Part…", enabled: { self.renderJob == nil }) { self.export(.audio, part: track) }
         menu.addItem(.separator())
@@ -118,7 +118,8 @@ extension Workspace {
     }
 
     func noteMenu(_ note: Note, on track: Track) -> NSMenu {
-        if selectedTrackID != track.id || !selectedNoteIDs.contains(note.id) {
+        if !correcting || selectedTrackID != track.id || !selectedNoteIDs.contains(note.id) {
+            chooseTool(.pointer)
             selectNote(note.id, trackID: track.id)
         }
         let menu = NSMenu()

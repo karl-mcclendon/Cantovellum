@@ -50,7 +50,6 @@ final class NoteEntryTests: XCTestCase {
         defer { w.conductor.stop() }
         w.setLength(120)
         w.selectNote(part.notes[0].id, trackID: part.id)
-        w.exitTool()
         XCTAssertTrue(w.correcting)
         w.toggleTriplet()
         XCTAssertEqual(w.selectedTrack?.notes.map(\.duration), [320, 480])
@@ -106,7 +105,7 @@ final class NoteEntryTests: XCTestCase {
         w.snap = 120
         XCTAssertEqual(w.duration, 720)
         XCTAssertEqual(w.entryTick, 1680)
-        XCTAssertEqual(w.tool, .pencil)
+        XCTAssertEqual(w.tool, .pointer)
         w.setLength(240)
         XCTAssertEqual(w.duration, 240)
         XCTAssertEqual(w.snap, 120)
@@ -167,7 +166,9 @@ final class NoteEntryTests: XCTestCase {
         w.write([68: 92], at: 240, length: 480)
         XCTAssertEqual(w.selectedNoteIDs, selected)
         XCTAssertEqual(w.entryTick, 480)
-        w.tool = .pointer
+        w.chooseTool(.pointer)
+        XCTAssertEqual(w.selectedNotes.count, 2)
+        w.selectNote(try XCTUnwrap(selected.first), trackID: part.id)
         w.setLength(240)
         XCTAssertEqual(w.selectedTrack?.notes.map(\.duration), [480, 240])
         w.undo()
@@ -180,7 +181,7 @@ final class NoteEntryTests: XCTestCase {
         w.undo()
         XCTAssertEqual(w.score, before)
         XCTAssertEqual(w.selectedNoteIDs, selected)
-        XCTAssertEqual(w.entryTick, 480)
+        XCTAssertEqual(w.entryTick, 240)
         XCTAssertEqual(w.selectedTrack?.controls, part.controls)
     }
 
@@ -196,6 +197,10 @@ final class NoteEntryTests: XCTestCase {
             return .cancel
         }
         w.addNoteAtCaret()
+        XCTAssertEqual(prompts, 0)
+        XCTAssertEqual(w.score, original)
+        XCTAssertEqual(w.entryTick, 0)
+        w.write([35: 96], at: 0, length: 240)
         XCTAssertEqual(prompts, 1)
         XCTAssertEqual(w.score, original)
         w.placeCaret(at: 4 * w.score.ticksPerBar)
@@ -233,6 +238,6 @@ final class NoteEntryTests: XCTestCase {
         w.setStepSource(.off)
         w.undo()
         XCTAssertEqual(w.entryTick, 960)
-        XCTAssertEqual(w.playhead, 960)
+        XCTAssertEqual(w.playhead, 0)
     }
 }

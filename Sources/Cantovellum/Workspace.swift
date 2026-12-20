@@ -42,21 +42,20 @@ extension Track {
 
 @MainActor
 final class Workspace: ObservableObject {
-    struct PianoCursor {
-        let hand: String
+    struct EditCursor {
+        let trackID: String
         let notes: Set<String>
         let tick: Int
-        let stepPosition: Int?
+        let run: [NoteStroke]
+        let rest: Bool
     }
 
     struct Snapshot {
         var score: Score
-        var trackID: String
-        var noteIDs: Set<String>
-        var entryTick: Int
+        var editor: EditCursor
         var sketchID: String?
         var spotID: String?
-        var piano: PianoCursor?
+        var piano: EditCursor?
     }
 
     struct Entry {
@@ -85,16 +84,22 @@ final class Workspace: ObservableObject {
             if oldValue != selectedTrackID {
                 properties = nil
                 selectedNoteIDs = []
+                entryRun = []
                 stepChord = StepChord()
             }
         }
     }
     @Published var selectedNoteIDs: Set<String> = [] {
         didSet {
+            if oldValue != selectedNoteIDs { navigationAnchor = nil }
             if selectedNoteIDs.isEmpty && properties == .notes { properties = nil }
         }
     }
-    @Published private(set) var playhead = 0
+    @Published private(set) var playhead = 0 {
+        didSet {
+            if playIntroOnce && !isPreviewing && playhead >= score.loopStart { playIntroOnce = false }
+        }
+    }
     @Published private(set) var isPlaying = false
     @Published private(set) var isLoading = false
     @Published private(set) var loadingProgress: InstrumentLoadingProgress?
@@ -104,10 +109,14 @@ final class Workspace: ObservableObject {
     @Published var chord = false
     @Published var nextMarks: [Articulation] = []
     @Published var expandedMarkingSections: Set<String> = []
-    var resolveConflict: (EntryConflict, String, Int, Bool) -> EntryConflict.Choice = {
-        $0.resolve($1, tick: $2, rest: $3)
+    var resolveConflict: (EntryConflict, String, Int, KeySignature) -> EntryConflict.Choice = {
+        $0.resolve($1, tick: $2, key: $3)
     }
     @Published var entryTick = 0
+    @Published var entryRun = [NoteStroke]()
+    @Published var writingInspector = false
+    var navigationAnchor: (fixed: String, moving: String)?
+    @Published private(set) var playIntroOnce = false
     @Published var restSelected = false
     @Published var tool: EditorTool = .pointer {
         didSet {
@@ -138,7 +147,7 @@ final class Workspace: ObservableObject {
     }
     let sounds: SoundStore
     let isPianoSketch: Bool
-    var onEdited: ((Score, PianoCursor) -> Void)?
+    var onEdited: ((Score, EditCursor) -> Void)?
     @Published var sketchID: String?
     @Published var spotID: String?
     var pendingSpotFocus: String?
@@ -160,6 +169,7 @@ final class Workspace: ObservableObject {
     @Published var panel: EditorPanel = .score {
         didSet {
             guard panel != oldValue else { return }
+            stepChord = StepChord()
             properties = nil
             endTextEdit()
             stopPreview()
@@ -249,14 +259,22 @@ final class Workspace: ObservableObject {
         let entry = isDirty ? future.last : history.last
         return entry?.externalRevision == score.revision ? revisionReview : nil
     }
-    private var pianoCursor: PianoCursor {
-        PianoCursor(hand: selectedTrackID, notes: selectedNoteIDs, tick: entryTick,
-                    stepPosition: stepSource == .off ? nil : playhead)
+    var editCursor: EditCursor {
+        EditCursor(trackID: selectedTrackID, notes: selectedNoteIDs, tick: entryTick, run: entryRun, rest: restSelected)
+    }
+
+    func restoreCursor(_ cursor: EditCursor) {
+        stepChord = StepChord()
+        selectedTrackID = cursor.trackID
+        entryTick = cursor.tick
+        entryRun = entering ? cursor.run : []
+        selectedNoteIDs = !entering && !cursor.run.isEmpty ? Set(cursor.run.flatMap(\.ids)) : cursor.notes
+        restSelected = cursor.rest
+        navigationAnchor = nil
     }
 
     private var snapshot: Snapshot {
-        Snapshot(score: score, trackID: selectedTrackID, noteIDs: selectedNoteIDs, entryTick: entryTick,
-                 sketchID: sketchID, spotID: spotID, piano: pianoEditor?.pianoCursor)
+        Snapshot(score: score, editor: editCursor, sketchID: sketchID, spotID: spotID, piano: pianoEditor?.editCursor)
     }
 
     func endTextEdit() { textEdit = nil }
@@ -274,7 +292,7 @@ final class Workspace: ObservableObject {
         isDirty = revised != baseline
     }
 
-    func edit(_ name: String, recordPosition: Bool = false, piano: PianoCursor? = nil, _ change: (inout Score) -> Void) {
+    func edit(_ name: String, recordPosition: Bool = false, piano: EditCursor? = nil, _ change: (inout Score) -> Void) {
         var result = score
         change(&result)
         guard result != score else { return }
@@ -293,7 +311,7 @@ final class Workspace: ObservableObject {
                 return
             }
             if isPianoSketch {
-                let prior = pianoCursor
+                let prior = editCursor
                 publish(result)
                 onEdited?(result, prior)
             } else {
@@ -305,7 +323,7 @@ final class Workspace: ObservableObject {
         }
     }
 
-    private func record(_ name: String, cursor: Int? = nil, externalRevision: Int? = nil, piano: PianoCursor? = nil) {
+    private func record(_ name: String, cursor: Int? = nil, externalRevision: Int? = nil, piano: EditCursor? = nil) {
         endTextEdit()
         var prior = snapshot
         if let piano { prior.piano = piano }
@@ -323,11 +341,19 @@ final class Workspace: ObservableObject {
     }
 
     func editSelectedNotes(_ name: String, _ change: (inout Note) -> Void) {
-        editTrack(selectedTrackID, name) { track in
-            for i in track.notes.indices where selectedNoteIDs.contains(track.notes[i].id) {
-                change(&track.notes[i])
-            }
+        guard let part = selectedTrack else { return }
+        var revised = part.notes
+        var moved = Set<String>()
+        for i in revised.indices where selectedNoteIDs.contains(revised[i].id) {
+            change(&revised[i])
+            if NoteOnset(revised[i]) != NoteOnset(part.notes[i]) { moved.insert(revised[i].id) }
         }
+        if !moved.isEmpty {
+            let fixed = revised.filter { !moved.contains($0.id) }
+            guard accepts(revised.filter { moved.contains($0.id) }, alongside: fixed) else { return }
+        }
+        editTrack(part.id, name) { $0.notes = revised }
+        if correcting, let end = selectedNotes.map({ $0.start + $0.duration }).max() { entryTick = end }
     }
 
     func updatePianoScore(_ newScore: Score) {
@@ -369,7 +395,7 @@ final class Workspace: ObservableObject {
 
     private func updatePlayback() {
         if isPlaying || isLoading {
-            conductor.update(score)
+            conductor.update(playbackScore)
         } else {
             conductor.preload(score, allowing: canPreload)
         }
@@ -418,20 +444,13 @@ final class Workspace: ObservableObject {
         var revised = old.score
         revised.revision = score.revision
         revised.schemaVersion = score.schemaVersion
-        selectedTrackID = old.trackID
-        selectedNoteIDs = old.noteIDs
+        restoreCursor(old.editor)
         sketchID = old.sketchID
         spotID = old.spotID
-        entryTick = old.entryTick
-        restSelected = false
         notice = nil
         publish(revised)
         if let piano = pianoEditor, let cursor = old.piano, sketchID == old.sketchID {
-            piano.selectTrack(cursor.hand)
-            piano.selectedNoteIDs = cursor.notes
-            piano.entryTick = cursor.tick
-            piano.restSelected = false
-            if let tick = cursor.stepPosition { piano.seek(to: tick) }
+            piano.restoreCursor(cursor)
         }
     }
 
@@ -484,13 +503,15 @@ final class Workspace: ObservableObject {
             history.removeAll()
             future.removeAll()
         }
+        entryRun = []
+        playIntroOnce = false
         baseline = imported ? nil : next
         fileURL = url
         fileStamp = stamp
         diskWarning = nil
         notice = nil
         publish(next)
-        if !reload { seek(to: 0) }
+        if !reload { conductor.seek(to: 0) }
         if reload { showNotice("Reloaded revision \(next.revision)" + (undoable ? "   ·   ⌘Z to undo" : "")) }
         return true
     }
@@ -525,6 +546,7 @@ final class Workspace: ObservableObject {
         } else {
             selectedNoteIDs = [id]
         }
+        if let end = selectedNotes.map({ $0.start + $0.duration }).max() { entryTick = end }
     }
 
     func affectedNotes(for issue: PlaybackIssue) -> Set<String> {
@@ -582,13 +604,24 @@ final class Workspace: ObservableObject {
     }
 
     func deleteSelection() {
+        guard let start = selectedNotes.map(\.start).min() else { return }
         editTrack(selectedTrackID, "Delete Notes") { track in
             track.notes.removeAll { selectedNoteIDs.contains($0.id) }
         }
+        if selectedNoteIDs.isEmpty { placeCaret(at: start) }
+    }
+
+    private func accepts(_ proposed: [Note], alongside existing: [Note]) -> Bool {
+        var onsets = Set(existing.map(NoteOnset.init))
+        guard proposed.allSatisfy({ onsets.insert(NoteOnset($0)).inserted }) else {
+            showNotice("That pitch already starts here.")
+            return false
+        }
+        return true
     }
 
     func insert(_ source: [Note], at tick: Int) {
-        guard let start = source.map(\.start).min(), selectedTrack != nil else { return }
+        guard let start = source.map(\.start).min(), let track = selectedTrack else { return }
         let offset = max(0, tick) - start
         let notes = source.map { note -> Note in
             var copy = note
@@ -597,12 +630,14 @@ final class Workspace: ObservableObject {
             return copy
         }
         guard notes.allSatisfy({ $0.start <= score.lengthTicks - $0.duration }) else {
-            showNotice("Extend the score or move the playhead earlier to fit these notes.")
+            showNotice("Extend the score or move the caret earlier to fit these notes.")
             return
         }
+        guard accepts(notes, alongside: track.notes) else { return }
         editTrack(selectedTrackID, "Insert Notes") { $0.notes.append(contentsOf: notes) }
         guard let first = notes.first, selectedTrack?.notes.contains(where: { $0.id == first.id }) == true else { return }
-        selectedNoteIDs = Set(notes.map(\.id))
+        let end = notes.map { $0.start + $0.duration }.max() ?? entryTick
+        noteEntered(at: start + offset, end: end, ids: Set(notes.map(\.id)), adding: false)
     }
 
     func duplicateSelection() {
@@ -612,6 +647,7 @@ final class Workspace: ObservableObject {
     }
 
     func toggleLoop() {
+        playIntroOnce = false
         edit("Toggle Cycle") { $0.loopEnabled.toggle() }
     }
 
@@ -619,20 +655,25 @@ final class Workspace: ObservableObject {
 
     func toggleLoopIntro() {
         guard canPlayIntro else { return }
+        playIntroOnce = false
         let rewind = !score.loopIntro && !isPlaying && !isLoading
         edit("Play Intro Before Cycle", recordPosition: rewind) { $0.loopIntro.toggle() }
         if rewind { seek(to: 0) }
     }
 
     func loopSelection() {
-        let notes = selectedNotes
-        guard let start = notes.map(\.start).min(), let end = notes.map({ $0.start + $0.duration }).max() else { return }
-        edit("Cycle Selection") {
-            $0.loopStart = start
-            $0.loopEnd = end
+        guard let range = phraseRange else { return }
+        setCycle(range)
+    }
+
+    func setCycle(_ range: Range<Int>) {
+        guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= score.lengthTicks else { return }
+        edit("Set Cycle") {
+            $0.loopStart = range.lowerBound
+            $0.loopEnd = range.upperBound
             $0.loopEnabled = true
         }
-        seek(to: start)
+        seek(to: range.lowerBound)
     }
 
     func audition(pitch: Int, trackID: String? = nil, velocity: Int = 96) {
@@ -649,13 +690,28 @@ final class Workspace: ObservableObject {
     func seek(to tick: Int) {
         stopPreview()
         stepChord = StepChord()
-        if stepSource != .off { entryTick = min(score.lengthTicks, max(tick, 0)) }
-        conductor.seek(to: min(score.lengthTicks, max(tick, 0)))
+        let target = min(score.lengthTicks, max(tick, 0))
+        playIntroOnce = canPlayIntro && target < score.loopStart && !score.loopIntro
+        if isPlaying || isLoading {
+            conductor.play(playbackScore, from: target)
+        } else {
+            conductor.seek(to: target)
+        }
+    }
+
+    func moveBar(_ delta: Int) {
+        seek(to: returnPosition + delta * score.ticksPerBar)
+    }
+
+    var playbackScore: Score {
+        var copy = score
+        if playIntroOnce && canPlayIntro { copy.loopIntro = true }
+        return copy
     }
 
     func togglePlayback() {
         if isPreviewing { stopPreview(); return }
-        if stepSource != .off { setStepSource(.off) }
+        stepChord = StepChord()
         if isPlaying || isLoading {
             conductor.stop()
         } else {
@@ -664,17 +720,17 @@ final class Workspace: ObservableObject {
                              + score.auxes.flatMap(\.effects))
             }
             let tick = playhead >= score.lengthTicks ? 0 : playhead
-            conductor.play(score, from: tick)
+            conductor.play(playbackScore, from: tick)
         }
     }
 
     func cancelLoading() {
-        guard isLoading else { return }
-        conductor.stop()
+        if isPreviewing { stopPreview() }
+        else if isLoading { conductor.stop() }
     }
 
     func stop() {
-        if isPreviewing { stopPreview(); return }
+        stopPreview()
         conductor.stop()
         seek(to: 0)
     }
@@ -687,7 +743,7 @@ final class Workspace: ObservableObject {
         excerpt.loopEnabled = false
         stopPreview()
         pianoEditor?.conductor.stop()
-        noteEditor?.setStepSource(.off)
+        noteEditor?.stepChord = StepChord()
         conductor.stop()
         preview = (playhead, excerpt, revision)
         conductor.play(excerpt, from: lower, until: upper)

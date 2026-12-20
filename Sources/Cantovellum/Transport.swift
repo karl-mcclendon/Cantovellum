@@ -65,7 +65,7 @@ struct StudioView: View {
     var body: some View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
-                TransportBar(showMeter: geometry.size.width >= 1250, compact: geometry.size.width < 1050,
+                TransportBar(showMeter: geometry.size.width >= 1340, compact: geometry.size.width < 1160,
                              playback: workspace.transport)
                 EditorBar(width: geometry.size.width)
                 Divider()
@@ -185,6 +185,19 @@ private struct TransportBar: View {
     @ObservedObject var playback: Workspace
     @EnvironmentObject private var w: Workspace
 
+    private func barButton(forward: Bool) -> some View {
+        let hint = forward ? "Next bar  ." : "Previous bar  ,"
+        return Button { playback.moveBar(forward ? 1 : -1) } label: {
+            Text((forward ? "+1" : "−1") + (compact ? "" : " bar"))
+                .font(.system(size: 12, weight: .medium))
+                .frame(width: compact ? 32 : 54, height: 31)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(StudioButton())
+        .accessibilityLabel(hint)
+        .help(hint)
+    }
+
     var body: some View {
         HStack(spacing: compact ? 6 : 12) {
             HStack(spacing: 3) {
@@ -197,28 +210,45 @@ private struct TransportBar: View {
             }
             Spacer(minLength: 0)
             HStack(spacing: 3) {
-                ControlButton(icon: "backward.end.fill", hint: "Go to beginning") { playback.seek(to: 0) }
-                ControlButton(icon: "stop.fill", hint: (w.isPreviewing ? "Stop preview" : "Stop and rewind")
-                              + (w.panel == .spotting ? "" : "  ↩"),
+                ControlButton(icon: "backward.end.fill", hint: "Stop and go to beginning" + (w.panel == .spotting ? "" : "  ↩"),
                               action: playback.stop)
+                barButton(forward: false)
                 ControlButton(icon: playback.isPlaying || playback.isLoading ? "pause.fill" : "play.fill",
-                              hint: "Play or pause  Space", active: playback.isPlaying ? .mint : nil, width: 44,
-                              action: playback.togglePlayback)
-                ControlButton(icon: "repeat", hint: playback.canPlayIntro && playback.score.loopIntro
+                              hint: playback.isPreviewing ? "Stop preview  Space" : "Play or pause  Space",
+                              active: playback.isPlaying ? .mint : nil, width: 44, action: playback.togglePlayback)
+                barButton(forward: true)
+                if w.noteEditor != nil || playback.isPreviewing {
+                    Button(action: playback.hearPhrase) {
+                        HStack(spacing: 6) {
+                            Image(systemName: playback.isPreviewing ? "stop.fill" : "headphones")
+                            if !compact {
+                                Text(playback.auditionTitle)
+                                Text("⇧Space").font(.system(size: 10)).opacity(0.8)
+                            }
+                        }
+                        .font(.system(size: 12, weight: .medium))
+                        .frame(width: compact ? 34 : 170, height: 31)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(StudioButton(color: playback.isPreviewing ? .studioAccent : nil))
+                    .accessibilityLabel(playback.auditionTitle)
+                    .help(playback.isPreviewing ? "Stop preview and return to the playhead  Space" : playback.auditionTitle + " with all audible parts  ⇧Space")
+                }
+                ControlButton(icon: "repeat", hint: playback.canPlayIntro && playback.playbackScore.loopIntro
                               ? "Play intro once, then cycle  ⌘L" : "Cycle  ⌘L",
-                              active: playback.score.loopEnabled && !w.isPreviewing ? .studioLoop : nil,
-                              enabled: !w.isPreviewing, action: playback.toggleLoop)
+                              active: playback.score.loopEnabled && !playback.isPreviewing ? .studioLoop : nil,
+                              enabled: !playback.isPreviewing, action: playback.toggleLoop)
                     .contextMenu {
                         Toggle("Play Intro Before Cycle", isOn: Binding(
                             get: { playback.canPlayIntro && playback.score.loopIntro },
                             set: { _ in playback.toggleLoopIntro() }
                         ))
-                        .disabled(!playback.canPlayIntro || w.isPreviewing)
+                        .disabled(!playback.canPlayIntro || playback.isPreviewing)
                     }
             }
             .disabled(!w.hasTransport)
-            LCD(playback: playback)
-                .disabled(!w.hasTransport || w.isPreviewing)
+            LCD(playback: playback, compact: compact)
+                .disabled(!w.hasTransport || playback.isPreviewing)
             Spacer(minLength: 0)
             if showMeter { MasterMeterView(meter: playback.conductor.meter) }
             if w.panel.editsParts {
@@ -245,8 +275,8 @@ private struct TransportBar: View {
                 }
                 .help("Bounce Audio  ⌘B")
             } else {
-                Label(w.isPreviewing ? "Preview" : w.panel == .sketchbook ? "Piano" : "Full score",
-                      systemImage: w.isPreviewing ? "headphones" : w.panel == .sketchbook ? "pianokeys" : "music.note.list")
+                Label(playback.isPreviewing ? "Preview" : w.panel == .sketchbook ? "Piano" : "Full score",
+                      systemImage: playback.isPreviewing ? "headphones" : w.panel == .sketchbook ? "pianokeys" : "music.note.list")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Color.studioAccent)
                     .frame(minWidth: 90)
@@ -261,6 +291,7 @@ private struct TransportBar: View {
 
 private struct LCD: View {
     @ObservedObject var playback: Workspace
+    let compact: Bool
     @EnvironmentObject private var w: Workspace
     @State private var editTime = false
     @State private var editTempo = false
@@ -279,7 +310,7 @@ private struct LCD: View {
         HStack(spacing: 0) {
             Button { editTime = true } label: {
                 let label = w.panel == .spotting ? Score.elapsedTime(score.seconds(at: playback.playhead)) : "BAR   BEAT   TICK"
-                readout(label, time, width: 149)
+                readout(label, time, width: compact ? 128 : 149)
             }
             .popover(isPresented: $editTime) {
                 VStack(alignment: .leading) {
@@ -293,19 +324,19 @@ private struct LCD: View {
             separator
             Group {
                 Button { editTempo = true } label: {
-                    readout("TEMPO", score.tempo.formatted(.number.precision(.fractionLength(0...2))), width: 86)
+                    readout("TEMPO", score.tempo.formatted(.number.precision(.fractionLength(0...2))), width: compact ? 70 : 86)
                 }
                 .popover(isPresented: $editTempo) { TempoEntry(tempo: score.tempo) }
                 .help("Change tempo in quarter notes per minute")
                 separator
                 Button { editMeter = true } label: {
-                    readout("METER", "\(score.numerator)/\(score.denominator)", width: 70)
+                    readout("METER", "\(score.numerator)/\(score.denominator)", width: compact ? 56 : 70)
                 }
                 .popover(isPresented: $editMeter) { MeterEntry(top: score.numerator, bottom: score.denominator) }
                 .help("Change the time signature")
                 separator
                 Button { editKey = true } label: {
-                    readout("KEY", score.keyLabel, width: 62)
+                    readout("KEY", score.keyLabel, width: compact ? 53 : 62)
                 }
                 .popover(isPresented: $editKey) { KeyEntry() }
                 .help("Set the key signature and mode")
@@ -438,9 +469,9 @@ private struct StatusStrip: View {
     @EnvironmentObject private var w: Workspace
 
     private var nextNote: some View {
-        let mode = editor.stepSource == .keyboard ? "Step   C\(editor.stepOctave)" : "Write"
+        let mode = editor.stepSuspended ? "Step suspended" : editor.stepSource == .keyboard ? "Step   C\(editor.stepOctave)" : "Write"
         let marks = editor.nextMarks.isEmpty ? "" : " · " + editor.upcomingMarkings
-        return Text(mode + "   " + Workspace.durationName(editor.duration) + marks)
+        return Text(mode + "   " + editor.position(editor.entryTick) + "   " + Workspace.durationName(editor.duration) + marks)
             .foregroundStyle(Color.studioAccent)
             .help(editor.nextMarks.map(\.title).joined(separator: ", "))
             .layoutPriority(1)
@@ -460,7 +491,7 @@ private struct StatusStrip: View {
                 if w.undoName == "Remove Part" {
                     Button("Undo", action: w.undo).help("Restore removed part  ⌘Z")
                 }
-            } else if w.isPreviewing {
+            } else if w.transport.isPreviewing {
                 Text("Preview").foregroundStyle(Color.studioAccent)
                 Text("Space to stop and return to the playhead")
             } else if w.panel == .brief {
@@ -474,25 +505,24 @@ private struct StatusStrip: View {
                 Button("New sketch", action: w.newSketch)
             } else if editor.panel == .score && editor.selectedTrack == nil {
                 Button("Add a part to start writing", action: editor.addTrack)
-            } else if editor.showsWriteToolbox && editor.entryTick == editor.score.lengthTicks {
+            } else if w.noteEditor != nil && editor.entering && editor.entryTick == editor.score.lengthTicks {
                 if editor.isPianoSketch {
                     Text("End of sketch · Increase the bar count above the piano to keep writing.")
                 } else {
                     Button("End of score · Extend…") { w.showSettings = true }
                 }
-            } else if editor.showsWriteToolbox {
+            } else if w.noteEditor != nil && editor.entering {
                 nextNote
-                if editor.stepSource == .keyboard {
-                    Text("Release all keys to advance    Z / X Octave    R Rest    Esc Select")
+                if editor.stepSuspended {
+                    Text("Pause to resume Step")
+                } else if editor.stepSource == .keyboard {
+                    Text("A W S E D F T G Y H U J K    Z / X Octave    0 Rest    Release chord to advance")
                 } else {
                     Text("Click or A–G to enter    ⇧ Add to chord    0 Rest    Drag to correct    Esc Select")
                 }
-            } else if editor.stepSource == .keyboard {
-                Text("Step   C\(editor.stepOctave)").foregroundStyle(Color.studioAccent)
-                Text("A W S E D F T G Y H U J K     Z / X   Octave     R   Rest     Esc   Exit")
-            } else if editor.panel == .score && editor.restSelected {
+            } else if editor.restSelected && w.noteEditor != nil {
                 Button("Write here") { editor.chooseTool(.pencil) }
-                Text("Press N to write, then click or type A–G.")
+                Text("Caret \(editor.position(editor.entryTick))    N Write    ⌘-click to insert one note    ⇧Space Hear bar")
             } else if editor.panel != .mixer && editor.tool == .eraser {
                 Text("Erase").foregroundStyle(Color.studioAccent)
                 Text("Click a note to remove it. Esc returns to Select.")
@@ -507,10 +537,10 @@ private struct StatusStrip: View {
                 } else {
                     Text("\(editor.selectedNoteIDs.count) selected")
                 }
-                Text("Drag to move    Blue handle to resize    ↑ ↓ Transpose    ⌫ Delete    ⇧⌘C Copy reference for agent")
+                Text("⌥← → Select note    ⇧ Extend    ↑ ↓ Transpose    ⌫ Delete    ⇧Space Hear selection")
             } else if editor.panel == .score {
                 Text("Select").foregroundStyle(Color.studioAccent)
-                Text("N Write    1–6 Duration    ⌘K Step    V Select    E Erase    Space Play / Pause    ⇧⌘C Copy reference for agent")
+                Text("N Write    ⌘K Step    ⌘-click to insert one note    ,  . Move by bar    ⇧Space Hear bar")
             } else {
                 Text("Space  Play / Pause      ↩  Stop      ⌘L  Cycle")
                 if editor.panel != .mixer { Text("V  Select      N  Write      E  Erase") }

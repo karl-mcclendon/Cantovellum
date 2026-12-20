@@ -532,7 +532,7 @@ final class StudioTests: XCTestCase {
         states[4].chooseTool(.eraser)
         XCTAssertTrue(states[1].correcting)
         XCTAssertEqual(states[3].stepSource, .keyboard)
-        let edges: [CGFloat] = [980, 1090, 1300, 1420, 1510, 1560, 1610, 1640]
+        let edges: [CGFloat] = [980, 1090, 1100, 1200, 1250, 1300, 1420, 1510, 1540, 1560, 1610, 1640]
         let widths = (edges.flatMap { [$0 - 1, $0, $0 + 1] } + [900, 1024, 1260, 1400, 1440]).sorted()
         for width in widths {
             for (index, workspace) in states.enumerated() {

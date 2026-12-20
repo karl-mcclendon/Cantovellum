@@ -53,7 +53,14 @@ private enum StaffToolTips {
     static let resize: NSString = "Drag to change duration"
 }
 
-extension StaffCanvas: NSViewToolTipOwner {
+extension StaffCanvas: NSViewToolTipOwner, NoteCanvas {
+    func cancelGesture() -> Bool {
+        guard drag != nil else { return false }
+        gestureOrigin?.restore(in: workspace)
+        clearDrag()
+        return true
+    }
+
     func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint,
               userData data: UnsafeMutableRawPointer?) -> String {
         guard let index = indexAt(point), score.tracks.indices.contains(index) else { return "" }
@@ -74,6 +81,7 @@ extension StaffCanvas: NSViewToolTipOwner {
 
     func clearDrag() {
         drag = nil
+        gestureOrigin = nil
         clearGuide()
         window?.invalidateCursorRects(for: self)
     }
@@ -129,7 +137,7 @@ extension StaffCanvas: NSViewToolTipOwner {
     }
 
     private var selectedDuration: (index: Int, note: Note, rect: CGRect)? {
-        guard workspace.stepSource == .off, workspace.selectedNoteIDs.count == 1,
+        guard workspace.correcting, workspace.selectedNoteIDs.count == 1,
               let i = score.tracks.firstIndex(where: { $0.id == workspace.selectedTrackID }),
               let note = score.tracks[i].notes.first(where: { workspace.selectedNoteIDs.contains($0.id) }) else { return nil }
         let right = grid.cursorX(note.start + note.duration)
@@ -174,10 +182,7 @@ extension StaffCanvas: NSViewToolTipOwner {
 
     private func onset(_ point: CGPoint, _ index: Int) -> Int {
         if let rest = restTargets[index]?.first(where: { $0.rect.contains(point) }) { return rest.tick }
-        let snapped = workspace.snapped(grid.tick(point.x))
-        if snapped < grid.length { return snapped }
-        let lastBar = grid.length - grid.barTicks
-        return lastBar + (grid.barTicks - 1) / max(1, workspace.snap) * max(1, workspace.snap)
+        return workspace.entryOnset(near: grid.tick(point.x))
     }
 
     private func noteGuide(_ point: CGPoint, _ index: Int, flags: NSEvent.ModifierFlags) -> StaffGuide {
@@ -206,7 +211,8 @@ extension StaffCanvas: NSViewToolTipOwner {
         if workspace.stepSource == .off, workspace.tool != .eraser, let i = indexAt(pt),
            pt.x >= grid.origin, pt.x + offset.x < grid.end {
             let pos = documentPoint(pt)
-            let candidate = hit(pos, i, precise: workspace.tool == .pencil)
+            let pencil = workspace.tool == .pencil || event.modifierFlags.contains(.command)
+            let candidate = hit(pos, i, precise: pencil)
             if !workspace.isPianoSketch, workspace.tool == .pointer,
                       let mark = markTargets[i]?.first(where: { $0.rect.contains(pos) }) {
                 let note = mark.note
@@ -218,7 +224,7 @@ extension StaffCanvas: NSViewToolTipOwner {
                 let note = target.note
                 preview = StaffGuide(row: i, pitch: note.pitch, tick: target.tick, duration: note.duration,
                                      spelling: note.spelling, action: .select)
-            } else if workspace.tool == .pencil {
+            } else if pencil {
                 preview = noteGuide(pos, i, flags: event.modifierFlags)
             }
         }
@@ -246,6 +252,7 @@ extension StaffCanvas: NSViewToolTipOwner {
         window?.makeFirstResponder(self)
         clearGuide()
         drag = nil
+        gestureOrigin = NoteGesture(workspace)
         let pt = local(event)
         let pos = documentPoint(pt)
         if pt.y < grid.header {
@@ -293,7 +300,8 @@ extension StaffCanvas: NSViewToolTipOwner {
         }
         if workspace.tool == .pointer, openArticulation(at: pos, row: i) { return }
         let flags = event.modifierFlags
-        let candidate = hit(pos, i, precise: workspace.tool == .pencil)
+        let pencil = workspace.tool == .pencil || flags.contains(.command) || event.clickCount == 2
+        let candidate = hit(pos, i, precise: pencil)
         let extending = workspace.tool == .pointer && flags.contains(.shift) || flags.contains(.command)
         var gesture: ScoreGesture.Action
         if workspace.tool == .eraser {
@@ -303,15 +311,18 @@ extension StaffCanvas: NSViewToolTipOwner {
             gesture = .resize(selected)
         } else if let target = candidate {
             let note = target.note
+            if workspace.entering {
+                workspace.chooseTool(.pointer)
+                if !extending { workspace.selectedNoteIDs = [] }
+            }
             if extending || !workspace.selectedNoteIDs.contains(note.id) {
                 workspace.selectNote(note.id, trackID: track.id, extending: extending)
             }
             guard workspace.selectedNoteIDs.contains(note.id) else { return }
-            workspace.entryTick = note.start + note.duration
+            workspace.entryTick = workspace.phraseRange?.upperBound ?? note.start + note.duration
             workspace.audition(note: note, trackID: track.id)
             gesture = .move(target, workspace.selectedNotes)
-        } else if workspace.tool == .pencil || event.clickCount == 2 {
-            if workspace.tool != .pencil { workspace.tool = .pencil }
+        } else if pencil {
             let entry = noteGuide(pos, i, flags: flags)
             guide = entry
             gesture = .write(entry)
@@ -394,18 +405,14 @@ extension StaffCanvas: NSViewToolTipOwner {
 
     override func mouseUp(with event: NSEvent) {
         guard let gesture = drag else { return }
+        drag = nil
         defer { clearDrag() }
         guard workspace.loadingProgress == nil else { return }
         guard gesture.trackID == nil || gesture.trackID == workspace.selectedTrackID else { return }
         switch gesture.action {
         case .ruler(let start):
             if let cyclePreview, !cyclePreview.isEmpty {
-                workspace.edit("Set Cycle") {
-                    $0.loopStart = cyclePreview.lowerBound
-                    $0.loopEnd = cyclePreview.upperBound
-                    $0.loopEnabled = true
-                }
-                workspace.seek(to: cyclePreview.lowerBound)
+                workspace.setCycle(cyclePreview)
             } else {
                 workspace.seek(to: start)
             }
@@ -413,6 +420,8 @@ extension StaffCanvas: NSViewToolTipOwner {
             if !gesture.moved && workspace.selectedNoteIDs.isEmpty,
                let i = score.tracks.firstIndex(where: { $0.id == gesture.trackID }) {
                 workspace.placeCaret(at: onset(gesture.origin, i))
+            } else if let end = workspace.phraseRange?.upperBound {
+                workspace.entryTick = end
             }
         case .erase:
             if !erased.isEmpty {
@@ -421,10 +430,16 @@ extension StaffCanvas: NSViewToolTipOwner {
                 }
             }
         case .write(let entry):
-            workspace.write([entry.pitch: 96], at: entry.tick, length: guide?.duration ?? entry.duration,
-                            adding: entry.action == .chord, spelling: entry.spelling)
+            let written = workspace.write([entry.pitch: 96], at: entry.tick, length: guide?.duration ?? entry.duration,
+                                          adding: entry.action == .chord, spelling: entry.spelling)
+            if !written { gestureOrigin?.restore(in: workspace) }
         case .move(let target, _):
-            guard let guide, gesture.moved else { return }
+            guard let guide, gesture.moved else {
+                if !gesture.moved && event.modifierFlags.intersection([.shift, .command]).isEmpty {
+                    workspace.selectNote(target.note.id, trackID: workspace.selectedTrackID)
+                }
+                return
+            }
             workspace.moveSelectedNotes(ticks: guide.tick - target.note.start, semitones: guide.pitch - target.note.pitch)
         case .resize:
             if let guide { workspace.editSelectedNotes("Resize Note") { $0.duration = guide.duration } }
@@ -451,6 +466,14 @@ extension StaffCanvas: NSViewToolTipOwner {
             }
         }
         let durationInset: CGFloat = grid.piano ? 9 : 4.25
+        if let range = workspace.phraseRange, selectedDuration == nil, drag == nil,
+           let i = score.tracks.firstIndex(where: { $0.id == workspace.selectedTrackID }) {
+            let y = staff.rows[i].bottom - durationInset - 2
+            let start = grid.x(range.lowerBound)
+            let end = grid.cursorX(range.upperBound)
+            pen.line(start, y, end, y, color, 1.6)
+            for x in [start, end] { pen.line(x, y - 4, x, y, color, 1.6) }
+        }
         if let item = selectedDuration, workspace.tool != .eraser, drag == nil {
             let y = item.rect.maxY - durationInset
             let grip: CGFloat = grid.piano ? 12 : 6.5

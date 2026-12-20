@@ -167,6 +167,7 @@ final class CompositionWorkflowTests: XCTestCase {
         let bass = try XCTUnwrap(piano.score.tracks.first(where: { $0.clef == .bass }))
         piano.selectTrack(bass.id)
         piano.placeCaret(at: 480)
+        try key("n", 45, in: window)
         try key("3", 20, in: window)
         try key("a", 0, in: window)
         await Task.yield()

@@ -105,23 +105,26 @@ select the actual notes. Removing a link keeps the music intact.
 
 ## Write on the staff
 
-Scores open in **Select**. The writing caret marks the next insertion.
-The playhead marks where playback and paste begin. Click a rest to place
-the caret or the ruler to seek. Writing a melody leaves the playhead in
-place. Step entry moves both positions together.
+Scores open in **Select**. The blue caret marks where you write or paste.
+The red playhead marks where you listen. Click empty space in a part to
+place the caret. Click the ruler to move the playhead. **⌘**-click empty
+space to insert one note and stay in Select.
 
-1. Choose **Write** or press **N**. Click a rest first to place the caret.
-   The toolbox opens to the right of the staff in Score and Sketchbook.
-   The position beside the part name follows the writing caret.
+1. Press **N** for **Write**. After selecting notes, Write starts at the
+   end of the selection. After **Delete**, it starts where the selection began.
 2. Choose **1–6** for whole, half, quarter, eighth, sixteenth or
-   thirty-second notes. Press **.** for **Dotted** or click **Triplet**
-   for three notes in the space of two. Triplets support half through
-   thirty-second notes. Choosing a base duration clears either modifier.
-3. Hover to check pitch, position, length and possible overlap. Click to
-   write or type **A–G** at the caret. Letters follow the key and choose
-   a nearby octave. The caret advances by the entered duration.
-4. Press **0** or click **Rest** to advance through silence. At the end of
-   the score, extend it with **⌘,** to keep writing.
+   thirty-second notes. **7** toggles a dot and **8** toggles a triplet
+   for half notes through thirty-seconds. Choosing a base duration clears
+   either modifier. **Next note** and **Selected** show what will change.
+3. Hover over the staff to see pitch and position. Click to write, drag to
+   set length, or type **A–G**. Letters follow the key signature and choose
+   the nearest octave. **⇧** plus a letter adds a tone to the last onset.
+4. Press **0** to advance a rest without removing music. **Delete** backs
+   up one entry, including all tones of a chord. At the end of the score,
+   extend it with **⌘,** to keep writing.
+5. Press **⇧Space** to hear the phrase. **V** selects the whole run for
+   correction. Switch between **Select**, **Write** and **Step** in the
+   same row. Open **Markings** for the optional writing inspector.
 
 **Grid** sets the spacing for snapped positions within each bar. Changing
 it leaves the duration and existing notes unchanged. For example, a dotted
@@ -133,24 +136,25 @@ change, **⌥**-click raises the in-key pitch one semitone and **⇧⌥**-click
 lowers it. Enter a name like `Db4` in **Note Properties** to keep that spelling
 across key changes. A pitch change clears the previous spelling.
 
-**⇧** plus a letter adds a tone to the selected note's onset. **⇧**-click
-at an existing onset to add a pitch there. **Chord** keeps this behavior
-active until toggled off or you leave Write. Clicking an existing notehead
-selects and auditions it.
+In Write, **⇧**-click at an existing onset to add a pitch there.
+**Chord** stays active until toggled off or you leave Write. Clicking
+an existing notehead selects and auditions it.
 
 If entry overlaps music, review the proposed change. **Replace** shortens
 held notes at the insertion point and removes attacks there. A later attack
 limits the new duration. **Shorten to Fit** preserves that later attack.
 **Add to Chord** is available for distinct pitches sharing the same start.
-**Cancel** leaves the music intact.
+**Cancel** leaves the music intact. A pitch can start only once at a given
+tick in a part during entry.
 
 ## Correct a note or phrase
 
-Press **Esc** to return to Select. Click one notehead, **⇧**-click to
-toggle additional notes, or drag a selection rectangle within one part.
-Choose **Edit Notes** above the staff to change the selection. While the
-toolbox is open, duration, accidentals and markings apply to upcoming
-notes, even when the last written note remains highlighted.
+Press **V** to select the phrase you just wrote. Click a notehead,
+**⇧**-click or **⌘**-click to toggle notes, or drag a box within a part.
+**⌥←** and **⌥→** select adjacent notes. Hold **⇧** to extend or shrink
+the selection. Use the duration row or **Edit Notes** to change it.
+**Esc** cancels a drag, audition or held chord first. Otherwise it returns
+to Select, then clears the selection.
 
 - Start a drag vertically to change pitch or horizontally to move in time.
   A diagonal drag can change both. With one note selected, drag the blue
@@ -162,13 +166,12 @@ notes, even when the last written note remains highlighted.
 - Use **Markings** in **Edit Notes** or **Note Properties**. **On This
   Sound** groups markings associated with the current patch. Other choices
   are grouped by technique or instrument family.
-- In the Write toolbox, click a section heading below the six quick
+- In the writing inspector, click a section heading below the six quick
   markings to expand or collapse it. You can keep several sections open
   together. Score and Sketchbook remember the open sections for the session.
-  Click a marking to toggle it for upcoming notes, or **Clear** to remove
-  all active markings. Collapsing a section keeps its markings active.
-  In a short window, click **Markings** or the active marking above the
-  durations to jump to the sections.
+  Click a marking to toggle it for the selected notes or, in Write or
+  Step, for upcoming notes. **Clear** removes all active markings.
+  Collapsing a section keeps its markings active.
 - Select several notes to combine markings such as **Accent** and
   **Spiccato**. A check means every selected note has that marking.
   Choose it again to remove it, or use **Clear Marks** to remove all
@@ -244,20 +247,37 @@ the previous sound and note choices together.
 
 ## Step entry
 
-Press **⌘K** or choose **Step** in the Write toolbox. Click the staff to
-place the caret, then click a piano key or use **A W S E D F T G Y H U J K**
-on the computer keyboard to enter a chromatic octave from C to C. **Z** and
-**X** lower and raise the octave. **R** advances one rest. Set duration
-with **1–6**. Hold notes together and release the final key to insert a
-chord and advance by the chosen duration. Undo restores the previous
-insertion point. Choose **Staff** for A–G entry or **Esc** to return
-to Select. Piano Roll also has a **Step** button for computer keys.
+Press **⌘K** or choose **Step**. Click the staff or piano roll to place the
+caret. Use **A W S E D F T G Y H U J K** for the chromatic octave from C
+to C. **Z** and **X** lower and raise the octave. **0** or **R** advances
+a rest. Release the last held key to insert a chord and advance once.
+Undo restores the previous insertion point. **N** returns to letter entry.
+
+Playback suspends Step. Pause to resume at the same caret and octave.
+Seeking, changing parts or losing focus cancels an unfinished chord.
+
+## Listen while editing
+
+**Space** plays or pauses. **,** and **.** move one bar at the same beat.
+**Return** stops at the beginning. The next play includes the opening
+once before repeating a later cycle, without changing the saved cycle.
+
+**⇧Space** plays the blue bracket once with the audible parts, ignoring
+cycle. In Select, the bracket spans the first onset through the last
+release. In Write or Step, it spans the current entry through the caret.
+With no phrase, hear up to one bar from the caret. Playback returns to the
+original position, paused. **Space** or **Esc** returns early.
+
+Try it in [Waterside](../Examples/Waterside.canto). Select the first four
+violin notes of bar 3. Press **⇧Space**, then **Delete** and **N 4 A C D C**.
+Press **⇧Space** again to hear the replacement. Press **V**, then **↑**
+to transpose the four notes. **⌘Z** undoes the transposition.
 
 ## Arrangement and piano roll
 
-Press **⌘T** to show the arrangement. Drag across the score or arrangement
-ruler to set a cycle. Drag within a part lane to select the part and scrub.
-Mute and solo affect playback.
+Press **⌘T** to show the arrangement. Drag across the score, piano roll or
+arrangement ruler to set a cycle. Drag within a part lane to select the
+part and scrub. Mute and solo affect playback.
 
 To play an opening once, set a cycle that starts after the first tick and
 choose **Transport → Play Intro Before Cycle**. You can also Control-click
@@ -316,16 +336,17 @@ dry, wet and individual return outputs. See the
 | ⌘T / ⌘I | Toggle arrangement or open Note Properties for the selection |
 | ⌘− / ⌘= / ⌘0 | Zoom out, zoom in or restore 100% |
 | Space / Return | Play or pause, or stop and rewind outside Spotting |
-| [ / ] | Move back or forward by one bar |
-| ⌘L / ⇧⌘L / ⇧⌘F | Toggle cycle, cycle selected notes or follow playhead |
+| ⇧Space | Hear the selection, current entry or one bar, then return |
+| , / . or [ / ] | Move back or forward by one bar |
+| ⌘L / ⇧⌘L / ⇧⌘F | Toggle cycle, cycle the phrase or follow playhead |
 | V / N or P | Select or Write |
-| E / C in Select | Erase or toggle cycle. In staff Write these letters enter pitches. |
-| 1–6 / . / 0 in Write | Choose duration, toggle the dot or advance a rest |
-| ⌥← / ⌥→ | Visit the previous or next note with the score focused |
+| E in Select | Erase. In Write, E enters a pitch. |
+| 1–6 / 7 / 8 / 0 | Choose duration, dot, triplet or rest |
+| ⌥← / ⌥→ | Select the adjacent note. Hold Shift to extend or shrink |
 | ← / → | Move selection by a grid step, or a bar with Shift |
 | ↑ / ↓ | Transpose by semitone, or octave with Shift |
 | ⌘A / ⇧⌘A | Select all notes in the active part or clear selection |
-| ⌘X / ⌘C / ⌘V | Cut, copy or paste notes at the playhead |
+| ⌘X / ⌘C / ⌘V | Cut, copy or paste notes at the caret |
 | ⌘D | Duplicate notes immediately after the selection |
 | ⌘Z / ⇧⌘Z | Undo or redo |
 
@@ -362,14 +383,13 @@ score accessed through a symbolic link. Saving through a link fails.
 
 The [main window](../Sources/Cantovellum/Transport.swift) supplies one
 [shared workspace](../Sources/Cantovellum/Workspace.swift) to the editors.
-The staff shares its width with the toolbox while writing. Select and
-Erase restore the full staff width. Each editor owns its scrolling. Zoom
-ranges from 50% to 200%. Use the [shared palette](../Sources/Cantovellum/Palette.swift)
-for studio colors.
+The writing inspector takes staff space only when requested. Each editor
+owns its scrolling. Zoom ranges from 50% to 200%. Use the
+[shared palette](../Sources/Cantovellum/Palette.swift) for studio colors.
 
 Commit a drag on release as one validated edit. Keep selection within the
 active part. Use absolute ticks for the caret and playhead. The undo snapshot
-includes selection and caret. Step entry also records the playhead. The
+includes the selection, caret and current run of entries. The
 [plug-in editor](../Sources/Cantovellum/PluginEditors.swift) captures open
 units before a save or document replacement. A failed capture can cancel
 the action. Close the affected part's editors before changing its sound.

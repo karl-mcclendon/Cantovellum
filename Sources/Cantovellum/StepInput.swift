@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 
 enum StepSource: Equatable {
     case off, keyboard
@@ -32,15 +31,9 @@ extension Workspace {
     }
 
     func setStepSource(_ source: StepSource) {
-        stepChord = StepChord()
-        stepSource = source
-        guard source == .keyboard else { return }
-        tool = .pointer
-        restSelected = false
-        if isPlaying || isLoading { conductor.stop() }
-        if panel == .mixer { panel = .score }
-        conductor.seek(to: entryTick)
-        selectedNoteIDs = []
+        if source == .off && stepSource == .off { return }
+        if source == .keyboard && panel == .mixer { panel = .score }
+        setInput(tool: .pointer, step: source)
     }
 
     func toggleStep() {
@@ -50,14 +43,13 @@ extension Workspace {
     }
 
     func chooseTool(_ next: EditorTool) {
-        if stepSource != .off { setStepSource(.off) }
-        tool = next
+        setInput(tool: next, step: .off)
     }
 
     func handleStepKey(_ key: String, down: Bool, repeating: Bool) -> Bool {
         guard stepSource == .keyboard else { return false }
         if ["z", "x", "r"].contains(key) {
-            if down && !repeating {
+            if down && !repeating && !stepSuspended {
                 switch key {
                 case "z": stepOctave = max(-1, stepOctave - 1)
                 case "x": stepOctave = min(8, stepOctave + 1)
@@ -78,7 +70,7 @@ extension Workspace {
     }
 
     private func receiveStep(_ offset: Int, down: Bool) {
-        guard !isPlaying, !isLoading, !showComposition, selectedTrack != nil else { stepChord = StepChord(); return }
+        guard !stepSuspended, !showComposition, selectedTrack != nil else { stepChord = StepChord(); return }
         if down {
             guard !stepChord.isHeld(offset) else { return }
             let pitch = stepPitch(offset)
@@ -90,32 +82,7 @@ extension Workspace {
     }
 
     func enterStep(_ notes: [Int: Int]) {
-        guard !notes.isEmpty else { return }
+        guard !notes.isEmpty, !stepSuspended else { return }
         write(notes, at: entryTick, length: duration, step: true)
-    }
-}
-
-struct StepControl: View {
-    var compact = false
-    @EnvironmentObject private var w: Workspace
-
-    var body: some View {
-        Button(action: w.toggleStep) {
-            HStack(spacing: 4) {
-                Image(systemName: "pianokeys")
-                if !compact { Text("Step") }
-            }
-            .padding(.horizontal, 6)
-            .frame(minWidth: 24, minHeight: 26)
-            .contentShape(Rectangle())
-            .background(w.stepSource == .off ? Color.studioRaised : .studioAccent)
-            .foregroundStyle(w.stepSource == .off ? Color.white : .studioBase)
-        }
-        .buttonStyle(.plain)
-        .clipShape(RoundedRectangle(cornerRadius: 4))
-        .disabled(w.selectedTrack == nil)
-        .help("Computer keyboard step entry  ⌘K")
-        .accessibilityLabel("Step input")
-        .accessibilityValue(w.stepSource == .keyboard ? "On" : "Off")
     }
 }

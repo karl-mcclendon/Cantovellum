@@ -19,7 +19,8 @@ struct ScoreView: View {
                 .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
                 if workspace.showsWriteToolbox {
-                    WritingToolbox(height: viewport.size.height, expandedMarkingSections: $expandedMarkingSections)
+                    let marks = workspace.correcting ? workspace.selectedNotes.commonMarks.filter { $0 != .normal } : workspace.nextMarks
+                    WritingToolbox(height: viewport.size.height, activeMarks: marks, expandedMarkingSections: $expandedMarkingSections)
                         .frame(width: workspace.isPianoSketch ? 222 : viewport.size.width < 1150 ? 230 : 248)
                 }
             }
@@ -326,6 +327,7 @@ class StaffCanvas: NSView {
     var restTargets = [Int: [(rect: CGRect, tick: Int)]]()
     var markTargets = [Int: [MarkTarget]]()
     var drag: ScoreGesture?
+    var gestureOrigin: NoteGesture?
     var guide: StaffGuide?
     var marquee: CGRect?
     var cyclePreview: Range<Int>?
@@ -362,12 +364,6 @@ class StaffCanvas: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    override func keyDown(with event: NSEvent) {
-        guard event.modifierFlags.intersection([.option, .command, .shift, .control]) == .option,
-              event.keyCode == 123 || event.keyCode == 124 else { return super.keyDown(with: event) }
-        navigateNote(forward: event.keyCode == 124)
-    }
-
     fileprivate func focusNote(_ note: Note, in track: Track) {
         window?.makeFirstResponder(self)
         workspace.chooseTool(.pointer)
@@ -377,19 +373,8 @@ class StaffCanvas: NSView {
     }
 
     func navigateNote(forward: Bool) {
-        guard let track = workspace.selectedTrack, !track.notes.isEmpty else { return }
-        let notes = track.notes.sorted { ($0.start, $0.pitch, $0.id) < ($1.start, $1.pitch, $1.id) }
-        let selection = notes.indices.filter { workspace.selectedNoteIDs.contains(notes[$0].id) }
-        let target: Int?
-        if let current = forward ? selection.last : selection.first {
-            target = current + (forward ? 1 : -1)
-        } else if forward {
-            target = notes.firstIndex { $0.start >= workspace.entryTick } ?? notes.indices.last
-        } else {
-            target = notes.lastIndex { $0.start < workspace.entryTick } ?? notes.indices.first
-        }
-        guard let target, notes.indices.contains(target) else { return }
-        focusNote(notes[target], in: track)
+        workspace.navigateNote(forward: forward)
+        announceSelection()
     }
 
     private func positionLabel(_ tick: Int) -> String {
@@ -414,6 +399,7 @@ class StaffCanvas: NSView {
 
     override func accessibilityValue() -> Any? {
         guard let track = workspace.selectedTrack else { return "No parts" }
+        if workspace.entering { return workspace.entryDescription }
         let selection = workspace.selectedNotes
         if let first = selection.min(by: { $0.start < $1.start }) {
             let count = selection.count == 1 ? "Selected" : "\(selection.count) notes selected, starting at"
@@ -424,7 +410,8 @@ class StaffCanvas: NSView {
     }
 
     func announceSelection() {
-        guard window?.firstResponder === self, let message = accessibilityValue() as? String,
+        guard let window, window.firstResponder === self || window.firstResponder === window,
+              let message = accessibilityValue() as? String,
               message != lastAnnouncement else { return }
         lastAnnouncement = message
         NSAccessibility.post(element: self, notification: .valueChanged)
@@ -445,7 +432,7 @@ class StaffCanvas: NSView {
                 guard current[id] == nil else { continue }
                 let child = accessibleHeads[id] ?? AccessibleHead(id: id, parent: self)
                 child.setAccessibilityLabel(noteLabel(hit.note, in: track))
-                child.setAccessibilitySelected(workspace.selectedTrackID == track.id && workspace.selectedNoteIDs.contains(hit.note.id))
+                child.setAccessibilitySelected(workspace.selectedTrackID == track.id && workspace.correcting && workspace.selectedNoteIDs.contains(hit.note.id))
                 let radius = grid.space * 0.75
                 child.setAccessibilityFrameInParentSpace(CGRect(x: hit.anchor.x - offset.x - radius,
                     y: hit.anchor.y - offset.y - radius, width: radius*2, height: radius*2))
@@ -618,7 +605,7 @@ class StaffCanvas: NSView {
         if selected, showsEntry { drawEntry(p, row: row) }
         var marks = [MarkTarget]()
         let painter = StaffMeasurePainter(pen: p, row: row, grid: grid,
-                                          selected: selected ? workspace.selectedNoteIDs : [], ink: ink,
+                                          selected: selected && workspace.correcting ? workspace.selectedNoteIDs : [], ink: ink,
                                           restTick: selected && workspace.restSelected ? workspace.entryTick : nil) {
             marks.append(MarkTarget(rect: $0, note: $1, mark: $2))
         }

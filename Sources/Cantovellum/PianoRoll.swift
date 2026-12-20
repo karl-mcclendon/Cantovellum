@@ -26,7 +26,7 @@ struct PianoRollView: View {
                     }
                     .frame(width: 250, alignment: .leading)
                     Spacer(minLength: 0)
-                    Text("Double-click to add   ·   Drag edges to resize   ·   Drag stems for velocity")
+                    Text("⌘-click to add   ·   Drag edges to resize   ·   Drag stems for velocity")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -74,10 +74,10 @@ private struct RollSurface: NSViewRepresentable {
 }
 
 @MainActor
-private final class RollCanvas: NSView {
+final class RollCanvas: NSView, NoteCanvas {
     var spots: SpottingGeometry?
     private enum Mode {
-        case seek, audition, draw, move, resize, marquee, velocity
+        case seek, audition, draw, move, resize, marquee, velocity, erase
     }
 
     private let keyWidth: CGFloat = 60
@@ -88,11 +88,18 @@ private final class RollCanvas: NSView {
     private var lastTick = -1
     private var trackID = ""
     private var dragMode: Mode?
+    private var gestureOrigin: NoteGesture?
+    private var adding = false
+    private var cyclePreview: Range<Int>?
+    private var lastCaret = -1
+    private var lastAnnouncement: String?
     private var start = NSPoint.zero
     private var point = NSPoint.zero
     private var original: Set<String> = []
     private var anchorNote: Note?
     private var anchorPitch: Int?
+    private var tracking: NSTrackingArea?
+    private var hover: NSPoint?
     private var workspace: Workspace?
     private var partColor: NSColor = .systemBlue
     private var lastSize = NSSize.zero
@@ -106,7 +113,7 @@ private final class RollCanvas: NSView {
 
     func update(_ workspace: Workspace) {
         self.workspace = workspace
-        if workspace.loadingProgress != nil, dragMode != nil { clearDrag() }
+        if workspace.loadingProgress != nil || workspace.selectedTrackID != trackID { clearDrag() }
         guard let track = workspace.selectedTrack, let scroll = enclosingScrollView else { return }
         let size = scroll.contentSize
         let recenter = trackID != track.id || lastSize.width <= keyWidth
@@ -123,25 +130,70 @@ private final class RollCanvas: NSView {
         if frame.size != newSize { setFrameSize(newSize) }
         if recenter {
             let pitch = workspace.selectedNotes.first?.pitch ?? track.notes.first?.pitch ?? 60
-            let x = CGFloat(workspace.playhead) * scale - size.width * 0.15
+            let target = workspace.entering || workspace.restSelected ? workspace.entryTick : workspace.phraseRange?.lowerBound ?? workspace.playhead
+            let x = CGFloat(target) * scale - size.width * 0.15
             self.scroll(NSPoint(x: max(0, x), y: max(0, yAt(pitch) - max(300, size.height) / 2)))
         } else if changedZoom {
             self.scroll(NSPoint(x: max(0, xAt(Int(focus)) - size.width / 2), y: visibleRect.minY))
+        } else if dragMode == nil && lastCaret != workspace.entryTick && !workspace.isPlaying {
+            let x = xAt(workspace.entryTick)
+            let y = workspace.selectedNotes.first.map { yAt($0.pitch) }
+            let dx = x < left || x > visibleRect.maxX - 8 ? max(0, x - size.width * 0.25) : visibleRect.minX
+            let dy = y.map { $0 < top || $0 + row > bottom ? max(0, $0 - size.height / 2) : visibleRect.minY }
+            self.scroll(NSPoint(x: dx, y: dy ?? visibleRect.minY))
         } else if workspace.followPlayhead && lastTick != workspace.playhead && dragMode == nil {
             let x = xAt(workspace.playhead)
             if x < left || x > visibleRect.maxX - 8 {
                 self.scroll(NSPoint(x: max(0, x - size.width * 0.2), y: visibleRect.minY))
             }
         }
+        lastCaret = workspace.entryTick
         lastTick = workspace.playhead
         updateSpotting()
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("\(track.name) piano roll, \(track.notes.count) notes")
+        if let window, window.firstResponder === self || window.firstResponder === window {
+            let message = workspace.entering ? workspace.entryDescription :
+                "\(track.name), \(workspace.selectedNoteIDs.count) selected, \(workspace.selectedNotes.first.map { workspace.score.keySignature.name($0) } ?? ""), \(workspace.position(workspace.entryTick))"
+            if message != lastAnnouncement {
+                lastAnnouncement = message
+                setAccessibilityValue(message)
+                NSAccessibility.post(element: self, notification: .valueChanged)
+                NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                                     userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+            }
+        }
+        needsDisplay = true
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        guard dragMode == nil else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        let inside = point.x >= left && point.y >= top && point.y < bottom
+        let next = inside && workspace?.tool == .pencil ? point : nil
+        if hover != next {
+            hover = next
+            needsDisplay = true
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hover = nil
         needsDisplay = true
     }
 
     @objc func didScroll() {
+        hover = nil
         updateSpotting()
         needsDisplay = true
     }
@@ -201,7 +253,7 @@ private final class RollCanvas: NSView {
         }
         let visibleNotes = track.notes.filter { $0.start <= last && $0.start + $0.duration >= first }
         for note in visibleNotes {
-            let selected = w.selectedNoteIDs.contains(note.id)
+            let selected = w.correcting && w.selectedNoteIDs.contains(note.id)
             var box = rect(note)
             if selected && dragMode == .move {
                 box.origin.x += CGFloat(dragOffset) * scale
@@ -221,9 +273,33 @@ private final class RollCanvas: NSView {
                 fill(NSRect(x: box.maxX - 4, y: box.minY + 3, width: 1.5, height: box.height - 6), .darkGray)
             }
         }
+        let accent = NSColor(.studioAccent)
+        if let range = w.phraseRange {
+            let a = xAt(range.lowerBound)
+            let b = xAt(range.upperBound)
+            fill(NSRect(x: a, y: bottom - 3, width: b - a, height: 2), accent)
+            for x in [a, b] { fill(NSRect(x: x - 1, y: bottom - 7, width: 2, height: 6), accent) }
+        }
+        if w.entering || w.restSelected {
+            let x = xAt(w.entryTick)
+            fill(NSRect(x: x - 1, y: top, width: 2, height: grid.height), accent)
+            fill(NSRect(x: x, y: top, width: 6, height: 4), accent)
+        }
         if dragMode == .draw {
             let box = rect(entry(at: start, through: point, w: w))
             fill(box, partColor.withAlphaComponent(0.75))
+        } else if dragMode == nil, w.tool == .pencil, let hover,
+                  hover.x < xAt(w.score.lengthTicks), !visibleNotes.contains(where: { rect($0).contains(hover) }) {
+            let note = entry(at: hover, through: hover, w: w)
+            let conflict = EntryConflict(track, tick: note.start, duration: note.duration, pitches: [note.pitch])
+            let color = conflict.exists ? NSColor(.studioLoop) : accent
+            let box = rect(note)
+            fill(box, color.withAlphaComponent(0.45))
+            let label = "\(w.score.keySignature.name(note))   \(w.position(note.start))"
+            let x = min(box.minX, grid.maxX - 106)
+            let y = box.minY < top + 20 ? box.maxY + 2 : box.minY - 19
+            fill(NSRect(x: x, y: y, width: 106, height: 17), NSColor(.studioBase))
+            drawText(label, x + 4, y + 2, color, size: 11)
         } else if dragMode == .marquee {
             fill(marquee, partColor.withAlphaComponent(0.2))
             partColor.setStroke()
@@ -240,9 +316,9 @@ private final class RollCanvas: NSView {
                 fill(NSRect(x: x, y: top - 3, width: width, height: 3), tint)
             }
         }
-        if w.score.loopEnabled {
-            let x = xAt(w.score.loopStart)
-            fill(NSRect(x: x, y: area.minY, width: xAt(w.score.loopEnd) - x, height: 3), NSColor(.studioLoop))
+        if let cycle = cyclePreview ?? (w.score.loopEnabled ? w.score.loopStart..<w.score.loopEnd : nil) {
+            let x = xAt(cycle.lowerBound)
+            fill(NSRect(x: x, y: area.minY, width: xAt(cycle.upperBound) - x, height: 3), NSColor(.studioLoop))
         }
         let barInterval = max(1, Int(ceil(40 / (CGFloat(bar) * scale)))) * bar
         for tick in stride(from: first / barInterval * barInterval, through: last, by: barInterval) {
@@ -250,7 +326,7 @@ private final class RollCanvas: NSView {
         }
         fill(NSRect(x: left, y: bottom, width: grid.width, height: lane), NSColor(.studioPanel))
         for note in visibleNotes {
-            let selected = w.selectedNoteIDs.contains(note.id)
+            let selected = w.correcting && w.selectedNoteIDs.contains(note.id)
             let value = selected && dragMode == .velocity ? velocity : note.velocity
             let y = area.maxY - 5 - CGFloat(value) / 127 * (lane - 10)
             let x = xAt(note.start)
@@ -289,12 +365,10 @@ private final class RollCanvas: NSView {
     }
 
     private func entry(at start: NSPoint, through end: NSPoint, w: Workspace) -> Note {
-        let snap = max(1, w.snap)
-        let startTick = min(w.score.lengthTicks - 1, tickAt(start.x))
-        let a = startTick - startTick % w.score.ticksPerBar % snap
+        let a = w.entryOnset(near: tickAt(start.x))
         let b = w.snapped(tickAt(end.x))
         let onset = end.x + 4 < start.x ? min(a, b) : a
-        let length = min(w.score.lengthTicks - onset, abs(end.x - start.x) < 4 ? w.duration : max(1, abs(b - a)))
+        let length = min(w.score.lengthTicks - onset, abs(end.x - start.x) < 4 || a == b ? w.duration : abs(b - a))
         return Note(pitch: pitchAt(start), start: onset, duration: length, velocity: 96)
     }
 
@@ -309,6 +383,9 @@ private final class RollCanvas: NSView {
     override func mouseDown(with event: NSEvent) {
         guard let w = workspace, w.loadingProgress == nil, let track = w.selectedTrack else { return }
         window?.makeFirstResponder(self)
+        hover = nil
+        gestureOrigin = NoteGesture(w)
+        adding = event.modifierFlags.contains(.shift) || w.chord
         start = convert(event.locationInWindow, from: nil)
         point = start
         dragMode = nil
@@ -317,28 +394,34 @@ private final class RollCanvas: NSView {
         let extend = !event.modifierFlags.intersection([.shift, .command]).isEmpty
         if start.y < top {
             dragMode = .seek
-            w.seek(to: tickAt(start.x))
+            cyclePreview = nil
         } else if start.y >= bottom {
             let nearby = track.notes.filter { abs(xAt($0.start) - start.x) < 6 }
             guard let target = nearby.min(by: { abs($0.velocity - velocity) < abs($1.velocity - velocity) }) else { return }
+            w.chooseTool(.pointer)
             if !w.selectedNoteIDs.contains(target.id) || extend { w.selectNote(target.id, trackID: track.id, extending: extend) }
             dragMode = .velocity
         } else if start.x < left {
             dragMode = .audition
             anchorPitch = pitchAt(start)
             w.audition(pitch: pitchAt(start))
+        } else if w.stepSource == .keyboard {
+            w.placeCaret(at: w.entryOnset(near: tickAt(start.x)))
+            return
         } else if let target = track.notes.last(where: { rect($0).contains(start) }) {
             if w.tool == .eraser {
-                w.selectNote(target.id, trackID: track.id)
-                w.deleteSelection()
+                dragMode = .erase
+                anchorNote = target
                 return
             }
-            if extend || !w.selectedNoteIDs.contains(target.id) { w.selectNote(target.id, trackID: track.id, extending: extend) }
+            let wasWriting = w.entering
+            w.chooseTool(.pointer)
+            if wasWriting || extend || !w.selectedNoteIDs.contains(target.id) { w.selectNote(target.id, trackID: track.id, extending: extend) }
             guard w.selectedNoteIDs.contains(target.id) else { return }
             anchorNote = target
             dragMode = rect(target).maxX - start.x < min(rect(target).width / 3, 7) ? .resize : .move
             w.audition(note: target)
-        } else if start.x < xAt(w.score.lengthTicks), w.tool == .pencil || event.clickCount == 2 {
+        } else if start.x < xAt(w.score.lengthTicks), w.tool == .pencil || event.modifierFlags.contains(.command) || event.clickCount == 2 {
             dragMode = .draw
         } else if w.tool == .pointer {
             original = extend ? w.selectedNoteIDs : []
@@ -353,7 +436,8 @@ private final class RollCanvas: NSView {
         point = convert(event.locationInWindow, from: nil)
         switch dragMode {
         case .seek:
-            w.seek(to: tickAt(point.x))
+            let a = w.snapped(tickAt(start.x)), b = w.snapped(tickAt(point.x))
+            cyclePreview = a == b ? nil : min(a, b)..<max(a, b)
         case .audition:
             let pitch = pitchAt(point)
             if pitch != anchorPitch {
@@ -379,15 +463,36 @@ private final class RollCanvas: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        let mode = dragMode
+        dragMode = nil
         defer { clearDrag() }
         guard let w = workspace, w.loadingProgress == nil else { return }
         point = convert(event.locationInWindow, from: nil)
-        switch dragMode {
+        switch mode {
+        case .seek:
+            if let cyclePreview { w.setCycle(cyclePreview) }
+            else { w.seek(to: w.snapped(tickAt(start.x))) }
+        case .marquee:
+            if abs(point.x - start.x) < 3 && abs(point.y - start.y) < 3 && original.isEmpty {
+                w.placeCaret(at: w.entryOnset(near: tickAt(start.x)))
+            } else if let end = w.phraseRange?.upperBound { w.entryTick = end }
+        case .erase:
+            if let anchorNote {
+                w.selectNote(anchorNote.id, trackID: w.selectedTrackID)
+                w.deleteSelection()
+            }
         case .draw:
             let note = entry(at: start, through: point, w: w)
-            w.addNote(pitch: note.pitch, start: note.start, duration: note.duration, velocity: note.velocity)
+            if !w.write([note.pitch: note.velocity], at: note.start, length: note.duration, adding: adding) {
+                gestureOrigin?.restore(in: w)
+            }
         case .move:
-            w.moveSelectedNotes(ticks: dragOffset, semitones: dragInterval)
+            if dragOffset == 0 && dragInterval == 0, let anchorNote,
+               event.modifierFlags.intersection([.shift, .command]).isEmpty {
+                w.selectNote(anchorNote.id, trackID: w.selectedTrackID)
+            } else {
+                w.moveSelectedNotes(ticks: dragOffset, semitones: dragInterval)
+            }
         case .resize:
             w.editSelectedNotes("Resize Notes") { $0.duration += dragOffset }
         case .velocity:
@@ -396,7 +501,16 @@ private final class RollCanvas: NSView {
         }
     }
 
+    func cancelGesture() -> Bool {
+        guard dragMode != nil else { return false }
+        if let workspace { gestureOrigin?.restore(in: workspace) }
+        clearDrag()
+        return true
+    }
+
     private func clearDrag() {
+        cyclePreview = nil
+        gestureOrigin = nil
         dragMode = nil
         anchorNote = nil
         anchorPitch = nil

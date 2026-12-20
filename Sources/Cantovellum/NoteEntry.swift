@@ -25,16 +25,21 @@ struct EntryConflict {
     var exists: Bool { !held.isEmpty || nextStart != nil }
 
     @MainActor
-    func resolve(_ name: String, tick: Int, rest: Bool) -> Choice {
+    func resolve(_ name: String, tick: Int, key: KeySignature) -> Choice {
         let alert = NSAlert()
         alert.messageText = "Music already exists in “\(name)”"
-        let cut = held.filter { $0.start < tick }.count
-        let removed = held.count - cut
+        func names(_ notes: [Note]) -> String {
+            let pitches = notes.prefix(6).map { key.name($0) }.joined(separator: ", ")
+            return notes.count > 6 ? "\(pitches) and \(notes.count - 6) more" : pitches
+        }
+        let sustained = held.filter { $0.start < tick }
+        let attacks = held.filter { $0.start == tick }
         var effects: [String] = []
-        if cut > 0 { effects.append("Shorten \(cut) held note\(cut == 1 ? "" : "s") to the insertion point.") }
-        if removed > 0 { effects.append("Remove \(removed) note\(removed == 1 ? "" : "s") at this position.") }
-        if nextStart != nil { effects.append("Stop the new \(rest ? "rest" : "note") before the next attack.") }
-        alert.informativeText = effects.joined(separator: " ")
+        if !sustained.isEmpty { effects.append("Replace shortens \(names(sustained)) to the insertion point.") }
+        if !attacks.isEmpty { effects.append("Replace removes \(names(attacks)) at this position.") }
+        if canAdd { effects.append("Add to Chord keeps all existing pitches.") }
+        if let nextStart { effects.append("The new entry will last \(nextStart - tick) ticks, ending at the next note.") }
+        alert.informativeText = effects.joined(separator: "\n")
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: held.isEmpty ? "Shorten to Fit" : "Replace").hasDestructiveAction = !held.isEmpty
         if canAdd { alert.addButton(withTitle: "Add to Chord") }
@@ -54,7 +59,7 @@ extension Workspace {
                               (80, "1/16 T"), (40, "1/32 T")]
 
     var showsWriteToolbox: Bool {
-        panel == .score && selectedTrack != nil && (tool == .pencil || stepSource == .keyboard)
+        writingInspector && panel == .score && selectedTrack != nil
     }
 
     var upcomingMarkings: String {
@@ -115,7 +120,6 @@ extension Workspace {
             }
         } else {
             duration = ticks
-            if stepSource == .off { tool = .pencil }
         }
     }
 
@@ -134,7 +138,7 @@ extension Workspace {
     func setAccidental(_ value: Int) {
         guard correcting else {
             accidental = accidental == value ? nil : value
-            tool = .pencil
+            chooseTool(.pencil)
             return
         }
         let key = score.keySignature
@@ -149,21 +153,31 @@ extension Workspace {
     }
 
     func toggleChord() {
-        tool = .pencil
+        if !entering { chooseTool(.pencil) }
         chord.toggle()
+    }
+
+    func entryOnset(near tick: Int) -> Int {
+        let onset = snapped(tick)
+        guard onset == score.lengthTicks else { return onset }
+        let bar = score.ticksPerBar
+        let step = max(1, snap)
+        return score.lengthTicks - bar + (bar - 1) / step * step
     }
 
     func placeCaret(at tick: Int) {
         entryTick = min(max(0, tick), score.lengthTicks)
         selectedNoteIDs = []
         restSelected = tool == .pointer && stepSource == .off
-        if stepSource == .keyboard { seek(to: entryTick) }
+        stepChord = StepChord()
+        entryRun = []
     }
 
     func stepLetter(_ letter: String, shift: Bool) {
         guard let i = ["c","d","e","f","g","a","b"].firstIndex(of: letter),
               let track = selectedTrack else { return }
         let key = score.keySignature
+        if !entering { chooseTool(.pencil) }
         let previous = selectedNotes.first ?? track.notes.filter { $0.start < entryTick }.max { $0.start < $1.start }
         let middle: Int
         switch track.clef {
@@ -177,31 +191,35 @@ extension Workspace {
         let pitch = key.naturalPitch(step) + (accidental ?? key.alteration(step))
         guard (0...127).contains(pitch) else { showNotice("Pitch outside the supported range of C−1 to G9."); return }
         let add = chord || shift
-        let tick = add ? selectedNotes.first?.start ?? entryTick : entryTick
-        write([pitch: 96], at: tick, length: duration, adding: add,
+        let target = add ? selectedNotes.first : nil
+        write([pitch: 96], at: target?.start ?? entryTick, length: target?.duration ?? duration, adding: add,
               spelling: accidental.map { Pitch.spelling(step: step, alteration: $0) })
     }
 
+    @discardableResult
     func write(_ pitches: [Int: Int], at tick: Int, length: Int, adding: Bool = false,
-               spelling: String? = nil, step: Bool = false) {
-        guard let track = selectedTrack, tick >= 0, length > 0 else { return }
+               spelling: String? = nil, step: Bool = false) -> Bool {
+        guard let track = selectedTrack, tick >= 0, length > 0, !stepSuspended else { return false }
         guard tick < score.lengthTicks else {
             showNotice(isPianoSketch ? "End of sketch. Add a bar above the piano to continue."
                                      : "End of score. Extend the score to continue.")
-            return
+            return false
         }
-        let rest = pitches.isEmpty
         var span = min(score.lengthTicks - tick, length)
+        if pitches.isEmpty {
+            noteEntered(at: tick, end: tick + span, ids: [], adding: false)
+            return true
+        }
         let conflict = EntryConflict(track, tick: tick, duration: span, pitches: Set(pitches.keys))
-        if adding, let existing = conflict.held.first(where: { $0.start == tick && pitches[$0.pitch] != nil }) {
-            selectNote(existing.id, trackID: track.id)
+        if let existing = conflict.held.first(where: { $0.start == tick && pitches[$0.pitch] != nil }) {
+            showNotice("That pitch already starts here.")
             audition(note: existing)
-            return
+            return false
         }
         var choice: EntryConflict.Choice = .chord
         if conflict.exists && !(adding && conflict.canAdd) {
-            choice = resolveConflict(conflict, track.name, tick, rest)
-            guard choice != .cancel else { return }
+            choice = resolveConflict(conflict, track.name, tick, score.keySignature)
+            guard choice != .cancel else { return false }
         }
         if let next = conflict.nextStart { span = next - tick }
         let notes = pitches.sorted { $0.key < $1.key }.map { pitch, velocity in
@@ -211,7 +229,7 @@ extension Workspace {
             return note
         }
         let affected = Set(conflict.held.map(\.id))
-        editTrack(track.id, step ? "Step Entry" : rest ? "Insert Rest" : "Write Note", recordPosition: step) { part in
+        editTrack(track.id, step ? "Step Entry" : "Write Note") { part in
             if choice == .replace {
                 part.notes.removeAll { affected.contains($0.id) && $0.start == tick }
                 for i in part.notes.indices where affected.contains(part.notes[i].id) {
@@ -222,16 +240,17 @@ extension Workspace {
             part.notes.append(contentsOf: notes)
         }
         let ids = Set(notes.map(\.id))
-        guard ids.isSubset(of: Set(selectedTrack?.notes.map(\.id) ?? [])) else { return }
-        selectedNoteIDs = ids
-        restSelected = false
+        guard ids.isSubset(of: Set(selectedTrack?.notes.map(\.id) ?? [])) else { return false }
         accidental = nil
-        entryTick = adding && conflict.canAdd ? max(tick + span, entryTick) : tick + span
-        if step { seek(to: entryTick) }
-        else if let note = notes.first { audition(note: note) }
+        noteEntered(at: tick, end: tick + span, ids: ids, adding: choice == .chord && conflict.canAdd)
+        if !step, let note = notes.first { audition(note: note) }
+        return true
     }
 
     func writeRest() {
+        guard !correcting, !stepSuspended else { return }
+        if !entering { chooseTool(.pencil) }
+        stepChord = StepChord()
         write([:], at: entryTick, length: duration, step: stepSource != .off)
     }
 

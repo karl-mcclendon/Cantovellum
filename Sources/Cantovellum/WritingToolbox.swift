@@ -31,6 +31,7 @@ struct WritingMarkings {
 struct WritingToolbox: View {
     @EnvironmentObject private var w: Workspace
     let height: CGFloat
+    let activeMarks: [Articulation]
     @Binding var expandedMarkingSections: Set<String>
 
     private var compact: Bool { height < 620 }
@@ -49,7 +50,7 @@ struct WritingToolbox: View {
             Divider()
             ScrollViewReader { scroll in
                 if !compact {
-                    entryControls(scroll)
+                    entryControls
                         .padding(.horizontal, inset)
                         .padding(.vertical, sectionInset)
                     Divider()
@@ -61,7 +62,7 @@ struct WritingToolbox: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: sectionInset) {
                         if compact {
-                            entryControls(scroll).padding(.top, sectionInset).id("rhythm")
+                            entryControls.padding(.top, sectionInset).id("pitch")
                             Divider()
                         }
                         markings(scroll).id("markings")
@@ -71,7 +72,7 @@ struct WritingToolbox: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .onChange(of: step) { _, _ in
-                    if compact { scroll.scrollTo("rhythm", anchor: .top) }
+                    if compact { scroll.scrollTo("pitch", anchor: .top) }
                 }
             }
         }
@@ -84,12 +85,8 @@ struct WritingToolbox: View {
         .accessibilityLabel("Score writing tools")
     }
 
-    private func entryControls(_ scroll: ScrollViewProxy) -> some View {
-        VStack(alignment: .leading, spacing: sectionInset) {
-            rhythm(scroll)
-            Divider()
-            if step { keyboard } else { pitch }
-        }
+    @ViewBuilder private var entryControls: some View {
+        if step { keyboard.disabled(w.stepSuspended) } else { pitch }
     }
 
     private var position: String {
@@ -128,40 +125,23 @@ struct WritingToolbox: View {
                 if compact {
                     location
                 } else {
-                    Text("Write").font(.system(size: 14, weight: .semibold))
+                    Text(w.correcting ? "\(w.selectedNoteIDs.count) selected" : "Next note").font(.system(size: 14, weight: .semibold))
                     Spacer()
                 }
-                Button(action: w.exitTool) {
+                Button { w.writingInspector = false } label: {
                     HStack(spacing: 6) {
-                        if !compact { Text("Done") }
-                        Image(systemName: compact ? "xmark" : "escape")
+                        if !compact { Text("Close") }
+                        Image(systemName: "xmark")
                     }
                     .frame(minWidth: 21, minHeight: 21)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
-                .accessibilityLabel("Finish writing")
-                .help("Return to Select  Esc")
+                .accessibilityLabel("Close writing inspector")
+                .help("Close writing inspector")
             }
             if !compact { location }
-            HStack(spacing: 2) {
-                Button("Staff") { w.chooseTool(.pencil) }
-                    .buttonStyle(WritingButton(active: !step, height: buttonHeight, recessed: true))
-                    .help("Click the staff or type A–G  N")
-                Button {
-                    if !step { w.toggleStep() }
-                } label: {
-                    HStack(spacing: 8) {
-                        Text("Step")
-                        Text("⌘K").font(.system(size: 10, weight: .semibold)).opacity(0.8)
-                    }
-                }
-                .buttonStyle(WritingButton(active: step, height: buttonHeight, recessed: true))
-                .help("Step entry with the computer keyboard  ⌘K")
-            }
-            .padding(2)
-            .background(Color.studioBase, in: RoundedRectangle(cornerRadius: 6))
         }
     }
 
@@ -170,76 +150,6 @@ struct WritingToolbox: View {
             .font(.system(size: 10, weight: .bold))
             .tracking(1.05)
             .foregroundStyle(.secondary)
-    }
-
-    private func rhythm(_ scroll: ScrollViewProxy) -> some View {
-        VStack(spacing: gap) {
-            HStack(spacing: 4) {
-                if compact {
-                    Button {
-                        withAnimation { scroll.scrollTo("markings", anchor: .top) }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(w.nextMarks.isEmpty ? "Markings" : w.upcomingMarkings)
-                                .lineLimit(1).truncationMode(.middle)
-                            Image(systemName: "chevron.down").font(.system(size: 10))
-                        }
-                        .foregroundStyle(Color.studioAccent)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Show markings")
-                    .help("Scroll to markings")
-                } else {
-                    sectionLabel("Next note")
-                }
-                Spacer(minLength: 4)
-                Text(Workspace.durationName(w.duration))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                    .layoutPriority(1)
-                    .accessibilityLabel("Next duration, \(Workspace.durationName(w.duration))")
-            }
-            HStack(spacing: 3) {
-                ForEach(Workspace.noteLengths.indices, id: \.self) { index in
-                    Button {
-                        w.setLength(Workspace.noteLengths[index])
-                    } label: {
-                        VStack(spacing: 0) {
-                            DurationIcon(power: index)
-                            Text("\(index + 1)").font(.system(size: 10, weight: .medium)).monospacedDigit()
-                        }
-                    }
-                    .buttonStyle(WritingButton(active: w.paletteRhythm?.power == index, height: compact ? 39 : 44))
-                    .accessibilityLabel(Workspace.noteLabels[index] + " note")
-                    .help("\(Workspace.noteLabels[index]) note  \(index + 1)")
-                }
-            }
-            HStack(spacing: gap) {
-                Button("Dotted   ·", action: w.toggleDot)
-                    .buttonStyle(WritingButton(active: w.isDotted, height: buttonHeight))
-                    .disabled(!w.canToggleDot)
-                    .help("Add or remove the duration dot  .")
-                Button("Triplet", action: w.toggleTriplet)
-                    .buttonStyle(WritingButton(active: w.isTriplet, height: buttonHeight))
-                    .disabled(!w.canToggleTriplet)
-                    .help("Fit three notes in the time of two. Set Grid separately for mouse placement.")
-            }
-            HStack(spacing: gap) {
-                Button(step ? "Rest   R" : "Rest   0", action: w.writeRest)
-                    .buttonStyle(WritingButton(height: buttonHeight))
-                    .accessibilityLabel("Insert rest")
-                    .help("Insert a rest at the writing position and advance  \(step ? "R" : "0")")
-                HStack(spacing: 4) {
-                    Text("Grid").foregroundStyle(.secondary)
-                    Picker("Grid", selection: $w.snap) {
-                        ForEach(Workspace.gridLengths, id: \.0) { ticks, label in Text(label).tag(ticks) }
-                    }
-                    .labelsHidden()
-                    .help("Snap positions within each bar. Note duration stays unchanged.")
-                }
-                .frame(maxWidth: .infinity)
-            }
-        }
     }
 
     private var pitch: some View {
@@ -255,16 +165,17 @@ struct WritingToolbox: View {
                     }
                     .buttonStyle(WritingButton(active: w.accidental == value, height: buttonHeight))
                     .accessibilityLabel(name)
-                    .help(name + " on the next note only")
+                    .help(name + (w.correcting ? " on selected notes" : " on the next note only"))
                 }
                 Button("Chord   ⇧", action: w.toggleChord)
                     .buttonStyle(WritingButton(active: w.chord, height: buttonHeight))
                     .frame(width: 84)
+                    .disabled(w.correcting)
                     .accessibilityLabel("Chord")
                     .help("Keep adding pitches at the same onset. Shift-click or Shift + A–G for one tone.")
             }
             if !compact {
-                Text("Click the staff or type A–G. Hold ⇧ to add a chord tone.")
+                Text(w.correcting ? "Changes apply to the selected notes." : "Press N to write. Hold ⇧ to add a chord tone.")
                     .foregroundStyle(.secondary)
                     .font(.system(size: 11.5))
                     .fixedSize(horizontal: false, vertical: true)
@@ -297,18 +208,18 @@ struct WritingToolbox: View {
     private var markingTitle: some View {
         HStack(spacing: 6) {
             sectionLabel("Markings")
-            if !w.nextMarks.isEmpty {
-                Text("\(w.nextMarks.count) active")
+            if !activeMarks.isEmpty {
+                Text("\(activeMarks.count) active")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Color.studioAccent)
-                    .help(w.nextMarks.map(\.title).joined(separator: ", "))
+                    .help(activeMarks.map(\.title).joined(separator: ", "))
             }
             Spacer()
             Button("Clear") { w.togglePaletteMark(.normal) }
                 .buttonStyle(.plain)
                 .foregroundStyle(Color.studioAccent)
-                .disabled(w.nextMarks.isEmpty)
-                .accessibilityLabel("Clear next markings")
+                .disabled(!w.correcting && activeMarks.isEmpty)
+                .accessibilityLabel(w.correcting ? "Clear selected markings" : "Clear next markings")
         }
     }
 
@@ -327,7 +238,7 @@ struct WritingToolbox: View {
 
     private func markingSection(_ group: MarkingChoices.Group, scroll: ScrollViewProxy) -> some View {
         let expanded = expandedMarkingSections.contains(group.id)
-        let active = group.marks.filter(w.nextMarks.contains)
+        let active = group.marks.filter(activeMarks.contains)
         return VStack(spacing: 0) {
             Divider()
             Button {
@@ -391,9 +302,9 @@ struct WritingToolbox: View {
             }
             .padding(.horizontal, 6)
         }
-        .buttonStyle(WritingButton(active: w.nextMarks.contains(mark), height: icon ? buttonHeight : 32))
+        .buttonStyle(WritingButton(active: activeMarks.contains(mark), height: icon ? buttonHeight : 32))
         .accessibilityLabel(mark.title)
-        .help("\(mark.title) on upcoming notes until cleared")
+        .help(mark.title + (w.correcting ? " on selected notes" : " on upcoming notes until cleared"))
     }
 }
 
@@ -412,7 +323,6 @@ private struct WritingToolsRegion: NSViewRepresentable {
 private struct WritingButton: ButtonStyle {
     var active = false
     let height: CGFloat
-    var recessed = false
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
@@ -420,7 +330,7 @@ private struct WritingButton: ButtonStyle {
             .frame(maxWidth: .infinity)
             .frame(height: height)
             .foregroundStyle(active ? Color.studioBase : .white)
-            .background(active ? Color.studioAccent : recessed ? .clear : .studioRaised,
+            .background(active ? Color.studioAccent : .studioRaised,
                         in: RoundedRectangle(cornerRadius: 5))
             .contentShape(Rectangle())
             .brightness(configuration.isPressed ? -0.13 : 0)

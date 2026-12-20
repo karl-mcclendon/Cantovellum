@@ -91,12 +91,7 @@ struct Timeline: View {
             }
             .onEnded { drag in
                 if let cycle {
-                    w.edit("Set Cycle") {
-                        $0.loopStart = cycle.lowerBound
-                        $0.loopEnd = cycle.upperBound
-                        $0.loopEnabled = true
-                    }
-                    w.seek(to: cycle.lowerBound)
+                    w.setCycle(cycle)
                 } else {
                     w.seek(to: Int(drag.location.x / scale))
                 }

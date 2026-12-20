@@ -6,7 +6,7 @@ struct EditorBar: View {
     @EnvironmentObject private var w: Workspace
     let width: CGFloat
     private var compact: Bool { width < 1300 }
-    private var tiny: Bool { width < (compact ? 1090 : 1420) }
+    private var tiny: Bool { width < (compact ? 1250 : 1560) }
 
     var body: some View {
         HStack(spacing: tiny ? 4 : 6) {
@@ -80,23 +80,32 @@ private struct NotationControls: View {
     @EnvironmentObject private var w: Workspace
     let width: CGFloat
     let tiny: Bool
+    private var hints: Bool { width >= 1420 || (width >= 1100 && width < 1300) }
 
     var body: some View {
         HStack(spacing: tiny ? 4 : 6) {
             controls.fixedSize()
-            if w.panel == .score {
-                if w.correcting { corrections }
-            } else {
-                Picker("Length", selection: $w.duration) {
-                    ForEach(Workspace.gridLengths, id: \.0) { ticks, label in Text(label).tag(ticks) }
-                    if !Workspace.gridLengths.contains(where: { $0.0 == w.duration }) {
-                        Text(Workspace.durationName(w.duration)).tag(w.duration)
-                    }
-                }.frame(width: 146)
-            }
-            if !w.showsWriteToolbox { grid.fixedSize() }
-            if w.panel == .pianoRoll { StepControl(compact: width < 980).fixedSize() }
+            Divider().frame(height: 25)
+            Text(w.correcting ? "\(w.selectedNoteIDs.count) selected" : "Next note")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 60)
+                .help(w.correcting ? "Duration changes the selected notes." : "Duration applies to the next note.")
+            rhythm.fixedSize()
+            grid.fixedSize()
             Spacer(minLength: 1)
+            if w.correcting {
+                corrections
+            } else if w.panel == .score {
+                Button {
+                    w.writingInspector.toggle()
+                } label: {
+                    Label("Markings", systemImage: "sidebar.right")
+                        .foregroundStyle(w.showsWriteToolbox ? Color.studioAccent : .primary)
+                }
+                .disabled(w.selectedTrack == nil)
+                .help("Show or hide the writing inspector for accidentals, chords and markings")
+            }
             if !w.isPianoSketch {
                 Button { w.showComposition = true } label: {
                     Label("Expression", systemImage: "slider.horizontal.3")
@@ -114,31 +123,77 @@ private struct NotationControls: View {
             .help("Follow playhead  ⇧⌘F")
             zoom
         }
+        .labelStyle(EditorLabel(compact: tiny))
     }
 
     private var controls: some View {
         HStack(spacing: 1) {
             tool(.pointer, "cursorarrow", "Select", "V")
             tool(.pencil, "pencil", "Write", "N or P")
-            tool(.eraser, "eraser", "Erase", "E in Select")
+            tool(.pointer, "pianokeys", "Step", "⌘K", step: true)
+                .disabled(w.selectedTrack == nil)
         }
         .padding(2)
         .background(Color.black.opacity(0.17), in: RoundedRectangle(cornerRadius: 6))
     }
 
-    private func tool(_ tool: EditorTool, _ icon: String, _ title: String, _ key: String) -> some View {
-        let active = w.stepSource == .keyboard ? w.panel == .score && tool == .pencil : w.tool == tool
+    private func tool(_ tool: EditorTool, _ icon: String, _ title: String, _ key: String, step: Bool = false) -> some View {
+        let active = step ? w.stepSource == .keyboard : w.stepSource == .off && w.tool == tool
         return Button {
             _ = NSApp?.keyWindow?.makeFirstResponder(nil)
-            w.chooseTool(tool)
+            if step { w.toggleStep() } else { w.chooseTool(tool) }
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: icon)
+                if hints { Image(systemName: icon) }
                 Text(title)
+                if hints { shortcut(key == "N or P" ? "N" : key) }
             }
             .padding(.horizontal, tiny ? 4 : 7)
             .frame(minWidth: tiny ? 23 : 27, minHeight: 28)
             .contentShape(Rectangle())
+        }
+        .buttonStyle(Segment(active: active))
+        .accessibilityLabel(title)
+        .help(title + "  " + key)
+    }
+
+    private func shortcut(_ key: String) -> some View {
+        Text(key).font(.system(size: 10, weight: .medium, design: .rounded)).opacity(0.75)
+    }
+
+    private var rhythm: some View {
+        let power = w.paletteRhythm?.power
+        return HStack(spacing: 1) {
+            ForEach(Workspace.noteLengths.indices, id: \.self) { index in
+                Button {
+                    w.setLength(Workspace.noteLengths[index])
+                } label: {
+                    HStack(spacing: 1) {
+                        DurationIcon(power: index)
+                        if hints { shortcut(String(index + 1)) }
+                    }.frame(width: hints ? 33 : 25)
+                }
+                .buttonStyle(Segment(active: power == index))
+                .accessibilityLabel(Workspace.noteLabels[index] + " note")
+                .help(Workspace.noteLabels[index] + " note  \(index + 1)")
+            }
+            modifier("Dot", "7", active: w.isDotted, action: w.toggleDot)
+                .disabled(!w.canToggleDot)
+            modifier("Triplet", "8", active: w.isTriplet, action: w.toggleTriplet)
+                .disabled(!w.canToggleTriplet)
+            modifier("Rest", "0", active: false, action: w.writeRest)
+                .disabled(w.correcting || w.stepSuspended || w.selectedTrack == nil)
+        }
+        .padding(2)
+        .background(Color.black.opacity(0.17), in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    private func modifier(_ title: String, _ key: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Text(title)
+                if hints { shortcut(key) }
+            }.padding(.horizontal, tiny ? 5 : 7)
         }
         .buttonStyle(Segment(active: active))
         .accessibilityLabel(title)
@@ -158,7 +213,7 @@ private struct NotationControls: View {
 
     private var zoom: some View {
         HStack(spacing: 4) {
-            if width >= 1510 {
+            if width >= 1640 {
                 Image(systemName: "minus.magnifyingglass").foregroundStyle(.secondary)
                 Slider(value: $w.zoom, in: 0.5...2, step: 0.05).frame(width: 74)
                 Button("\(Int((w.zoom * 100).rounded()))%") { w.zoom = 1 }
@@ -178,19 +233,7 @@ private struct NotationControls: View {
         let first = notes.min { $0.start < $1.start }
         let last = notes.max { $0.start < $1.start }
         let slurred = first?.slurStart == true && last?.slurEnd == true
-        let duration = w.shownDuration.map(Workspace.durationName) ?? "Mixed"
-        return Menu("Edit Notes") {
-            Menu("Duration · \(duration)") {
-                ForEach(Workspace.noteLengths.indices, id: \.self) { i in
-                    Button(Workspace.noteLabels[i]) { w.setLength(Workspace.noteLengths[i]) }
-                }
-                Divider()
-                Toggle("Dotted", isOn: Binding(get: { w.isDotted }, set: { _ in w.toggleDot() }))
-                    .disabled(!w.canToggleDot)
-                Toggle("Triplet", isOn: Binding(get: { w.isTriplet }, set: { _ in w.toggleTriplet() }))
-                    .disabled(!w.canToggleTriplet)
-            }
-            Divider()
+        return Menu(tiny ? "Edit" : "Edit Notes") {
             Button("♭  Flat") { w.setAccidental(-1) }
             Button("♮  Natural") { w.setAccidental(0) }
             Button("♯  Sharp") { w.setAccidental(1) }
@@ -198,6 +241,11 @@ private struct NotationControls: View {
             Menu("Markings") {
                 MarkingMenuItems(sound: w.selectedTrack?.currentSound, selected: notes.commonMarks,
                                  normalTitle: "Clear Marks", choose: w.toggleWrittenMark)
+            }
+            if w.panel == .score {
+                Button(w.writingInspector ? "Hide Markings Inspector" : "Show Markings Inspector") {
+                    w.writingInspector.toggle()
+                }
             }
             Button(slurred ? "Remove Slur" : "Slur", action: w.toggleSlur)
                 .disabled(first?.start == last?.start)
@@ -209,11 +257,20 @@ private struct NotationControls: View {
         }
         .fixedSize()
         .accessibilityLabel("Edit selected notes")
-        .help("Change duration, accidentals, markings, slurs and ties on the selection.")
+        .help("Change accidentals, markings, slurs and ties on the selection.")
+    }
+}
+
+private struct EditorLabel: LabelStyle {
+    let compact: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        if compact { configuration.icon } else { Label(configuration).labelStyle(.titleAndIcon) }
     }
 }
 
 private struct Segment: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
     let active: Bool
 
     func makeBody(configuration: Configuration) -> some View {
@@ -223,6 +280,7 @@ private struct Segment: ButtonStyle {
             .background(active ? Color.studioAccent : Color.clear, in: RoundedRectangle(cornerRadius: 5))
             .contentShape(Rectangle())
             .brightness(configuration.isPressed ? -0.16 : 0)
+            .opacity(enabled ? 1 : 0.4)
             .accessibilityAddTraits(active ? [.isSelected] : [])
     }
 }

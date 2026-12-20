@@ -725,6 +725,17 @@ final class Workspace: ObservableObject {
         seek(to: returnPosition + delta * score.ticksPerBar)
     }
 
+    func seekToBarline(forward: Bool) {
+        let bar = max(1, score.ticksPerBar)
+        let tick = returnPosition
+        let index = forward ? tick / bar + 1 : max(0, tick - 1) / bar
+        let target = index * bar
+        if target >= score.lengthTicks, !score.loopEnabled, isPlaying || isLoading {
+            conductor.stop()
+        }
+        seek(to: target)
+    }
+
     var playbackScore: Score {
         var copy = score
         if playIntroOnce && canPlayIntro { copy.loopIntro = true }

@@ -189,7 +189,7 @@ private struct TransportBar: View {
     @EnvironmentObject private var w: Workspace
 
     private func barButton(forward: Bool) -> some View {
-        let hint = forward ? "Next bar  ." : "Previous bar  ,"
+        let hint = forward ? "Forward one bar at the same beat  ]" : "Back one bar at the same beat  ["
         return Button { playback.moveBar(forward ? 1 : -1) } label: {
             Text((forward ? "+1" : "−1") + (compact ? "" : " bar"))
                 .font(.system(size: 12, weight: .medium))
@@ -543,7 +543,7 @@ private struct StatusStrip: View {
                 Text("⌥← → Select note    ⇧ Extend    ↑ ↓ Transpose    ⌫ Delete    ⇧Space Hear selection")
             } else if editor.panel == .score {
                 Text("Select").foregroundStyle(Color.studioAccent)
-                Text("N Write    ⌘K Step    ⌘-click to insert one note    ,  . Move by bar    ⇧Space Hear bar")
+                Text("N Write    ⌘K Step    ⌘-click to insert one note    ,  . Jump to barline    ⇧Space Hear bar")
             } else {
                 Text("Space  Play / Pause      ↩  Stop      ⌘L  Cycle")
                 if editor.panel != .mixer { Text("V  Select      N  Write      E  Erase") }

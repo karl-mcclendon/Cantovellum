@@ -297,8 +297,10 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
         play.command("Play / Pause     Space", enabled: { hasTransport() && (canPresentSheet() || w.showComposition) }) { w.transport.togglePlayback() }
         play.command("Stop and Rewind", enabled: hasTransport) { w.transport.stop() }
             .label = { w.panel == .spotting ? "Stop and Rewind" : "Stop and Rewind     Return" }
-        play.command("Previous Bar     ,", enabled: hasTransport) { w.transport.moveBar(-1) }
-        play.command("Next Bar     .", enabled: hasTransport) { w.transport.moveBar(1) }
+        play.command("Previous Barline     , or <", enabled: hasTransport) { w.transport.seekToBarline(forward: false) }
+        play.command("Next Barline     . or >", enabled: hasTransport) { w.transport.seekToBarline(forward: true) }
+        play.command("Back One Bar     [", enabled: hasTransport) { w.transport.moveBar(-1) }
+        play.command("Forward One Bar     ]", enabled: hasTransport) { w.transport.moveBar(1) }
         play.command("Hear Selection     ⇧Space", enabled: hasEditor) { w.transport.hearPhrase() }
             .label = { w.transport.auditionTitle + "     ⇧Space" }
         play.addItem(.separator())
@@ -403,8 +405,10 @@ final class EditorWindow: NSWindow {
             else if let editor, !editor.stepChord.isEmpty { editor.stepChord = StepChord() }
             else if let editor { editor.exitTool() }
             else { super.sendEvent(event) }
-        case _ where key == "," || key == "[": playback.moveBar(-1)
-        case _ where key == "." || key == "]": playback.moveBar(1)
+        case _ where key == "," || key == "<": playback.seekToBarline(forward: false)
+        case _ where key == "." || key == ">": playback.seekToBarline(forward: true)
+        case _ where key == "[": playback.moveBar(-1)
+        case _ where key == "]": playback.moveBar(1)
         case 125...126 where document.panel == .spotting:
             document.navigateSpot(by: event.keyCode == 125 ? 1 : -1)
         default:

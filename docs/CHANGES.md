@@ -7,6 +7,9 @@ snap a note to a dotted length. Press **⇧Space** to hear the selection,
 the phrase you're entering or one bar, then return to where you started.
 Note previews use the same instrument sound as playback.
 
+Press `,` or `.` to jump to the previous or next barline. Use `[` or `]`
+to move one bar while staying on the same beat.
+
 Give a sketch directions for the whole score or for specific passages.
 Deleting a sketch leaves the notes you placed in the score intact.
 Both actions are available in the app, CLI and MCP server.

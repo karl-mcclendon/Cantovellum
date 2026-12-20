@@ -71,6 +71,47 @@ final class AuthoringTests: XCTestCase {
     }
 
     @MainActor
+    func testBarlineShortcutsWithAndWithoutShiftInSixEight() async throws {
+        let w = Workspace(score: Score(numerator: 6, denominator: 8, bars: 3, tracks: [Track()]))
+        let studio = Studio(w)
+        defer { w.conductor.stop(); studio.window.close() }
+        w.placeCaret(at: 240)
+        let keys: [(String, String, NSEvent.ModifierFlags)] = [(",", ".", []), ("<", ">", .shift)]
+        for (back, forward, modifiers) in keys {
+            w.seek(to: 2161)
+            for tick in [1440, 0, 0] {
+                try studio.key(back, 43, modifiers: modifiers)
+                XCTAssertEqual(w.playhead, tick, back)
+            }
+            w.seek(to: 2161)
+            for tick in [2880, 4320, 4320] {
+                try studio.key(forward, 47, modifiers: modifiers)
+                XCTAssertEqual(w.playhead, tick, forward)
+            }
+        }
+        XCTAssertEqual(w.entryTick, 240)
+        XCTAssertFalse(w.isDirty)
+    }
+
+    @MainActor
+    func testForwardToFinalBarlineDuringPlaybackStopsAtScoreEnd() async throws {
+        let player = Conductor(beforePreparing: { _ in }, output: { try await Task.sleep(for: .seconds(30)) })
+        let w = Workspace(score: Score(bars: 2, tracks: [Track()]), conductor: player)
+        let studio = Studio(w)
+        defer { player.reset(); studio.window.close() }
+        w.seek(to: 2400)
+        w.togglePlayback()
+        let deadline = ContinuousClock.now + .seconds(5)
+        while w.isLoading, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(w.isPlaying)
+        try studio.key(".", 47)
+        XCTAssertEqual(w.playhead, w.score.lengthTicks)
+        XCTAssertFalse(w.isPlaying || w.isLoading)
+    }
+
+    @MainActor
     func testStepSurvivesTransportAndCancelsUnfinishedChordsInSixEight() async throws {
         let player = Conductor(beforePreparing: { _ in }, output: {})
         let w = Workspace(score: Score(numerator: 6, denominator: 8, bars: 5, tracks: [Track()]), conductor: player)
@@ -83,12 +124,12 @@ final class AuthoringTests: XCTestCase {
         w.setStepSource(.keyboard)
         try studio.key("x", 7)
         try studio.key("a", 0)
-        try studio.key(",", 43)
+        try studio.key("[", 33)
         XCTAssertEqual(w.playhead, 2160)
         XCTAssertEqual(w.position(w.playhead), "2.4")
         XCTAssertEqual(w.entryTick, 240)
         try studio.key("a", 0, up: true)
-        try studio.key(".", 47)
+        try studio.key("]", 30)
         XCTAssertEqual(w.playhead, 3600)
         try studio.key("a", 0)
         try studio.key("\r", 36)

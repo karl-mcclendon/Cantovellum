@@ -293,7 +293,11 @@ Seeking, changing parts or losing focus cancels an unfinished chord.
 
 ## Listen while editing
 
-**Space** plays or pauses. **,** and **.** move one bar at the same beat.
+**Space** plays or pauses. Press `,` or `<` to jump to the start of the
+current bar and `.` or `>` to jump to its end. From a barline, each press
+moves one full bar in that direction. With Cycle off, jumping to the final
+barline stops playback. Use `[` and `]` to move one bar at the same beat.
+
 **Return** stops at the beginning. The next play includes the opening
 once before repeating a later cycle, without changing the saved cycle.
 
@@ -372,7 +376,8 @@ dry, wet and individual return outputs. See the
 | ⌘− / ⌘= / ⌘0 | Zoom out, zoom in or restore 100% |
 | Space / Return | Play or pause, or stop and rewind outside Spotting |
 | ⇧Space | Hear the selection, current entry or one bar, then return |
-| , / . or [ / ] | Move back or forward by one bar |
+| `,` / `.` or `<` / `>` | Jump to the previous or next barline |
+| `[` / `]` | Move back or forward one bar at the same beat |
 | ⌘L / ⇧⌘L / ⇧⌘F | Toggle cycle, cycle the phrase or follow playhead |
 | V / N or P | Select or Write |
 | E in Select | Erase. In Write, E enters a pitch. |

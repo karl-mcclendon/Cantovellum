@@ -65,6 +65,43 @@ final class StudioTests: XCTestCase {
     }
 
     @MainActor
+    func testSketchDirectionFitsTheMinimumWindow() async throws {
+        let intent = SketchIntent(scope: .global,
+            defaults: .init(prominence: .subtle, fidelity: .recognizable, recurrence: .occasional),
+            locations: [
+                .init(startBar: 1, endBar: 7, withhold: true),
+                .init(startBar: 8, endBar: 10, values: .init(fidelity: .faithful)),
+                .init(spotID: "door", values: .init(prominence: .dominant))
+            ])
+        let motif = Motif(id: "home", name: "Homecoming",
+            notes: [Note(pitch: 64, duration: 480), Note(pitch: 67, start: 480, duration: 480),
+                    Note(pitch: 71, start: 960, duration: 960)],
+            text: "The first two notes belong to Mara. Leave the last one unresolved.", length: 3840, intent: intent)
+        let spot = Spot(id: "door", name: "Door opens", tick: 8 * 1920)
+        let score = Score(tempo: 120, bars: 16, motifs: [motif], spots: [spot])
+        let w = Workspace(score: score)
+        w.openSketch(motif.id)
+        let studio = WritingToolboxTests.Studio(w)
+        defer { studio.window.close() }
+        let height = try XCTUnwrap(studio.find(StaffCanvas.self)).visibleRect.height
+        XCTAssertGreaterThan(height, 100)
+        try await studio.snapshot("SketchDirection-Sketchbook")
+        for (name, selection) in [("Defaults", nil), ("Spot", 2), ("Bars", 1), ("Withhold", 0), ("New", nil)] {
+            if name == "New" { w.edit("Clear direction") { $0.motifs[0].intent = nil } }
+            var draft = SketchDirectionDraft(w.score.motifs[0], in: w.score)
+            draft.selected = selection
+            let host = NSHostingView(rootView: SketchDirectionEditor(draft: draft).environmentObject(w))
+            host.appearance = NSAppearance(named: .darkAqua)
+            let size = host.fittingSize
+            XCTAssertLessThanOrEqual(size.width, 860)
+            XCTAssertLessThanOrEqual(size.height, 520)
+            studio.window.contentView = host
+            studio.window.setContentSize(size)
+            try await snapshotAfterResize(host, "SketchDirection-\(name)")
+        }
+    }
+
+    @MainActor
     func testAgentPreviewKeepsScoreAndTransportInPlace() async throws {
         let score = Score.demo()
         let workspace = Workspace(score: score)

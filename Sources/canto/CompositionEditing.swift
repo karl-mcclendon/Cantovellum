@@ -60,6 +60,10 @@ extension Editor {
         if let title = data["name"] as? String { score.motifs[index].name = title }
         if data["text"] != nil { score.motifs[index].text = data["text"] as? String ?? "" }
         if data["length"] != nil { score.motifs[index].length = data["length"] as? Int }
+        if let intent = data["intent"] {
+            score.motifs[index].intent = intent is NSNull ? nil :
+                try JSONDecoder().decode(SketchIntent.self, from: JSONSerialization.data(withJSONObject: intent))
+        }
         var result: JSON = ["id": id]
         if let input = data["notes"] as? [JSON] {
             let notes = try data.notes(in: score, relative: true)
@@ -83,7 +87,7 @@ extension Editor {
             spot = Spot(id: id, name: "", tick: 0)
         } else if let index {
             if name == "spot.remove" {
-                score.spots.remove(at: index)
+                score.removeSpot(id)
                 return ["id": id]
             }
             spot = score.spots[index]

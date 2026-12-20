@@ -145,10 +145,28 @@ final class Workspace: ObservableObject {
         alert.addButton(withTitle: "Discard Changes").hasDestructiveAction = true
         return alert.runModal() == .alertSecondButtonReturn
     }
+    var confirmSketchDeletion: (Motif) -> Bool = { sketch in
+        let alert = NSAlert()
+        alert.messageText = "Delete “\(sketch.sketchTitle)”?"
+        alert.informativeText = "This deletes the sketch and its links. Notes in the score and spotting directions stay in place."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Delete Sketch").hasDestructiveAction = true
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+    var confirmSpotDirectionsRemoval: (Spot, Int) -> Bool = { spot, count in
+        let alert = NSAlert()
+        alert.messageText = "Delete “\(spot.displayTitle)”?"
+        let affected = count == 1 ? "one sketch" : "\(count) sketches"
+        alert.informativeText = "This also removes directions at this spot for \(affected). The sketches and score notes stay in place."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Delete Spot").hasDestructiveAction = true
+        return alert.runModal() == .alertSecondButtonReturn
+    }
     let sounds: SoundStore
     let isPianoSketch: Bool
     var onEdited: ((Score, EditCursor) -> Void)?
     @Published var sketchID: String?
+    @Published var sketchDirection: SketchDirectionDraft?
     @Published var spotID: String?
     var pendingSpotFocus: String?
     @Published var spotRevealID = UUID()
@@ -186,7 +204,7 @@ final class Workspace: ObservableObject {
         didSet { if showComposition { properties = nil; setStepSource(.off) } }
     }
     var editingSound: Bool { soundEditor != nil || soundAssignment != nil }
-    var canPresentSheet: Bool { loadingProgress == nil && !showSettings && !showComposition && !editingSound }
+    var canPresentSheet: Bool { loadingProgress == nil && !showSettings && !showComposition && !editingSound && sketchDirection == nil }
     @Published var stepSource = StepSource.off
     @Published var stepOctave = 4
     @Published var stepChord = StepChord()
@@ -364,8 +382,9 @@ final class Workspace: ObservableObject {
     private func publish(_ result: Score) {
         stopPreview()
         if playbackIssue != nil { playbackIssue = nil }
+        let previousSketches = score.motifs
         score = result
-        reconcileSelection()
+        reconcileSelection(previousSketches: previousSketches)
         isDirty = result != baseline
         if entryTick > result.lengthTicks { entryTick = result.lengthTicks }
         if playhead > result.lengthTicks { seek(to: result.lengthTicks) }
@@ -406,12 +425,15 @@ final class Workspace: ObservableObject {
         if !isPlaying && !isLoading { conductor.preload(score, allowing: canPreload) }
     }
 
-    private func reconcileSelection() {
+    private func reconcileSelection(previousSketches: [Motif]) {
         if let spotID, !score.spots.contains(where: { $0.id == spotID }) {
             self.spotID = nil
             pendingSpotFocus = nil
         }
-        if let sketchID, !score.motifs.contains(where: { $0.id == sketchID }) { self.sketchID = nil }
+        if let sketchID, selectedSketch == nil {
+            let index = previousSketches.firstIndex { $0.id == sketchID } ?? 0
+            self.sketchID = score.motifs.isEmpty ? nil : score.motifs[min(index, score.motifs.count - 1)].id
+        }
         if let mixerAuxID, !score.auxes.contains(where: { $0.id == mixerAuxID }) {
             self.mixerAuxID = nil
         }

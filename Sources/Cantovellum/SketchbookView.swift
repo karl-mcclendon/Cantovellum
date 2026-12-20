@@ -53,17 +53,26 @@ private struct SketchDraft: View {
                     .focused($naming)
                     .onSubmit { naming = false }
                     .onChange(of: naming) { _, focused in if !focused { w.endTextEdit() } }
+                    Button("Direction…", systemImage: "slider.horizontal.3", action: w.editSketchDirection)
+                        .help("Tell the agent where and how to use this sketch")
                     Button("Duplicate", systemImage: "plus.square.on.square", action: w.duplicateSketch)
                         .accessibilityLabel("Duplicate sketch")
                     Button(w.referenceTitle, systemImage: "doc.on.doc", action: w.copyReference)
-                    Button("Remove sketch", systemImage: "trash", role: .destructive, action: w.requestSketchRemoval)
-                        .labelStyle(.iconOnly)
-                        .help("Remove sketch")
+                    Button("Delete…", systemImage: "trash", role: .destructive) {
+                        w.requestSketchDeletion(sketch.id)
+                    }
+                    .accessibilityLabel("Delete sketch")
+                    .help("Delete sketch")
                 }
                 .padding(.horizontal, 6)
-                ProseEditor("Sketch text", text: Binding(get: { sketch.text }, set: {
-                    w.setSketchText($0, in: sketch.id)
-                }), placeholder: "Describe the musical idea…")
+                VStack(alignment: .leading, spacing: 2) {
+                    ProseEditor("Sketch text", text: Binding(get: { sketch.text }, set: {
+                        w.setSketchText($0, in: sketch.id)
+                    }), placeholder: "Describe the musical idea…")
+                    if let intent = sketch.intent {
+                        SketchDirectionSummary(intent: intent)
+                    }
+                }
                 .frame(minHeight: 60, idealHeight: 60 + 22 * expansion, maxHeight: 60 + 46 * expansion)
             }
             .padding(.horizontal, 18)

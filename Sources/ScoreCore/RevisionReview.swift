@@ -15,11 +15,23 @@ public struct RevisionReview: Equatable, Sendable {
         return first.lowerBound..<last.upperBound
     }
 
+    package static func changedSketchIDs(previous: Score, current: Score) -> [String] {
+        var sketches = Self.changes(previous.motifs, current.motifs).compactMap { ($0.new ?? $0.old)?.id }
+        if previous.spots != current.spots || previous.tempo != current.tempo ||
+            previous.bars != current.bars || previous.numerator != current.numerator || previous.denominator != current.denominator {
+            let changed = Set(sketches)
+            for sketch in current.motifs where sketch.intent != nil && !changed.contains(sketch.id) {
+                if previous.sketchGuidance(for: sketch) != current.sketchGuidance(for: sketch) { sketches.append(sketch.id) }
+            }
+        }
+        return sketches
+    }
+
     public init(previous: Score, current: Score) {
         self.previous = previous
         self.current = current
         briefChanged = previous.brief != current.brief
-        changedSketchIDs = Self.changes(previous.motifs, current.motifs).compactMap { ($0.new ?? $0.old)?.id }
+        changedSketchIDs = Self.changedSketchIDs(previous: previous, current: current)
         var adjusted = previous
         adjusted.tempo = current.tempo
         adjusted.synchronizeSpotTimes()

@@ -143,15 +143,17 @@ public struct Motif: Identifiable, Codable, Equatable, Sendable {
     public var text: String
     public var length: Int?
     public var bassNoteIDs: [String]
+    public var intent: SketchIntent?
 
     public init(id: String = UUID().uuidString, name: String = "Motif", notes: [Note] = [],
-                text: String = "", length: Int? = nil, bassNoteIDs: [String] = []) {
+                text: String = "", length: Int? = nil, bassNoteIDs: [String] = [], intent: SketchIntent? = nil) {
         self.id = id
         self.name = name
         self.notes = notes
         self.text = text
         self.length = length
         self.bassNoteIDs = bassNoteIDs
+        self.intent = intent
     }
 
     public init(from decoder: Decoder) throws {
@@ -162,6 +164,7 @@ public struct Motif: Identifiable, Codable, Equatable, Sendable {
         text = try fields.decodeIfPresent(String.self, forKey: .text) ?? ""
         length = try fields.decodeIfPresent(Int.self, forKey: .length)
         bassNoteIDs = try fields.decodeIfPresent([String].self, forKey: .bassNoteIDs) ?? []
+        intent = try fields.decodeIfPresent(SketchIntent.self, forKey: .intent)
     }
 
     public var durationTicks: Int { length ?? lastNoteEnd }

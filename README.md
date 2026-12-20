@@ -101,7 +101,7 @@ you write a note.
 | Start from | In Cantovellum | Ask your agent |
 | --- | --- | --- |
 | A scene | Write the direction in **Brief** (⌘6). | “Sketch two openings on piano. In one, hold back the bass until the door opens.” |
-| A melody | Write a phrase in **Sketchbook** (⌘4). | “Keep my sketch intact. Give the last three notes to the cello and let the flute answer.” |
+| A melody | Write a phrase in **Sketchbook** (⌘4). Use [Direction…](docs/GUI.md#give-a-sketch-direction) to choose where and how it should appear. | “Keep my sketch intact. Give the last three notes to the cello and let the flute answer.” |
 | A cut | Press **⇧⌘M** during playback to add a spot. | “Make the final A land here. Start the swell two beats earlier.” |
 | A full draft | Open a [score](Examples/README.md) and save your changes. | “Where does the middle lose momentum? Let me hear the strongest cut in context.” |
 

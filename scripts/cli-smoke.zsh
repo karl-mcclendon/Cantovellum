@@ -34,6 +34,9 @@ expect_error 2 usage mcp --isolated-sounds --shared-sounds </dev/null
 expect_error 2 usage mcp --shared-sounds --shared-sounds </dev/null
 expect_error 2 usage mcp --isolated-sounds --isolated-sounds </dev/null
 "$binary" schema >catalog.json
+"$binary" sketch-delete --help | grep -- '--id ID' >/dev/null
+jq -e '.tools | any(.name == "canto_sketch_delete" and .annotations.destructiveHint
+    and .annotations.readOnlyHint == false and .inputSchema.required == ["file","id","revision"])' catalog.json >/dev/null
 "$binary" schema edit | jq '.tools[0].inputSchema.properties.operations.items.oneOf | INDEX(.properties.op.enum[0])' >strict.json
 jq 'keys' strict.json >operations.json
 "$binary" schema operations >summaries.json
@@ -446,6 +449,35 @@ jq -e --slurpfile before unsorted-sketch.canto '.motifs == $before[0].motifs and
 expect_error 3 conflict read return.canto --project-id "$project" --revision 2 --spot look
 expect_error 1 not_found read return.canto --motif mara --note-ids '["echo"]'
 expect_error 1 not_found edit return.canto --revision 3 --json '[{"op":"passage.set","id":"answer","noteIDs":["missing"]}]'
+cp return.canto delete-cli.canto
+cp return.canto delete-mcp.canto
+expect_error 2 invalid sketch-delete delete-cli.canto --id mara
+expect_error 2 usage sketch-delete delete-cli.canto --revision 3 --id --dry-run
+expect_error 3 conflict sketch-delete delete-cli.canto --id mara --revision 2
+expect_error 3 conflict sketch-delete delete-cli.canto --id mara --project-id different --revision 3
+expect_error 1 not_found sketch-delete delete-cli.canto --id missing --revision 3
+"$binary" sketch-delete delete-cli.canto --id mara --revision 3 --project-id "$project" --dry-run |
+    jq -e '.dryRun and .revision == 3 and .results[0].id == "mara"
+        and (.preview | .motifChanges.sample[0].action == "removed" and .spotChanges.count == 1
+            and .passageChanges.count == 1 and .trackChanges == 0)' >/dev/null
+cmp return.canto delete-cli.canto
+"$binary" sketch-delete delete-cli.canto --id mara --revision 3 --project-id "$project" --full |
+    jq -e '.revision == 4 and .score.motifs == [] and .results == [{"op":"motif.remove","id":"mara"}]' >/dev/null
+jq -e --slurpfile before return.canto '.tracks == $before[0].tracks and .brief == $before[0].brief
+    and .spots == ($before[0].spots | map(del(.motifID)))
+    and .passages == ($before[0].passages | map(del(.motifID)))' delete-cli.canto >/dev/null
+"$binary" mcp --root "$work" --isolated-sounds >delete.jsonl <<RPC
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"canto_sketch_delete","arguments":{"file":"../delete-mcp.canto","id":"mara","revision":3}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"canto_sketch_delete","arguments":{"file":"delete-mcp.canto","id":"mara","revision":3,"projectId":"$project","dryRun":true,"full":true}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"canto_sketch_delete","arguments":{"file":"delete-mcp.canto","id":"mara","revision":3,"projectId":"$project"}}}
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"canto_sketch_delete","arguments":{"file":"delete-mcp.canto","id":"mara","revision":3}}}
+RPC
+jq -se 'map(.result.structuredContent) | .[1].error.code == "invalid"
+    and (.[2] | .dryRun and .preview.motifs == [] and .revision == 3)
+    and (.[3] | .ok and .revision == 4 and .results[0].id == "mara")
+    and .[4].error.code == "conflict"' delete.jsonl >/dev/null
+cmp delete-cli.canto delete-mcp.canto
 "$binary" mcp --root "$work" --isolated-sounds >composition.jsonl <<RPC
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
 {"jsonrpc":"2.0","method":"notifications/initialized"}
@@ -644,6 +676,7 @@ expect_error 2 invalid edit proposal.canto --revision 2 --json '[
     {"op":"cc.curve","track":"ti","points":[{"tick":0,"value":0},{"tick":120,"value":5,"step":120}]}]'
 jq -e '.error.path == "operations[0].points[1].step"' err >/dev/null
 cmp proposal.canto before-curve
+/bin/zsh "$repo/scripts/sketch-intent-smoke.zsh" "$binary"
 /bin/zsh "$repo/scripts/sound-smoke.zsh" "$binary"
 /bin/zsh "$repo/scripts/score-review-smoke.zsh" "$binary"
 /bin/zsh "$repo/scripts/structure-review-smoke.zsh" "$binary"

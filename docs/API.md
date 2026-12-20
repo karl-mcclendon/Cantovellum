@@ -3,7 +3,7 @@
 `import ScoreCore` exposes the project model and local storage API. Use the
 [CLI and MCP guide](CLI.md) for JSON edit operations.
 
-## Project schemas 1–3
+## Project schemas 1–4
 
 A `.canto` file is UTF-8 JSON. Opening it leaves the file untouched.
 `ScoreStore.save` upgrades the file when its contents require a newer schema.
@@ -14,11 +14,16 @@ Subsequent saves retain that version even after removing the new fields.
 | 1 | Basic projects, including existing motifs with notes. |
 | 2 | Pinned sounds, playback articulations, explicit spellings, multiple marks, playing directions, slur endpoints or ties on score or sketch notes. |
 | 3 | A brief, spots, passage links, or a sketch with text, explicit length, bass staff assignments or no notes. |
+| 4 | A sketch with [directions for the agent](#sketch-directions). |
 
 Schemas 1 and 2 load with an empty brief, spots and passages when those
 fields are absent. Existing motif notes and IDs survive the upgrade.
-Placing a motif now records a passage, so saving the placement requires
-schema 3. Earlier readers reject newer schemas. Older schema 2 readers may drop
+Placing a motif records a passage, so saving the placement requires at
+least schema 3. Sketches in older scores load with `intent` unset.
+Saving a sketch direction upgrades the score to schema 4. Clearing it
+later keeps schema 4.
+
+Earlier readers reject newer schemas. Older schema 2 readers may drop
 playback articulations and custom lists on save. Readers predating aux
 channels can discard the extra sends, return settings and embedded impulses.
 
@@ -59,7 +64,7 @@ Control(tick: Int = 0, number: Int = 11, value: Int = 100)
 Marker(tick: Int = 0, name: String = "Marker")
 Motif(id: String = UUID().uuidString, name: String = "Motif",
       notes: [Note] = [], text: String = "", length: Int? = nil,
-      bassNoteIDs: [String] = [])
+      bassNoteIDs: [String] = [], intent: SketchIntent? = nil)
 Spot(id: String = UUID().uuidString, name: String, text: String = "",
      tick: Int, endTick: Int? = nil, seconds: Double? = nil,
      endSeconds: Double? = nil, motifID: String? = nil)
@@ -274,6 +279,39 @@ length must cover all notes and be between one tick and 10,000 bars in the
 current meter. Without it, the duration ends at the last note release or
 is zero for an empty sketch.
 
+### Sketch directions
+
+`Motif.intent` guides an agent arranging the sketch. Changing it leaves
+the original sketch notes, existing placements and playback unchanged.
+`nil` means the sketch has no direction.
+
+Set `scope` to `global` for the whole score or `local` for listed locations
+only. An empty local list leaves the sketch unassigned.
+
+Both `defaults` and each location’s `values` accept any combination
+of these optional fields.
+
+| Field | Choices |
+| --- | --- |
+| `prominence` | `subtle`, `supporting`, `featured`, `dominant` |
+| `fidelity` | `inspiration`, `recognizable`, `faithful` |
+| `recurrence` | `once`, `occasional`, `recurring`, `continuous` |
+
+Each entry in `locations` identifies a spot by `spotID` or a range of
+score bars by `startBar` and `endBar`. Bar numbers start at 1 and include
+both ends. Ranges cannot overlap. Each spot ID may appear once.
+Resolve each field independently, using the spot, then the matching
+bars, then the defaults.
+
+Set `withhold` to `true` and omit custom values to keep the sketch out
+of a location. Withholding takes priority wherever locations overlap.
+Overlapping spots can specify different fields. If they disagree on a
+field, the agent should ask for clarification. A spot without an end
+marks an entrance and cannot specify or inherit `continuous`. A setting
+of `once` applies across the scope where it was set, even if another
+setting changes midway through.
+See the [Mara example](CLI.md#set-sketch-directions) for the JSON edit.
+
 ### Spot timing
 
 - For musical time, use `tick` and optionally `endTick` within
@@ -286,6 +324,9 @@ An end must follow its start. Omit the end to mark a point. Call
 `spot.start(in: score)` and `spot.end(in: score)` for current tick positions.
 `score.seconds(at:)` and `score.tick(at:)` convert between units, rounding
 to the nearest tick. Loading and saving refresh cached ticks.
+
+Use `score.removeSpot(_:)` to remove a spot and its references from
+sketch directions and passages. Placed notes remain intact.
 
 ### Passage links
 

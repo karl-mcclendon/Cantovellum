@@ -40,6 +40,8 @@ enum MCP {
                     "serverInfo": ["name": "cantovellum", "version": "0.1.1"],
                     "instructions": "Compose with the musician on the same editable Cantovellum score. " +
                         "Use the brief, piano sketches and timed directions for musical context. " +
+                        "Read motif intent and guidance or sketchGuidance for focused bars, spots and passages. " +
+                        Canto.sketchGuidanceHelp + " " +
                         "Use canto_active for the open project in this directory. Check ready before reusing reference (file, projectId, revision). " +
                         "Use canto_list for other files and canto_overview for a project index. " +
                         "Pass Copy Reference JSON to canto_read, or select track and bars, motif (piano sketch), spot (timed direction) or passage (linked notes). " +

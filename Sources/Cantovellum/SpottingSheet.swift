@@ -321,7 +321,7 @@ private struct SpotRow: View {
                 w.moveSpot(spot.id, to: w.spotPosition.tick)
             }
             Button(w.referenceTitle, systemImage: "doc.on.doc", action: w.copyReference)
-            Button("Delete Spot", systemImage: "trash", role: .destructive) { select(); w.removeSpot(spot.id) }
+            Button("Delete Spot", systemImage: "trash", role: .destructive) { select(); w.requestSpotDeletion(spot.id) }
                 .labelStyle(.iconOnly)
                 .help("Delete spot")
         }

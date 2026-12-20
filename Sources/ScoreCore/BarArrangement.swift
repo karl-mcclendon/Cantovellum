@@ -112,7 +112,7 @@ private struct ArrangementBuilder {
 
     mutating func charge(_ count: Int) throws {
         guard count <= remaining else {
-            throw ScoreError.invalid("The arrangement exceeds one million events and passage references.")
+            throw ScoreError.invalid("The arrangement exceeds one million events, passage references and sketch locations.")
         }
         remaining -= count
     }
@@ -132,8 +132,20 @@ private struct ArrangementBuilder {
             for control in track.controls { try charge(index.occurrences(control.tick).count) }
         }
         for marker in source.markers { try charge(index.occurrences(marker.tick).count) }
+        var spotCounts: [String: Int] = [:]
         for spot in source.spots {
-            try charge(spot.seconds == nil ? index.occurrences(spot.tick, until: spot.endTick).count : 1)
+            let count = spot.seconds == nil ? index.occurrences(spot.tick, until: spot.endTick).count : 1
+            try charge(count)
+            spotCounts[spot.id] = count
+        }
+        for motif in source.motifs {
+            for location in motif.intent?.locations ?? [] {
+                if let id = location.spotID {
+                    try charge(spotCounts[id] ?? 0)
+                } else if let span = location.tickRange(in: source) {
+                    try charge(index.occurrences(span.lowerBound, until: span.upperBound).count)
+                }
+            }
         }
         for passage in source.passages {
             for id in passage.noteIDs { try charge(linkedCounts[id] ?? 0) }
@@ -165,6 +177,10 @@ private struct ArrangementBuilder {
             }
         }.sorted { $0.tick < $1.tick }
         result.spots = projectSpots(source)
+        for i in source.motifs.indices {
+            guard let locations = source.motifs[i].intent?.locations, !locations.isEmpty else { continue }
+            result.motifs[i].intent?.locations = projectLocations(locations, in: source)
+        }
         result.passages = projectPassages(source)
         result.synchronizeSpotTimes()
         try result.validate()
@@ -309,6 +325,28 @@ private struct ArrangementBuilder {
                 copy.endTick = spot.endTick.map { run.map(min($0, run.source.upperBound)) }
                 spots[spot.id, default: []].append((position, copy.id))
                 output.append(copy)
+            }
+        }
+        return output
+    }
+
+    func projectLocations(_ locations: [SketchIntent.Location], in source: Score) -> [SketchIntent.Location] {
+        var output: [SketchIntent.Location] = []
+        let width = source.ticksPerBar
+        for var location in locations {
+            if let id = location.spotID {
+                for copy in spots[id] ?? [] {
+                    location.spotID = copy.id
+                    output.append(location)
+                }
+            } else if let span = location.tickRange(in: source) {
+                for position in index.occurrences(span.lowerBound, until: span.upperBound) {
+                    let run = index.runs[position]
+                    let retained = span.clamped(to: run.source)
+                    location.startBar = run.map(retained.lowerBound) / width + 1
+                    location.endBar = run.map(retained.upperBound) / width
+                    output.append(location)
+                }
             }
         }
         return output

@@ -36,7 +36,7 @@ indirect enum Field {
     case bool
     case nullable(Field)
     case namedNumber(String, Int, Int)
-    case object(Fields, Fields, oneOf: [String] = [])
+    case object(Fields, Fields, oneOf: [String] = [], together: [String] = [])
     case array(Field, Int, max: Int? = nil)
     case marks
     case operations
@@ -57,11 +57,16 @@ indirect enum Field {
         case .nullable(let field): return ["anyOf": [field.schema, ["type": "null"]]]
         case .namedNumber(let description, let min, let max):
             return ["anyOf": [Field.text(description).schema, Field.integer(min, max).schema]]
-        case .object(let required, let optional, let choices):
+        case .object(let required, let optional, let choices, let together):
             let fields = required.merging(optional) { old, _ in old }
             var value: JSON = ["type": "object", "properties": fields.mapValues { $0.schema(discovery: discovery) },
                                "required": required.keys.sorted(), "additionalProperties": false]
             if !choices.isEmpty { value["oneOf"] = choices.map { ["required": [$0]] } }
+            if !together.isEmpty {
+                value["dependentRequired"] = Dictionary(uniqueKeysWithValues: together.map { key in
+                    (key, together.filter { $0 != key })
+                })
+            }
             return value
         case .array(let item, let minimum, let maximum):
             var value: JSON = ["type": "array", "items": item.schema(discovery: discovery), "minItems": minimum]
@@ -119,7 +124,7 @@ indirect enum Field {
             if !(value is NSNull) { try field.check(value, path) }
         case .namedNumber(let description, let min, let max):
             try (value is String ? Field.text(description) : .integer(min, max)).check(value, path)
-        case .object(let required, let optional, let choices):
+        case .object(let required, let optional, let choices, let together):
             guard let object = value as? JSON else { throw Failure("\(path) requires an object") }
             for key in required.keys.sorted() where object[key] == nil {
                 throw Failure("Missing \(path).\(key)", details: ["path": "\(path).\(key)"])
@@ -135,6 +140,9 @@ indirect enum Field {
             if !choices.isEmpty, choices.filter({ object[$0] != nil }).count != 1 {
                 throw Failure("\(path) requires exactly one of \(choices.joined(separator: ", ")).",
                               details: ["oneOf": choices])
+            }
+            if together.contains(where: { object[$0] != nil }), let missing = together.first(where: { object[$0] == nil }) {
+                throw Failure("Missing \(path).\(missing)", details: ["path": "\(path).\(missing)"])
             }
         case .array(let item, let minimum, let maximum):
             guard let items = value as? [Any], items.count >= minimum else {
@@ -226,8 +234,9 @@ struct Command {
             }
         }
         if offersAudio && !supportsAudio { schema["required"] = (Array(required.keys) + ["output"]).sorted() }
+        let destructive = name == "edit" || name == "sketch-delete" || name.hasPrefix("sound-")
         return ["name": toolName, "description": summary, "inputSchema": schema,
-                "annotations": ["readOnlyHint": readOnly, "destructiveHint": name == "edit" || name.hasPrefix("sound-"),
+                "annotations": ["readOnlyHint": readOnly, "destructiveHint": destructive,
                                 "openWorldHint": false]]
     }
 }
@@ -240,6 +249,8 @@ enum Canto {
     static let sound = Field.text("Saved sound ID or unique name, builtin for GM, builtin-drums for the drum kit (117), default for program default")
     static let commands: [Command] = {
         let identity: Fields = ["projectId": .text("Expected project ID"), "revision": revision]
+        let editOptions: Fields = ["projectId": .text("Previously read project ID, recommended for shared projects"),
+                                   "dryRun": .bool, "full": .bool]
         let selection: Fields = identity.merging([
             "track": .text("Track ID"), "bars": .text("One-based inclusive range, e.g. 2-5")
         ]) { old, _ in old }
@@ -286,9 +297,10 @@ enum Canto {
                 "meter": .text("Time signature such as 6/8. Numerator 1-32 and denominator a power of two from 1 to 64.")
             ], readOnly: false),
             Command("demo", "Create the example orchestration.", ["file"], readOnly: false),
-            Command("overview", "Start here. Get a small project index with timing, brief excerpt, track and sketch counts, spots and passages. Reuse reference in read, edit, analyze, validate, render or export.",
+            Command("overview", "Start here. Get a project index with timing, brief excerpt, tracks, sketches with intent and guidance, spots and passages. Reuse reference in read, edit, analyze, validate, render or export.",
                     ["file"], options: identity),
             Command("read", "Read the revision, score.brief, motifs (piano sketches), spots (directions), passages (actual uses) and tracks. " +
+                    "Check motif intent and guidance, or sketchGuidance for a spot, passage or bar range. " + sketchGuidanceHelp + " " +
                     "Pass the JSON from Copy Reference directly. ProjectId and revision guard against replacement and stale context. " +
                     "Focus on one spot, motif or passage by ID. Sketch notes are in onset order. Bar filters keep overlapping notes in absolute ticks, related spots and the latest prior CCs in openingControls. " +
                     "Set compact to omit impulse samples and Audio Unit state. Set exact for only the requested notes, bars, sketch, spot or passage with pitch names and positions.",
@@ -330,14 +342,17 @@ enum Canto {
                         "order": .choice(["ab", "ba"]), "unmatched": .bool
                     ]) { old, _ in old }, oneOf: ["operations", "arrangement"], readOnly: false),
             Command("edit", "Apply an ordered transaction at the read revision. Pass projectId from read to detect replacement. " +
+                    sketchGuidanceHelp + " Use motif.set to replace intent or clear it with null. " +
                     "Use dryRun to preview each sketch or section on the open file without saving. When adding independent sketches, save each as it is ready. " +
                     "Inspect warnings for patch range issues. Set full for a complete proposed preview or saved score. " +
                     "Use notes.set to change a selection, motif.capture to save it as a sketch, and motif.place to insert a variation. " +
                     "Use the first note of a tie and a shared technique for simultaneous attacks. Check warnings after a sound change. " +
                     "480 ticks per quarter. Positions accept ticks or bar:beat:tick with one-based bars and beats." + deliveryHelp,
-                    ["file"], required: ["revision": .integer(1, Int.max - 1), "operations": .operations],
-                    options: ["projectId": .text("Previously read project ID, recommended for shared projects"),
-                              "dryRun": .bool, "full": .bool], readOnly: false),
+                    ["file"], required: ["revision": revision, "operations": .operations], options: editOptions, readOnly: false),
+            Command("sketch-delete", "Delete a sketch and its links by ID. Notes in the score and spotting directions stay in place. " +
+                    "A dry run previews the deletion without saving." + deliveryHelp,
+                    ["file"], required: ["revision": revision, "id": .text("Sketch ID from motifs in canto_overview")],
+                    options: editOptions, readOnly: false),
             Command("instruments", "List General MIDI names, zero-based programs, families and clefs."),
             Command("plugins", "List registered Audio Unit instruments and effects without loading them."),
             Command("sounds", "List saved sounds and defaults. Filter by program, e.g. Flute, to include built-in playback. " +
@@ -487,10 +502,22 @@ enum Canto {
         register("marker.remove", ["tick": position])
         let prose = Field.nullable(.text("Free-form musical intent. Null clears it."))
         let length = Field.nullable(duration)
+        let values = Field.object([:], [
+            "prominence": .choice(SketchIntent.Prominence.allCases.map(\.rawValue)),
+            "fidelity": .choice(SketchIntent.Fidelity.allCases.map(\.rawValue)),
+            "recurrence": .choice(SketchIntent.Recurrence.allCases.map(\.rawValue))
+        ])
+        let bar = Field.integer(1, 10000)
+        let location = Field.object([:], [
+            "spotID": .text("Score spot ID"), "startBar": bar, "endBar": bar,
+            "withhold": .bool, "values": values
+        ], oneOf: ["spotID", "startBar"], together: ["startBar", "endBar"])
+        let intent = Field.nullable(.object(["scope": .choice(SketchIntent.Scope.allCases.map(\.rawValue))],
+                                            ["defaults": values, "locations": .array(location, 0)]))
         registerSelection("motif.capture", ["id": id, "name": .text(), "text": prose])
         register("motif.duplicate", ["source": id], copy)
-        register("motif.define", ["name": .text()], ["id": id, "text": prose, "notes": motifNotes, "length": length])
-        register("motif.set", ["id": id], ["name": .text(), "text": prose, "length": length])
+        register("motif.define", ["name": .text()], ["id": id, "text": prose, "notes": motifNotes, "length": length, "intent": intent])
+        register("motif.set", ["id": id], ["name": .text(), "text": prose, "length": length, "intent": intent])
         register("motif.note.add", note.merging(["motif": id]) { old, _ in old }, sketchNote)
         register("motif.note.set", ["motif": id, "id": id], note.merging(sketchMarkings) { old, _ in old })
         register("motif.note.remove", ["motif": id, "id": id])

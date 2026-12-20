@@ -13,7 +13,7 @@ extension Workspace {
         } else {
             changed = (try? ScoreStore.load(fileURL)).map(matchesBaseline) != true
         }
-        let busy = closePluginEditors != nil
+        let busy = closePluginEditors != nil || sketchDirection != nil
         switch request {
         case .active:
             let selection = isDirty || changed || busy ? nil : referenceData()?.1

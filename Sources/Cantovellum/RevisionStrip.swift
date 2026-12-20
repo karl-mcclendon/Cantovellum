@@ -215,7 +215,8 @@ struct RevisionStrip: View {
                     let before = review.previous.motifs.first { $0.id == id }
                     let after = review.current.motifs.first { $0.id == id }
                     change((after ?? before)?.sketchTitle ?? "Sketch", icon: "music.note",
-                           before: before?.text, after: after?.text) {
+                           before: before.map { sketchDescription($0, in: review.previous) },
+                           after: after.map { sketchDescription($0, in: review.current) }) {
                         if review.hasPianoChange(id) { select(.piano(id)) }
                         w.openSketch(id)
                     }
@@ -244,6 +245,10 @@ struct RevisionStrip: View {
             .textSelection(.enabled)
         }
         .frame(width: 395, height: 265)
+    }
+
+    private func sketchDescription(_ sketch: Motif, in score: Score) -> String {
+        ([sketch.text] + score.sketchGuidance(for: sketch)).filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
     private func spotDescription(_ spot: Spot, in score: Score) -> String {

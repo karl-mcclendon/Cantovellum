@@ -81,7 +81,7 @@ extension Canto {
             return ["skill": """
                 Listen blind, end to end. Trace the emotional arc, tension and release.
                 Mark form, thematic development, pacing, transitions and payoff by ear.
-                Check against structure, then the brief.
+                Check against structure, then the brief and sketch directions.
                 A/B a structural alternative in context.
                 Lead with a musical judgment and timestamps. Technical checks last.
                 """]
@@ -156,7 +156,13 @@ extension Canto {
         defer { live.finish() }
         func proposedEdit() throws -> (editor: Editor, results: [JSON]) {
             guard expectedRevision != nil else { throw Failure("Supply revision when previewing operations.") }
-            let operations: [JSON] = try arguments.required("operations")
+            let operations: [JSON]
+            if name == "sketch-delete" {
+                let id: String = try arguments.required("id")
+                operations = [["op": "motif.remove", "id": id]]
+            } else {
+                operations = try arguments.required("operations")
+            }
             live.begin()
             var editor = Editor(score, libraryURL: libraryURL) { file in
                 try ImpulseLoader.load(path("impulse", value: file))
@@ -230,7 +236,8 @@ extension Canto {
             if name == "read" {
                 let exact = arguments["exact"] as? Bool == true
                 let compact = exact || arguments["compact"] as? Bool == true
-                result = ["score": try document(selection.score, compact: compact, exact: exact)]
+                result = ["score": try document(selection.score, compact: compact, exact: exact, context: candidate)]
+                result["sketchGuidance"] = selection.focusedSketchGuidance(in: candidate, arguments: filters)
                 if exact { result["exact"] = true }
                 if filters["bars"] != nil, !exact || filters["noteIDs"] == nil {
                     result["openingControls"] = selection.openingControls(from: score)
@@ -275,7 +282,7 @@ extension Canto {
             result["start"] = selection.ticks.lowerBound
             result["end"] = selection.ticks.upperBound
             return result
-        case "edit", "sound-save":
+        case "edit", "sketch-delete", "sound-save":
             let revision: Int = try arguments.required("revision")
             if name == "sound-save" {
                 return try saveSound(arguments, score: score, url: libraryURL)

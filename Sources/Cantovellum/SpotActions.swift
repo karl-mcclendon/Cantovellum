@@ -2,13 +2,6 @@ import AppKit
 import ScoreCore
 
 extension Spot {
-    var displayTitle: String {
-        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !title.isEmpty { return title }
-        let first = text.prefix(120).trimmingCharacters(in: .whitespacesAndNewlines).prefix { !$0.isNewline }
-        return first.isEmpty ? "Untitled spot" : String(first)
-    }
-
     func elapsed(in score: Score) -> Double {
         seconds ?? score.seconds(at: tick)
     }
@@ -150,11 +143,27 @@ extension Workspace {
         else { spotRevealID = UUID() }
     }
 
+    func requestSpotDeletion(_ id: String) {
+        guard let spot = score.spots.first(where: { $0.id == id }) else { return }
+        let count = score.motifs.filter { sketch in
+            sketch.intent?.locations.contains { $0.spotID == id } == true
+        }.count
+        if count > 0 {
+            let before = score
+            guard confirmSpotDirectionsRemoval(spot, count) else { return }
+            guard score == before else {
+                showNotice("The score changed. Review the spot before deleting.")
+                return
+            }
+        }
+        removeSpot(id)
+    }
+
     func removeSpot(_ id: String) {
         let spots = orderedSpots
         guard let index = spots.firstIndex(where: { $0.id == id }) else { return }
         let selected = selectedSpot?.id == id
-        edit("Delete Spot") { $0.spots.removeAll { $0.id == id } }
+        edit("Delete Spot") { $0.removeSpot(id) }
         if selected {
             spotID = spots.dropFirst(index + 1).first?.id ?? spots.prefix(index).last?.id
             spotRevealID = UUID()

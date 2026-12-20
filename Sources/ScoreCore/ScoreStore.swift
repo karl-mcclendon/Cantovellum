@@ -55,9 +55,11 @@ public enum ScoreStore {
 
         var committed = score
         committed.synchronizeSpotTimes()
-        if !score.brief.isEmpty || !score.spots.isEmpty || !score.passages.isEmpty ||
+        if (existing?.id == score.id && existing?.schemaVersion == 4) || score.motifs.contains(where: { $0.intent != nil }) {
+            committed.schemaVersion = 4
+        } else if !score.brief.isEmpty || !score.spots.isEmpty || !score.passages.isEmpty ||
             score.motifs.contains(where: { $0.notes.isEmpty || !$0.text.isEmpty || $0.length != nil || !$0.bassNoteIDs.isEmpty }) {
-            committed.schemaVersion = 3
+            committed.schemaVersion = max(score.schemaVersion, 3)
         } else if score.tracks.contains(where: { $0.pin != nil || $0.notes.contains(where: \.requiresSchemaTwo) }) ||
             score.motifs.contains(where: { $0.notes.contains(where: \.requiresSchemaTwo) }) {
             committed.schemaVersion = max(score.schemaVersion, 2)

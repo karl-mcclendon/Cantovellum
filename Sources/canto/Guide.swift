@@ -2,8 +2,18 @@ import Foundation
 import ScoreCore
 
 extension Canto {
-    private static let reviewExamples: [String: JSON] = [
+    static let sketchGuidanceHelp = "Follow the composer's sketch guidance when orchestrating. " +
+        "Preserve existing notes unless asked to change them. Sketch directions do not change playback."
+
+    private static let intentHelp = "Omit intent to keep it, supply the entire object to replace it, or null to clear it. " +
+        "Global applies across the score. Local applies only at listed locations. Ask before placing an unassigned local sketch. " +
+        "Use a spotID or inclusive startBar and endBar. Bar ranges cannot overlap. " +
+        "A spot inherits missing fields from its bars, then defaults. Continuous use needs a span. " +
+        "Set withhold to true and omit values to leave the sketch out there. " + sketchGuidanceHelp
+
+    private static let commandExamples: [String: JSON] = [
         "skill": [:],
+        "sketch-delete": ["file": "cue.canto", "id": "rise", "revision": 2, "dryRun": true],
         "structure": ["file": "cue.canto", "bars": "1-4", "sections": [["bars": "1-2", "name": "A"], ["bars": "3-4"]]],
         "harmony": ["file": "cue.canto", "at": "2:3"],
         "diagnose": ["file": "cue.canto", "bars": "1-4", "limit": 12],
@@ -114,17 +124,20 @@ extension Canto {
         "marker.remove": ("Remove all markers at a tick.", ["tick": "3:1:0"]),
         "motif.define": ("Create a named piano sketch. Text alone is enough. For an existing ID, notes replaces all sketch notes when supplied. " +
                          "Starts are relative to the sketch. Length includes rests. New notes below C4 default to bass, others to treble. " +
-                         "Use staff for crossovers. Editing a sketch preserves previous placements.",
+                         "Use staff for crossovers. Editing a sketch preserves previous placements. " + intentHelp,
                          ["id": "rise", "name": "Rise", "text": "Land on E when she looks up.", "notes": [
                             ["id": "pickup", "pitch": "D4", "start": 0, "duration": 240],
                             ["id": "arrival", "pitch": "E4", "start": 240]]]),
         "motif.capture": ("Save a track selection as a piano sketch and link its original notes as a passage. Choose noteIDs, passage or bars (attacks only). " +
                           "The first attack becomes tick 0. Notes below C4 use bass staff. Patch overrides stay on the original notes.",
                           ["track": "vln", "bars": "1-2", "id": "theme", "name": "Opening theme"]),
-        "motif.duplicate": ("Copy a sketch with fresh note IDs. Keep its text, staff assignments and length. Existing links stay with the original.",
+        "motif.duplicate": ("Copy a sketch with fresh note IDs. Keep its intent, text, staff assignments and length. Existing spot and passage links stay with the original.",
                             ["source": "theme", "id": "answer", "name": "Answer"]),
-        "motif.set": ("Patch sketch name, text or length by ID. Null clears text or resets length to the last note end.",
-                      ["id": "rise", "text": "Leave room after E.", "length": 1920]),
+        "motif.set": ("Patch sketch name, text, length or intent by ID. Null clears text or resets length to the last note end. " + intentHelp,
+                      ["id": "rise", "intent": [
+                          "scope": "global", "defaults": ["prominence": "supporting", "recurrence": "occasional"],
+                          "locations": [["spotID": "look", "values": ["prominence": "dominant", "fidelity": "faithful"]]]
+                      ] as JSON]),
         "motif.note.add": ("Add a piano note relative to the sketch. Staff defaults to bass below C4 and treble otherwise.",
                            ["motif": "rise", "id": "pedal", "pitch": "D3", "staff": "bass", "start": 240]),
         "motif.note.set": ("Patch one sketch note by ID. Preserve the existing staff unless staff is supplied.",
@@ -148,7 +161,7 @@ extension Canto {
         "spot.set": ("Patch a spot by ID. Set tick or seconds to change the anchor. Null clears name, text, motif, or the matching range end. " +
                      "Moving a spot leaves linked music in place.",
                      ["id": "look", "endSeconds": 51, "text": "Ease back under the dialogue."]),
-        "spot.remove": ("Delete a spot and unlink its passages. Preserve sketches and score notes.", ["id": "look"]),
+        "spot.remove": ("Delete a spot, its local sketch directions and its passage links. Preserve sketches and score notes.", ["id": "look"]),
         "passage.add": ("Link existing notes on one track to a motif, a spot or both. Use this for variations or music written by hand.",
                         ["id": "answer", "track": "vln", "noteIDs": ["n1"], "motif": "rise", "spot": "look"]),
         "passage.set": ("Patch the track, noteIDs or links by passage ID. Null removes one link. Keep at least one motif or spot.",
@@ -184,7 +197,7 @@ extension Canto {
             result["tools"] = selected.map { $0.tool(discovery: focus == nil) }
             if selected.count == 1 {
                 let command = selected[0]
-                result["example"] = reviewExamples[command.name]
+                result["example"] = commandExamples[command.name]
                 if command.options["arrangement"] != nil {
                     var example: JSON = ["file": "cue.canto", "revision": 2, "arrangement": ["1-2", "4", "3"]]
                     if command.allowsPluginTrust { example["builtin"] = true }

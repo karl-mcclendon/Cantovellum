@@ -108,23 +108,20 @@ extension Workspace {
         addSketch(capture.sketch, action: "Save Selection as Sketch", source: capture.passage)
     }
 
-    func requestSketchRemoval() {
-        guard let sketch = selectedSketch else { return }
-        let alert = NSAlert()
-        alert.messageText = "Remove “\(sketch.sketchTitle)”?"
-        alert.informativeText = "This removes the sketch and its links. The score and spotting notes stay intact."
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Remove Sketch").hasDestructiveAction = true
-        if alert.runModal() == .alertSecondButtonReturn { removeSketch(sketch.id) }
+    func requestSketchDeletion(_ id: String) {
+        guard let sketch = score.motifs.first(where: { $0.id == id }) else { return }
+        let project = score.id
+        guard confirmSketchDeletion(sketch) else { return }
+        guard score.id == project, score.motifs.contains(sketch) else {
+            showNotice("The sketch changed. Review it before deleting.")
+            return
+        }
+        removeSketch(id)
     }
 
     func removeSketch(_ id: String) {
         guard let index = score.motifs.firstIndex(where: { $0.id == id }) else { return }
-        let selected = sketchID == id
-        edit("Remove Sketch") { $0.motifs.remove(at: index) }
-        if selected && !score.motifs.isEmpty {
-            openSketch(score.motifs[min(index, score.motifs.count - 1)].id)
-        }
+        edit("Delete Sketch") { $0.motifs.remove(at: index) }
     }
 
     func setSketchBars(_ bars: Int) {
@@ -150,7 +147,8 @@ extension Workspace {
     var sketchTarget: Spot? {
         if let spotID, let chosen = score.spots.first(where: { $0.id == spotID }) { return chosen }
         let spots = orderedSpots
-        return spots.first { $0.motifID == sketchID } ?? spots.first
+        let targets = Set(selectedSketch?.intent?.locations.filter { !$0.withhold }.compactMap(\.spotID) ?? [])
+        return spots.first { $0.motifID == sketchID } ?? spots.first { targets.contains($0.id) } ?? spots.first
     }
 
     func sketchInsertionTick(spotID: String?) -> Int? {

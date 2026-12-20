@@ -47,6 +47,10 @@ extension Workspace {
     }
 
     func prepareToReplace() -> Bool {
+        guard sketchDirection == nil else {
+            showNotice("Apply or cancel the sketch direction first.")
+            return false
+        }
         guard !hasUnsavedSoundDraft || confirmDiscardSound() else { return false }
         guard commitEditing() else { return false }
         guard isDirty else { return true }
@@ -155,7 +159,7 @@ extension Workspace {
     @discardableResult
     func readProject(_ url: URL, for action: DocumentRead, load: (URL) throws -> Score = ScoreStore.load) throws -> Bool {
         let stamp = FileStamp(url)
-        if action == .poll, let stamp, stamp == fileStamp { return false }
+        if action == .poll, sketchDirection != nil || (stamp != nil && stamp == fileStamp) { return false }
         let disk = try load(url)
         if action == .poll {
             if matchesBaseline(disk) {

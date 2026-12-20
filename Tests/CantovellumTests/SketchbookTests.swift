@@ -236,6 +236,104 @@ final class SketchbookTests: XCTestCase {
     }
 
     @MainActor
+    func testDeleteSketchCommandRequiresAnOpenSketch() async throws {
+        let w = Workspace(score: document())
+        w.openSketch("mara")
+        let studio = WritingToolboxTests.Studio(w)
+        defer { w.conductor.stop(); studio.window.close() }
+        let controller = ApplicationController(workspace: w)
+        let menu = controller.makeMenu().root.item(withTitle: "Compose")?.submenu
+        let command = try XCTUnwrap(menu?.item(withTitle: "Delete Sketch…") as? ActionItem)
+        XCTAssertTrue(command.validateMenuItem(command))
+        try await studio.snapshot("SketchDelete")
+        var prompted: [String] = []
+        w.confirmSketchDeletion = { prompted.append($0.id); return false }
+        command.invoke(nil)
+        XCTAssertEqual(prompted, ["mara"])
+        XCTAssertEqual(w.selectedSketch?.id, "mara")
+        XCTAssertNil(w.undoName)
+        w.confirmSketchDeletion = { [weak w] sketch in
+            w?.setSketchText("Revised idea", in: sketch.id)
+            return true
+        }
+        command.invoke(nil)
+        XCTAssertEqual(w.selectedSketch?.text, "Revised idea")
+        w.panel = .brief
+        XCTAssertFalse(command.validateMenuItem(command))
+        w.panel = .sketchbook
+        w.confirmSketchDeletion = { _ in true }
+        command.invoke(nil)
+        XCTAssertTrue(w.score.motifs.isEmpty)
+        XCTAssertFalse(command.validateMenuItem(command))
+        w.undo()
+        XCTAssertTrue(command.validateMenuItem(command))
+    }
+
+    @MainActor
+    func testDeleteSketchByIDKeepsTheOpenSketchAndBriefInPlace() async throws {
+        var source = document()
+        source.motifs.append(Motif(id: "other", name: "Mara", text: "A second version."))
+        let w = Workspace(score: source)
+        defer { w.conductor.stop() }
+        w.openSketch("mara")
+        let editor = try XCTUnwrap(w.pianoEditor)
+        w.confirmSketchDeletion = { $0.id == "other" }
+        w.requestSketchDeletion("other")
+        XCTAssertTrue(w.pianoEditor === editor)
+        XCTAssertEqual(w.sketchID, "mara")
+        XCTAssertEqual(w.score.spots, source.spots)
+        XCTAssertEqual(w.score.motifs.map(\.id), ["mara"])
+        w.undo()
+        XCTAssertEqual(w.score, source)
+
+        w.panel = .brief
+        w.confirmSketchDeletion = { $0.id == "mara" }
+        w.requestSketchDeletion("mara")
+        XCTAssertEqual(w.panel, .brief)
+        XCTAssertNil(w.pianoEditor)
+        XCTAssertEqual(w.score.motifs.map(\.id), ["other"])
+        XCTAssertEqual(w.score.brief, source.brief)
+        XCTAssertNil(w.score.spots.first?.motifID)
+        XCTAssertEqual(w.undoName, "Delete Sketch")
+        w.undo()
+        XCTAssertEqual(w.score, source)
+        XCTAssertEqual(w.panel, .brief)
+        w.redo()
+        XCTAssertEqual(w.score.motifs.map(\.id), ["other"])
+        XCTAssertEqual(w.panel, .brief)
+    }
+
+    @MainActor
+    func testExternalSketchDeletionSelectsNeighborAndRestoresSelectionOnUndo() async throws {
+        var source = document()
+        source.motifs.insert(Motif(id: "before", name: "Before"), at: 0)
+        source.motifs.append(Motif(id: "after", name: "After"))
+        let w = Workspace(score: source)
+        defer { w.conductor.stop() }
+        w.openSketch("mara")
+        let piano = try XCTUnwrap(w.pianoEditor)
+        piano.selectNote("high", trackID: "treble")
+        var next = source
+        try next.removeMotif("mara")
+        next.revision += 1
+        XCTAssertTrue(w.replace(with: next, action: .poll))
+        XCTAssertEqual(w.selectedSketch?.id, "after")
+        XCTAssertTrue(w.pianoEditor?.score.tracks.allSatisfy { $0.notes.isEmpty } == true)
+        w.undo()
+        XCTAssertEqual(w.selectedSketch?.id, "mara")
+        XCTAssertEqual(w.pianoEditor?.selectedNoteIDs, ["high"])
+        XCTAssertEqual(w.score.spots, source.spots)
+        w.redo()
+        XCTAssertEqual(w.selectedSketch?.id, "after")
+        w.removeSketch("after")
+        XCTAssertEqual(w.selectedSketch?.id, "before")
+        w.removeSketch("before")
+        XCTAssertNil(w.selectedSketch)
+        XCTAssertNil(w.sketchID)
+        XCTAssertNil(w.pianoEditor)
+    }
+
+    @MainActor
     func testInsertLinksTheCopyAndRemovalPreservesTheMusicAndSpot() async throws {
         let source = document()
         let w = Workspace(score: source)

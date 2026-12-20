@@ -110,6 +110,9 @@ struct StudioView: View {
         .sheet(isPresented: $workspace.showComposition) {
             CompositionView().environmentObject(workspace)
         }
+        .sheet(item: $workspace.sketchDirection) { draft in
+            SketchDirectionEditor(draft: draft).environmentObject(workspace)
+        }
         .sheet(item: $workspace.soundEditor) { editor in
             SoundLibraryView(workspace: workspace, editor: editor).environmentObject(workspace)
         }

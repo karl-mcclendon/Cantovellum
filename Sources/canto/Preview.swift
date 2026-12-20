@@ -6,6 +6,12 @@ private let sampleLimit = 16
 extension Score {
     var loopSummary: JSON { ["start": loopStart, "end": loopEnd, "enabled": loopEnabled, "intro": loopIntro] }
 
+    fileprivate func includeIntent(_ motif: Motif, in value: inout JSON) throws {
+        guard let intent = motif.intent else { return }
+        if value["intent"] == nil { value["intent"] = try jsonObject(intent) }
+        value["guidance"] = sketchGuidance(for: motif)
+    }
+
     func overview(file: String) throws -> JSON {
         func excerpt(_ text: String, limit: Int = 160) -> String {
             let prefix = text.prefix(limit)
@@ -17,9 +23,11 @@ extension Score {
                     "sound": sound.name, "soundID": sound.id, "mute": part.mute, "solo": part.solo,
                     "noteCount": part.notes.count, "controlCount": part.controls.count]
         }
-        let sketches: [JSON] = motifs.map { motif in
-            ["id": motif.id, "name": excerpt(motif.name), "text": excerpt(motif.text),
-             "durationTicks": motif.durationTicks, "noteCount": motif.notes.count]
+        let sketches: [JSON] = try motifs.map { motif in
+            var value: JSON = ["id": motif.id, "name": excerpt(motif.name), "text": excerpt(motif.text),
+                               "durationTicks": motif.durationTicks, "noteCount": motif.notes.count]
+            try includeIntent(motif, in: &value)
+            return value
         }
         let directions: [JSON] = try orderedSpots.map { spot in
             var value = try describe(spot)
@@ -117,7 +125,7 @@ extension Canto {
          "name": plugin.name, "bypass": plugin.bypass, "hasState": plugin.state != nil]
     }
 
-    static func document(_ score: Score, compact: Bool = false, exact: Bool = false) throws -> JSON {
+    static func document(_ score: Score, compact: Bool = false, exact: Bool = false, context: Score? = nil) throws -> JSON {
         var stripped = score
         for index in stripped.motifs.indices {
             stripped.motifs[index].notes.sort(by: Selection.noteOrder)
@@ -152,6 +160,7 @@ extension Canto {
         for (index, motif) in stripped.motifs.enumerated() {
             includeMarks(motif.notes, bass: Set(motif.bassNoteIDs), in: &motifs[index])
             motifs[index]["durationTicks"] = motif.durationTicks
+            try (context ?? score).includeIntent(motif, in: &motifs[index])
         }
         for (index, track) in score.tracks.enumerated() {
             includeMarks(track.notes, sound: track.currentSound, in: &tracks[index])
@@ -196,9 +205,9 @@ extension Canto {
 }
 
 private func changes<T: Identifiable & Equatable>(
-    _ old: [T], _ new: [T], describe: (T?, T?) throws -> JSON
+    _ old: [T], _ new: [T], including ids: Set<String> = [], describe: (T?, T?) throws -> JSON
 ) rethrows -> JSON? where T.ID == String {
-    guard old != new else { return nil }
+    guard !ids.isEmpty || old != new else { return nil }
     let before = Dictionary(uniqueKeysWithValues: old.map { ($0.id, $0) })
     let after = Dictionary(uniqueKeysWithValues: new.map { ($0.id, $0) })
     var sample: [JSON] = []
@@ -206,7 +215,7 @@ private func changes<T: Identifiable & Equatable>(
     for item in new + old.filter({ after[$0.id] == nil }) {
         let previous = before[item.id]
         let current = after[item.id]
-        guard previous != current else { continue }
+        guard ids.contains(item.id) || previous != current else { continue }
         count += 1
         guard sample.count < sampleLimit else { continue }
         var change = try describe(previous, current)
@@ -241,10 +250,11 @@ private struct SketchNote: Identifiable, Equatable {
 extension Editor {
     private func previewComposition(from original: Score, in result: inout JSON) throws {
         func excerpt(_ text: String) -> String { text.count <= 512 ? text : String(text.prefix(512)) + "…" }
-        func sketch(_ motif: Motif) -> JSON {
+        func sketch(_ motif: Motif, in score: Score) throws -> JSON {
             var value: JSON = ["name": excerpt(motif.name), "text": excerpt(motif.text),
                                "durationTicks": motif.durationTicks, "noteCount": motif.notes.count]
             value["length"] = motif.length
+            try score.includeIntent(motif, in: &value)
             return value
         }
         func spot(_ item: Spot, in score: Score) throws -> JSON {
@@ -263,10 +273,11 @@ extension Editor {
         if original.brief != score.brief {
             result["briefChange"] = ["before": excerpt(original.brief), "after": excerpt(score.brief)]
         }
-        result["motifChanges"] = try changes(original.motifs, score.motifs) { old, new in
+        let sketches = RevisionReview.changedSketchIDs(previous: original, current: score)
+        result["motifChanges"] = try changes(original.motifs, score.motifs, including: Set(sketches)) { old, new in
             var value: JSON = [:]
-            value["before"] = old.map(sketch)
-            value["after"] = new.map(sketch)
+            value["before"] = try old.map { try sketch($0, in: original) }
+            value["after"] = try new.map { try sketch($0, in: score) }
             value["noteChanges"] = try changes(SketchNote.notes(old), SketchNote.notes(new)) { previous, current in
                 var note: JSON = [:]
                 note["before"] = try previous?.summary()

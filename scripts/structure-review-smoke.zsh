@@ -22,7 +22,7 @@ function reject_structure {
 
 "$binary" skill >skill.json
 jq -e '.ok and (.skill | type == "string" and length > 0 and length <= 360 and contains("structure")
-    and contains("A/B") and contains("blind") and contains("brief"))' skill.json >/dev/null
+    and contains("A/B") and contains("blind") and contains("brief") and contains("sketch directions"))' skill.json >/dev/null
 project=$("$binary" new study.canto --blank --tempo 120 --bars 8 | jq -er .id)
 "$binary" edit study.canto --revision 1 --json '[
     {"op":"track.add","id":"keys","sound":"builtin","program":0,"reverb":0},

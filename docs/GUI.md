@@ -77,6 +77,39 @@ the score's tempo, meter and key. Adjust the bar count above the piano.
 **Audition** plays the sketch alone. **Duplicate** creates an independent
 variation.
 
+To delete a sketch, click **Delete…** beside its title or choose
+**Compose → Delete Sketch…**. You can also right-click any sketch in the
+Sketchbook or Brief sidebar and choose **Delete Sketch…**. Confirm the
+name before deleting. Notes already in the score and spotting directions
+stay in place. Press **⌘Z** to restore the sketch and its links.
+
+### Give a sketch direction
+
+Click **Direction…** beside the sketch name. Choose **Whole score** if
+the idea can appear anywhere, or **Local only** to reserve it for selected
+spots or bars. If you leave the location empty, the agent gets a
+request to check with you before using the sketch.
+
+Choose how prominent the idea should be, how closely the agent should
+follow it and how often it should appear. Leave any field at **Agent
+decides**. **Add location** lets you change individual settings for a
+spot or a range of score bars. A spot without an end marks an entrance.
+Use a span for **Continuous**.
+
+For example, set a theme to **Subtle** and **Occasional** across the score.
+Choose **Faithful** for bars 8–10, then **Dominant** for a door opening in
+bar 9. The preview for that spot combines all three choices. Use **Withhold**
+for bars 1–7 to keep the theme out of the opening.
+
+**Apply** saves the direction in one undoable edit. **Reset defaults**
+keeps the locations. **Unset** clears the entire direction on Apply.
+Deleting a spot removes its directions. The app asks for confirmation
+when that affects a sketch. Directions guide the agent through the
+[CLI and MCP](CLI.md#set-sketch-directions). They leave existing notes,
+playback and manual insertion unchanged.
+
+### Work with spots
+
 **Spotting** (⌘5 or ⇧⌘P) shows the score timeline above a chronological
 sheet. In Score, Piano Roll or Spotting, press **⇧⌘M** during playback to
 capture the playhead and type “Wait for the glance. Start the swell here.”
@@ -361,7 +394,7 @@ and **Bounce Selected Part** use the same format choices.
 ## External edits
 
 Save manually. There is no crash recovery. Keep a copy for older builds
-before using [schema 2 or 3 features](API.md). Opening a score stops playback
+before using [features from schemas 2–4](API.md). Opening a score stops playback
 without a plug-in prompt. Use only trusted scores and plug-ins.
 
 A clean score reloads ordinary disk edits without rewinding, including

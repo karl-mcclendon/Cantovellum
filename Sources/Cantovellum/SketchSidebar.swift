@@ -6,7 +6,16 @@ struct SketchSidebar: View {
     var inBrief = false
 
     private var spots: [Spot] {
-        inBrief ? w.orderedSpots : w.orderedSpots.filter { $0.motifID != nil && $0.motifID == w.sketchID }
+        guard !inBrief else { return w.orderedSpots }
+        guard let sketch = w.selectedSketch else { return [] }
+        let targets = Set(sketch.intent?.locations.compactMap(\.spotID) ?? [])
+        return w.orderedSpots.filter { $0.motifID == sketch.id || targets.contains($0.id) }
+    }
+
+    private func detail(_ spot: Spot) -> String {
+        let time = Score.elapsedTime(spot.elapsed(in: w.score))
+        guard !inBrief, let sketch = w.selectedSketch else { return time }
+        return time + (spot.motifID == sketch.id ? " · Linked" : " · Direction")
     }
 
     private var passages: [Passage] {
@@ -26,20 +35,28 @@ struct SketchSidebar: View {
                         .help("New sketch  ⌃⌘N")
                 }
                 ForEach(w.score.motifs) { item in
-                    SketchLink(title: item.sketchTitle, icon: "music.note", selected: !inBrief && w.sketchID == item.id) {
+                    SketchLink(title: item.sketchTitle, icon: "music.note", detail: item.intent?.scopeTitle,
+                               selected: !inBrief && w.sketchID == item.id) {
                         w.openSketch(item.id)
+                    }
+                    .contextMenu {
+                        Button("Open Sketch") { w.openSketch(item.id) }
+                        Divider()
+                        Button("Delete Sketch…", systemImage: "trash", role: .destructive) {
+                            w.requestSketchDeletion(item.id)
+                        }
                     }
                 }
                 if w.score.motifs.isEmpty { hint("No sketches") }
                 Divider().padding(.vertical, 9)
-                heading(inBrief ? "Spotting" : "Linked spots")
+                heading(inBrief ? "Spotting" : "Sketch spots")
                 ForEach(spots) { spot in
                     SketchLink(title: spot.displayTitle, icon: "diamond", tint: .studioLoop,
-                               detail: Score.elapsedTime(spot.elapsed(in: w.score))) {
+                               detail: detail(spot)) {
                         w.openSpot(spot.id)
                     }
                 }
-                if spots.isEmpty { hint(inBrief ? "No spots" : "No linked spots") }
+                if spots.isEmpty { hint(inBrief ? "No spots" : "No spots for this sketch") }
                 if !inBrief, w.selectedSketch != nil {
                     Divider().padding(.vertical, 9)
                     heading("Used in score")
@@ -103,7 +120,8 @@ private struct SketchLink: View {
                     Text(title).fontWeight(selected ? .semibold : .regular).lineLimit(2)
                     if let detail {
                         Text(detail)
-                            .font(.system(size: 11.5, design: .monospaced))
+                            .font(.system(size: 11.5)).monospacedDigit()
+                            .lineLimit(1).minimumScaleFactor(0.84)
                             .foregroundStyle(.secondary)
                     }
                 }

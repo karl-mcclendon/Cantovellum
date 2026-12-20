@@ -38,6 +38,7 @@ struct CLI {
                          [--bars A-B] [--context N] [--order ab|ba] [--unmatched] [--stereo]
       canto edit FILE --revision N [--project-id ID] [--dry-run] [--full]
                       [--json ARRAY | --input PATH]
+      canto sketch-delete FILE --id ID --revision N [--project-id ID] [--dry-run] [--full]
       canto schema [COMMAND | OPERATION | commands | operations | markings | full]
       canto instruments | plugins
       canto sounds [--program NAME] [--sound NAME_OR_ID]
@@ -100,6 +101,9 @@ struct CLI {
     Composition
       Read score.brief for creative direction, motifs for piano sketches, spots
       for timed direction and passages for the score notes linked to them.
+      \(Canto.sketchGuidanceHelp)
+      Check motifs[].intent and guidance, or sketchGuidance for bars, spots and passages.
+      Use motif.set to replace intent in full. Null clears it. Omission keeps it.
       Focus on one ID for linked notes only. Add --bars for surrounding music.
       Use --field brief for just the brief, --tick for the bar at the playhead
       or --note-ids '["n1","n2"]' with --track or --motif for a selection.
@@ -109,6 +113,8 @@ struct CLI {
       Select sketch noteIDs and use overrides keyed by source id to phrase a copy.
       Give each repeat a passage ID in passageIDs for later edits in the batch.
       Render --motif for the sketch alone on piano. Add --loop for its exact length.
+      Use sketch-delete with the sketch ID from overview and the current revision.
+      For a batch of edits, use motif.remove for each sketch to delete.
 
     Review
       Run canto skill for a short composer review guide. Use canto structure FILE
@@ -280,7 +286,7 @@ struct CLI {
             Sounds and defaults are shared with the Mac app unless --isolated-sounds is set.
             """
         }
-        if case .object(let required, let optional, let choices) = Canto.operations[topic] {
+        if case .object(let required, let optional, let choices, _) = Canto.operations[topic] {
             let info = try Canto.guide(topic)
             let example: JSON = try info.required("example")
             let description: String = try info.required("description")
@@ -367,6 +373,9 @@ struct CLI {
                 : "\nFor --source, use a full-mix PCM WAV and omit --track, --builtin, --trust-plugins and proposals."
         case "edit":
             extra = "\nSupply a JSON array on stdin, with --json or with --input. See canto schema operations or canto help note.set."
+        case "sketch-delete":
+            extra = "\nFind the sketch ID under motifs in canto overview FILE. Add --full to see the complete score." +
+                "\ncanto sketch-delete cue.canto --id rise --revision 2 --dry-run"
         default: break
         }
         if acceptsArrangement {
@@ -503,7 +512,7 @@ struct CLI {
                 throw Failure("Unknown or duplicate option \(token). See canto \(command.name) --help", code: "usage")
             }
             if case .bool = field { input[key] = true; continue }
-            guard let value = tokens.next(), !["message", "output", "source", "arrangement", "sections", "originalBars"].contains(key) || !value.hasPrefix("--") else {
+            guard let value = tokens.next(), !["id", "message", "output", "source", "arrangement", "sections", "originalBars"].contains(key) || !value.hasPrefix("--") else {
                 throw Failure("Missing value for \(token)", code: "usage")
             }
             switch field {

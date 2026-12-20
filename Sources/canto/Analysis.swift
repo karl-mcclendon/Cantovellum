@@ -89,6 +89,52 @@ struct Selection {
         return controls
     }
 
+    func focusedSketchGuidance(in source: Score, arguments: JSON) -> [JSON]? {
+        let passage = arguments["passage"] == nil ? nil : score.passages.first
+        let spot = arguments["spot"] as? String ?? passage?.spotID
+        let bars = arguments["bars"] != nil
+        guard spot != nil || passage != nil || bars, source.motifs.contains(where: { $0.intent != nil }) else {
+            return nil
+        }
+        var spots = bars ? Self.spots(in: source, ticks: ticks) : Set<String>()
+        if let spot { spots.insert(spot) }
+        let notes: Set<String> = bars && !source.passages.isEmpty ? Set(score.tracks.flatMap { $0.notes.map(\.id) }) : []
+        let passages = source.passages.filter { item in
+            if let passage { return item.id == passage.id }
+            if let track = arguments["track"] as? String, item.trackID != track { return false }
+            return item.spotID.map(spots.contains) == true || (bars && item.noteIDs.contains(where: notes.contains))
+        }
+        spots.formUnion(passages.compactMap(\.spotID))
+        var linked = Set(passages.compactMap(\.motifID))
+        linked.formUnion(source.spots.filter { spots.contains($0.id) }.compactMap(\.motifID))
+        let span = spot.flatMap { SketchIntent.Location(spotID: $0).tickRange(in: source) }
+        let summaries: [JSON] = source.motifs.compactMap { motif in
+            guard let intent = motif.intent else { return nil }
+            let applies = linked.contains(motif.id) || intent.scope == .global || intent.locations.contains { location in
+                if location.spotID.map(spots.contains) == true { return true }
+                guard let target = location.tickRange(in: source) else { return false }
+                return (bars && ticks.overlaps(target)) || span?.overlaps(target) == true
+            }
+            guard applies else { return nil }
+            return ["id": motif.id, "name": motif.name, "guidance": source.sketchGuidance(for: motif)]
+        }
+        return summaries.isEmpty ? nil : summaries
+    }
+
+    private static func spots(in score: Score, ticks: Range<Int>) -> Set<String> {
+        let window = score.seconds(at: ticks.lowerBound)..<score.seconds(at: ticks.upperBound)
+        var spots = Set<String>()
+        for spot in score.spots {
+            let start = spot.seconds ?? score.seconds(at: spot.tick)
+            let end = spot.endSeconds ?? spot.endTick.map { score.seconds(at: $0) }
+            if window.contains(start) || (ticks.upperBound == score.lengthTicks && start == window.upperBound) ||
+                (start < window.lowerBound && (end ?? start) > window.lowerBound) {
+                spots.insert(spot.id)
+            }
+        }
+        return spots
+    }
+
     init(_ source: Score, arguments: JSON) throws {
         var value = source
         if let id = arguments["track"] as? String {
@@ -184,12 +230,18 @@ struct Selection {
                 guard !score.passages.isEmpty else { throw Failure("Unknown passage \(id) in selection", code: "not_found") }
             }
             if key != "spot" {
-                let linked = Set(score.passages.compactMap(\.spotID))
+                var linked = Set(score.passages.compactMap(\.spotID))
+                if key == "motif", let intent = score.motifs.first?.intent {
+                    linked.formUnion(intent.locations.compactMap(\.spotID))
+                }
                 score.spots.removeAll { !linked.contains($0.id) && !(key == "motif" && $0.motifID == id) }
             }
             if key != "motif" {
                 let linked = Set(score.passages.compactMap(\.motifID) + score.spots.compactMap(\.motifID))
-                score.motifs.removeAll { !linked.contains($0.id) }
+                score.motifs.removeAll { motif in
+                    if key == "spot", motif.intent?.locations.contains(where: { $0.spotID == id }) == true { return false }
+                    return !linked.contains(motif.id)
+                }
             }
             if arguments["bars"] == nil {
                 let linked = Set(score.passages.flatMap(\.noteIDs))
@@ -200,16 +252,7 @@ struct Selection {
                 score.markers = []
             }
         } else if arguments["bars"] != nil, !score.spots.isEmpty || !score.passages.isEmpty {
-            var spots = Set<String>()
-            let window = score.seconds(at: ticks.lowerBound)..<score.seconds(at: ticks.upperBound)
-            for spot in score.spots {
-                let start = spot.seconds ?? score.seconds(at: spot.tick)
-                let end = spot.endSeconds ?? spot.endTick.map { score.seconds(at: $0) }
-                if window.contains(start) || (ticks.upperBound == score.lengthTicks && start == window.upperBound) ||
-                    (start < window.lowerBound && (end ?? start) > window.lowerBound) {
-                    spots.insert(spot.id)
-                }
-            }
+            var spots = Self.spots(in: score, ticks: ticks)
             let notes = Set(score.tracks.flatMap { $0.notes.map(\.id) })
             score.passages.removeAll { passage in
                 !passage.noteIDs.contains(where: notes.contains) && passage.spotID.map(spots.contains) != true

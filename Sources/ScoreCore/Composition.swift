@@ -148,6 +148,16 @@ extension Score {
         return ids
     }
 
+    public mutating func removeSpot(_ id: String) {
+        guard let index = spots.firstIndex(where: { $0.id == id }) else { return }
+        spots.remove(at: index)
+        for i in motifs.indices {
+            motifs[i].intent?.locations.removeAll { $0.spotID == id }
+        }
+        passages.removeAll { $0.spotID == id && $0.motifID == nil }
+        for i in passages.indices where passages[i].spotID == id { passages[i].spotID = nil }
+    }
+
     public mutating func reconcileComposition() {
         synchronizeSpotTimes()
         let motifIDs = Set(motifs.map(\.id))

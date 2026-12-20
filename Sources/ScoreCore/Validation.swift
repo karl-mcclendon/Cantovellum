@@ -27,7 +27,7 @@ private func checkID(_ id: String, kind: String, seen: inout Set<String>) throws
 
 extension Score {
     static func checkSchema(_ version: Int) throws {
-        try require((1...3).contains(version), "Unsupported project schema \(version). Expected version 1, 2 or 3.")
+        try require((1...4).contains(version), "Unsupported project schema \(version). Expected version 1, 2, 3 or 4.")
     }
 
     public func validate() throws {
@@ -174,6 +174,10 @@ extension Score {
                                 "Spot \(spot.id) must end after it starts and within the project.")
                 }
             }
+        }
+        if motifs.contains(where: { $0.intent != nil }) {
+            let spans = sketchSpotSpans
+            for motif in motifs { try motif.intent?.validate(bars: bars, spotSpans: spans) }
         }
         guard !passages.isEmpty else { return }
         let noteIDs = passageNotesByTrack

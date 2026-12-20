@@ -275,8 +275,11 @@ final class ApplicationController: NSObject, NSApplicationDelegate, NSWindowDele
         compose.command("New Sketch", "n", [.command, .control]) { w.newSketch() }
         compose.command("Save Selection as Sketch", "k", [.command, .shift],
                         enabled: { w.panel.hasScoreTimeline && canEditNotes() }) { w.captureSketch() }
+        compose.command("Sketch Direction…", enabled: { hasSketch() && canPresentSheet() }) { w.editSketchDirection() }
         compose.command("Duplicate Sketch", enabled: hasSketch) { w.duplicateSketch() }
-        compose.command("Remove Sketch…", enabled: hasSketch) { w.requestSketchRemoval() }
+        compose.command("Delete Sketch…", enabled: hasSketch) {
+            if let id = w.sketchID { w.requestSketchDeletion(id) }
+        }
         compose.addItem(.separator())
         compose.command("Show Spotting Sheet", "p", [.command, .shift]) { w.panel = .spotting }
         let canSpot = { w.panel.hasScoreTimeline || w.panel == .spotting }
@@ -466,7 +469,8 @@ final class ActionItem: NSMenuItem, NSMenuItemValidation {
 
     private var canInvoke: Bool {
         guard workspace?.loadingProgress == nil else { return false }
-        guard workspace?.editingSound != true || (textEditing && NSApp?.keyWindow?.firstResponder is NSTextView) else { return false }
+        guard (workspace?.editingSound != true && workspace?.sketchDirection == nil)
+                || (textEditing && NSApp?.keyWindow?.firstResponder is NSTextView) else { return false }
         return available()
     }
 

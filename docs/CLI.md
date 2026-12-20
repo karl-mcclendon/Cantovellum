@@ -214,7 +214,8 @@ Omit a bar to cut it, repeat it to hear it again or reorder ranges to
 move a section. For example, `--arrangement 1-2,1,3-4` returns to bar 1
 before continuing. The CLI also accepts a JSON array. MCP uses that array
 directly. Use 1–128 ranges totaling at most 10,000 bars. The projection
-limit is one million events and passage references combined.
+limit is one million events, passage references and sketch locations
+combined.
 
 For a specific A/B, call `canto_compare` with the following arguments.
 This plays the original last three bars against the proposed last two.
@@ -830,6 +831,69 @@ entries in `sample` with before and after values where applicable. Sketch
 edits include nested `noteChanges`. Use `--dry-run --full` for complete text
 and all notes.
 
+### Delete a sketch
+
+Run `canto overview FILE` to find the sketch ID in `motifs` and the current
+`revision`. The following command previews deleting Mara from the example
+above. Omit `--dry-run` to save. For a shared project, also pass
+`--project-id` with the project ID from the overview.
+
+```zsh
+canto sketch-delete return.canto --id mara --revision 2 --dry-run
+```
+
+For MCP, call `canto_sketch_delete` with
+`{"file":"return.canto","id":"mara","revision":2,"dryRun":true}`.
+Omit `dryRun` to save. Both interfaces preserve the score notes and
+spotting directions. They remove links to the sketch and keep any
+passage that still links to a spot.
+
+To delete several sketches in one revision, include one
+`{"op":"motif.remove","id":"mara"}` per sketch in `canto edit` or `canto_edit`.
+
+### Set sketch directions
+
+Use `intent` on `motif.define` or `motif.set` to tell the agent where and
+how to use a sketch. Changing these directions leaves the notes and
+playback unchanged.
+
+Preview a direction for Mara in the example above. Keep the theme out
+of bars 1–4, then let it recur in the background. Bring it forward when
+Mara looks up at 00:47.
+
+```zsh
+canto edit return.canto --revision 2 --dry-run <<'JSON'
+[
+  {"op":"motif.set","id":"mara","intent":{
+    "scope":"global",
+    "defaults":{"prominence":"subtle","fidelity":"recognizable","recurrence":"occasional"},
+    "locations":[
+      {"startBar":1,"endBar":4,"withhold":true},
+      {"startBar":11,"endBar":12,"values":{"fidelity":"faithful"}},
+      {"spotID":"look","values":{"prominence":"featured","recurrence":"once"}}
+    ]}}
+]
+JSON
+```
+
+At the `look` spot in bar 12, the agent should feature one faithful
+statement of Mara’s theme. Each field comes from the spot first, then
+the score bars, then the defaults. `once` means one statement within
+the applicable scope.
+
+Use `global` for the whole score or `local` for listed locations only.
+If the local list is empty, ask where to use the sketch before placing
+it. See [sketch directions](API.md#sketch-directions) for the choices.
+
+Omit `intent` to keep the current direction. An object replaces the entire
+direction, including its locations. Set `intent` to `null` to clear it.
+
+After saving, `canto overview return.canto` and
+`canto read return.canto --motif mara` show the saved `intent` and
+plain-language `guidance` on the sketch. Reads by spot, passage or bars
+also return `sketchGuidance` for applicable sketches, including local
+restrictions on linked sketches.
+
 ## Timing and selection
 
 Positions accept integer ticks or `"bar:beat:tick"`. The origin is `"1:1:0"`.
@@ -928,12 +992,12 @@ missing or repeated ID, invalid pitch or out-of-bounds shift rejects the batch.
 | `cc.set`, `cc.remove` | Replace or remove a controller number at a tick on one track. |
 | `cc.ramp` | Linearly interpolate from and to over the inclusive start and end ticks, replacing existing points on that controller. Defaults to CC11 expression every 120 ticks. If the end equals the project boundary, the final value lands on the preceding tick. The result gives the resolved start and end. |
 | `cc.curve` | Supply a track and two or more `points` with `tick` and `value` in strictly increasing tick order. Uses the same interpolation, defaults and boundaries as `cc.ramp`. An optional point `step` overrides the overall step until the next anchor. Omit it on the last point. Results give the input `anchors` count and sampled `points` count. |
-| `motif.define`, `motif.set`, `motif.remove` | Define a piano sketch with a name and optional ID, text, length and notes. Redefining an ID replaces its notes only when supplied. Set patches metadata. Removing a sketch preserves its score notes. |
+| `motif.define`, `motif.set`, `motif.remove` | Define a piano sketch with a name and optional ID, text, length, notes and [agent direction](#set-sketch-directions). Redefining an ID replaces its notes only when supplied. Set patches metadata. Removing a sketch preserves its score notes. |
 | `motif.capture` | Save selected notes as a piano sketch and link their source as a passage. Returns `id`, sketch note `ids` and `passageID`. The first attack becomes tick zero. |
-| `motif.duplicate` | Copy `source` with fresh note IDs, text, staff assignments and length. Optionally supply a new `id` and `name`. Existing links stay with the original. |
+| `motif.duplicate` | Copy `source` with fresh note IDs. Keep the text, staff assignments, length and sketch directions. Optionally supply a new `id` and `name`. Existing passage links stay with the original. |
 | `motif.note.add`, `motif.note.set`, `motif.note.remove` | Use `motif` and sketch note `id`. Add requires pitch and start. Set preserves the staff unless explicitly changed. |
 | `motif.place` | Supply motif ID, track and start or spot. Select a subset with `noteIDs`. Apply retrograde, stretch, invertAround, transpose and velocity, then `overrides` with one entry per selected source `id` to change using `note.set` fields. Use `alignNote` to land a selected note on the spot. Repeat with count and interval. The default interval is the scaled sketch length. Optional `passageIDs` takes one unique ID per repeat. |
-| `spot.add`, `spot.set`, `spot.remove` | Supply `tick` or `seconds`. Without a name, the app displays the first line of text. Set patches by ID. Optional `name`, `text`, `motif`, `endTick` or `endSeconds` accept null. Removing a spot preserves sketches and score notes. |
+| `spot.add`, `spot.set`, `spot.remove` | Supply `tick` or `seconds`. Without a name, the app displays the first line of text. Set patches by ID. Optional `name`, `text`, `motif`, `endTick` or `endSeconds` accept null. Removing a spot clears its local sketch directions and preserves sketches and score notes. |
 | `passage.add`, `passage.set`, `passage.remove` | Add with `track`, `noteIDs` and at least one of `motif` or `spot`. Set updates links by ID. Remove detaches the link and leaves notes intact. |
 
 Pitches accept scientific names such as `C4`, `F#5` and `Bb3`, or MIDI numbers

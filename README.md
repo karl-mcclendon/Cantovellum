@@ -5,8 +5,8 @@ You and your AI agent compose in the same editable score. Start with
 a brief or a few notes. Audition the agent’s arrangement, rewrite a
 phrase by hand, then ask for a variation that keeps your changes.
 
-**[Download for Mac](https://github.com/karl-mcclendon/Cantovellum/releases/download/v0.1.1/Cantovellum-0.1.1-2-arm64-f528045ea8b3.zip)**
-· [v0.1.1 preview and checksum](https://github.com/karl-mcclendon/Cantovellum/releases/tag/v0.1.1)
+**[Download for Mac](https://github.com/karl-mcclendon/Cantovellum/releases/download/v0.1.2/Cantovellum-0.1.2-3-arm64-419af9c6986c.zip)**
+· [v0.1.2 preview and checksum](https://github.com/karl-mcclendon/Cantovellum/releases/tag/v0.1.2)
 · [Build from source](#build-and-open)
 
 The signed and notarized preview runs on Apple silicon with macOS 27 or

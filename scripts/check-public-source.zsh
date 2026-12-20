@@ -18,7 +18,7 @@ typeset -aU files=(
     Sources/Orchestra/Impulses/{chamber,stage,symphonic,hall,grand}.wav
     Sources/Orchestra/Impulses/NOTICE.txt scripts/prepare-impulses.py
     Resources/{Cantovellum.svg,Cantovellum.icns,Info.plist} docs/images/score.png
-    website/{LICENSE,Waterside.canto,draft.mp3,icon.svg,index.html,listen.js,score.png,site.css,staff.svg,version.json,waterside.mp3,wave.svg}
+    website/{LICENSE,Waterside.canto,icon.svg,index.html,knotwork.mp3,listen.js,score.png,site.css,staff.svg,version.json,wave.svg}
     docs/{API,AUDIO,CLI,COMPOSITION,FEATURES,GUI,INTERCHANGE,Plugins,PUBLISHING,RELEASE}.md
     scripts/{bbc-smoke,icon}.swift scripts/{bbc-smoke,check-public-source,cli-smoke,package,package-smoke}.zsh
     scripts/{review-music-smoke,score-review-smoke,sketch-intent-smoke,sound-smoke,source-archive,source-archive-smoke,stage-package}.zsh

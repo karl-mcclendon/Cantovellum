@@ -1,43 +1,51 @@
 const play = document.querySelector('#play')
+const clip = document.querySelector('#excerpt')
+const timeline = document.querySelector('.timeline')
 const progress = document.querySelector('#progress')
+const seek = document.querySelector('#seek')
 const clock = document.querySelector('#time')
-const versions = document.querySelectorAll('[data-clip]')
 const fallback = document.querySelector('#fallback')
-let clip = document.querySelector('#original')
+
+function formatTime(seconds) {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+}
 
 function update() {
-  const playing = !clip.paused
+  const playing = !clip.paused && !clip.ended
   play.classList.toggle('playing', playing)
-  const version = clip.id === 'original'
-    ? 'the original version of Waterside'
-    : 'Waterside with the violin answering two beats later'
-  play.setAttribute('aria-label', `${playing ? 'Pause' : 'Play'} ${version}`)
-  progress.value = clip.ended ? progress.max : clip.currentTime
-  clock.textContent = `0:0${Math.floor(progress.value)} / 0:07`
+  play.setAttribute('aria-label', playing ? 'Pause Knotwork' : 'Play Knotwork')
+  if (!Number.isFinite(clip.duration)) return
+  const total = Math.round(clip.duration)
+  const elapsed = clip.ended ? total : Math.floor(clip.currentTime)
+  const ranges = clip.seekable
+  seek.disabled = !ranges.length || ranges.end(ranges.length - 1) === 0
+  seek.max = progress.max = clip.duration
+  seek.value = progress.value = clip.ended ? clip.duration : clip.currentTime
+  seek.setAttribute('aria-valuetext', `${formatTime(elapsed)} of ${formatTime(total)}`)
+  clock.textContent = `${formatTime(elapsed)} / ${formatTime(total)}`
 }
 
-function start() {
+function showFallback() {
+  play.hidden = timeline.hidden = true
+  fallback.hidden = false
+}
+
+for (const event of ['durationchange', 'progress', 'canplay', 'play', 'pause', 'timeupdate', 'ended']) {
+  clip.addEventListener(event, update)
+}
+clip.addEventListener('error', showFallback)
+seek.addEventListener('input', () => {
+  clip.currentTime = seek.valueAsNumber
+  update()
+})
+play.addEventListener('click', () => {
+  if (!clip.paused) return clip.pause()
   clip.play().catch(error => {
-    if (error.name !== 'AbortError') fallback.hidden = false
+    if (error.name !== 'AbortError') showFallback()
   })
+})
+if (!clip.error) {
+  play.hidden = timeline.hidden = false
+  fallback.hidden = true
+  update()
 }
-
-for (const version of versions) {
-  const audio = document.getElementById(version.dataset.clip)
-  for (const event of ['play', 'pause', 'timeupdate', 'ended']) {
-    audio.addEventListener(event, update)
-  }
-  version.addEventListener('click', () => {
-    clip.pause()
-    clip = audio
-    clip.currentTime = 0
-    for (const button of versions) {
-      button.setAttribute('aria-pressed', String(button === version))
-    }
-    start()
-  })
-}
-
-play.addEventListener('click', () => clip.paused ? start() : clip.pause())
-document.querySelector('.transport').hidden = false
-fallback.hidden = true

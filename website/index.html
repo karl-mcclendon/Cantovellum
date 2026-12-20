@@ -8,9 +8,9 @@
   <title>Cantovellum · Write music with your AI agent</title>
   <meta name="description" content="Cantovellum is a free Mac app for writing and editing music. Arrange a melody with your AI agent or write every part yourself.">
   <meta property="og:title" content="Cantovellum · Write music with your AI agent">
-  <meta property="og:description" content="Hear how four notes change a quartet. Download the free Mac app and the score to try your own arrangement.">
+  <meta property="og:description" content="Hear bars 21–31 of Knotwork, composed with Astra 6.3 Max and rendered with BBCSO Core in Cantovellum.">
   <meta property="og:image" content="https://cantovellum.mcclendo.net/score.png">
-  <meta property="og:image:alt" content="The score of Waterside in Cantovellum, with four violin notes selected in bar 3.">
+  <meta property="og:image:alt" content="Harp and string parts from Knotwork in Cantovellum, with the playhead at bar 25.">
   <meta property="og:url" content="https://cantovellum.mcclendo.net/">
   <link rel="canonical" href="https://cantovellum.mcclendo.net/">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -34,7 +34,7 @@
     <section class="intro">
       <p class="label">Free, open-source Mac app</p>
       <h1>Compose with <em>your AI agent.</em></h1>
-      <p class="lead">Write a melody and ask your agent to arrange it for a quartet. Play it back and change any note in the score.</p>
+      <p class="lead">Write a melody and ask your agent to arrange it for orchestra. Play it back and edit any note in the score.</p>
       <div class="actions">
         <a class="primary" href="https://github.com/karl-mcclendon/Cantovellum/releases/download/v0.1.1/Cantovellum-0.1.1-2-arm64-f528045ea8b3.zip">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
@@ -44,52 +44,46 @@
       </div>
       <p class="release"><a href="https://github.com/karl-mcclendon/Cantovellum/releases/tag/v0.1.1">v0.1.1 preview</a> · Apple silicon · macOS 27+</p>
     </section>
-    <figure id="listen" class="wrap">
-      <div class="studio">
-        <div class="transport" hidden>
-          <div class="piece">
-            <button id="play" type="button" aria-label="Play the original version of Waterside">
-              <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
-                <path class="play" d="M7 4 20 12 7 20Z"/>
-                <path class="pause" d="M6 4h4v16H6zm8 0h4v16h-4z"/>
-              </svg>
-            </button>
-            <div><h2>Waterside</h2><small>Bars 2–4</small></div>
-          </div>
-          <div class="timeline">
-            <div class="wave">
-              <progress id="progress" max="7.2" value="0" aria-label="Playback position"></progress>
-            </div>
-            <span id="time">0:00 / 0:07</span>
-          </div>
-          <div class="versions" role="group" aria-label="Compare the violin’s answer in bar 3">
-            <button type="button" aria-pressed="true" data-clip="original">Original</button>
-            <button type="button" aria-pressed="false" data-clip="draft">Two beats later</button>
-          </div>
+    <figure id="listen" class="wrap studio">
+      <figcaption class="transport">
+        <div class="piece">
+          <button id="play" type="button" aria-label="Play Knotwork" hidden>
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
+              <path class="play" d="M7 4 20 12 7 20Z"/>
+              <path class="pause" d="M6 4h4v16H6zm8 0h4v16h-4z"/>
+            </svg>
+          </button>
+          <div><h2>Knotwork</h2><small>Bars 21–31</small></div>
         </div>
-        <audio id="original" src="waterside.mp3" preload="none"></audio>
-        <audio id="draft" src="draft.mp3" preload="none"></audio>
-        <a class="score" href="score.png">
-          <img width="2932" height="1190" src="score.png" alt="Enlarge the score of Waterside in Cantovellum, with the first four violin notes in bar 3 selected.">
-        </a>
-      </div>
-      <figcaption>
-        <span>In the second version, the violin skips the four highlighted notes in bar 3 and answers the clarinet two beats later.</span>
-        <a href="Waterside.canto" download>Download the score <span aria-hidden="true">↓</span></a>
+        <div class="timeline" hidden>
+          <div class="wave">
+            <progress id="progress" value="0" aria-hidden="true"></progress>
+            <input id="seek" type="range" value="0" step="0.1" aria-label="Seek in Knotwork" disabled>
+          </div>
+          <span id="time">0:00 / 0:37</span>
+        </div>
+        <audio id="excerpt" src="knotwork.mp3" preload="metadata"></audio>
+        <a id="fallback" href="knotwork.mp3">Listen to the MP3</a>
+        <div class="credits">
+          <div>Composed with <strong>Astra 6.3 Max</strong></div>
+          <div>Rendered with <strong>BBCSO Core</strong></div>
+        </div>
       </figcaption>
-      <p id="fallback">Listen to <i>Waterside</i> · <a href="waterside.mp3">Original</a> · <a href="draft.mp3">Two beats later</a></p>
+      <a class="score" href="score.png">
+        <img width="2932" height="1356" src="score.png" alt="Enlarge bars 23–27 of Knotwork in Cantovellum, showing the harp, violins, violas and cellos.">
+      </a>
     </figure>
     <section id="start" class="wrap">
       <div>
         <p class="label">Get started</p>
-        <h2>Try the quartet</h2>
-        <p><i>Waterside</i> began with eight notes written by hand. An AI agent arranged them for clarinet, violin, viola and cello. You can edit the quartet on your own or with your agent.</p>
+        <h2>Start with a motif</h2>
+        <p>Listen for the three falling notes that open the excerpt from <i>Knotwork</i>. The cellos play them first, then the clarinet, violas and oboe take turns.</p>
         <a href="https://github.com/karl-mcclendon/Cantovellum/blob/main/docs/GUI.md">Read the editor guide <span aria-hidden="true">↗</span></a>
       </div>
       <ol>
         <li><h3>Install Cantovellum</h3><p>Unzip the download and drag Cantovellum to Applications. Open the app and press Space to play the built-in demo, <i>Kestrel at Dawn</i>.</p></li>
-        <li><h3>Change the violin part</h3><p><a href="Waterside.canto" download>Download <i>Waterside</i></a> and open it in Cantovellum. Drag a box around the first four violin notes in bar 3. Press Delete, then Space to hear the change. Save with ⌘S. This preview doesn’t save automatically.</p></li>
-        <li><h3>Ask for a variation</h3><p><a href="https://github.com/karl-mcclendon/Cantovellum#connect-your-agent">Connect your agent</a>, then use File → Save As… to put <i>Waterside</i> in the folder you chose. Select a phrase and press ⇧⌘C to copy its reference. Paste it into your chat and ask, “Can I hear this phrase on the viola?”</p></li>
+        <li><h3>Write a short phrase</h3><p>Press ⌘N for a new score. Choose Write and click the staff to add a few notes. Press Space to listen and ⌘S to save.</p></li>
+        <li><h3>Ask for an arrangement</h3><p><a href="https://github.com/karl-mcclendon/Cantovellum#connect-your-agent">Connect your agent</a> and save the score in the folder you chose. Select your phrase and press ⇧⌘C to copy its reference. Paste it into your chat and ask, “Give the melody to the cellos and bring in the clarinet on beat three.”</p></li>
       </ol>
     </section>
     <section class="fund">

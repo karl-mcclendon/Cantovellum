@@ -14,11 +14,13 @@ later. Unzip it, drag Cantovellum to Applications and press **Space** in
 the app to hear the demo. Save with **⌘S**. There is no autosave.
 The app includes the [agent tools](#connect-your-agent).
 
-[*Waterside*](Examples/README.md) started with eight notes entered by hand.
-An agent arranged them for clarinet, violin, viola and cello. The clarinet
-plays the theme in bar 1. The violin answers in bar 3.
-[Listen to both entrances](https://cantovellum.mcclendo.net/#listen)
-or try changing the timing with your agent.
+Listen to [bars 21–31 of *Knotwork*](https://cantovellum.mcclendo.net/#listen),
+composed with Astra 6.3 Max and rendered with BBCSO Core.
+
+For an editable example, try [*Waterside*](Examples/README.md). An agent
+arranged eight handwritten notes for clarinet, violin, viola and cello.
+The clarinet plays the theme in bar 1. The violin answers in bar 3.
+Try changing the timing with your agent.
 
 > What if the violin waited until beat three to answer the clarinet?
 > Keep the last four notes of bar 3 where they are. Let me hear bars

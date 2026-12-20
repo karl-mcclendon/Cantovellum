@@ -59,7 +59,7 @@ em { color: var(--leaf); white-space: nowrap }
 .secondary span { font-size: 18px }
 #listen { scroll-margin: 24px }
 .studio { border-radius: 18px; background: #fffefa; box-shadow: 0 20px 40px -15px #1c433626, 0 0 0 1px #25362726; overflow: hidden }
-.transport, .piece, .timeline, .versions, figcaption { display: flex; align-items: center }
+.transport, .piece, .timeline { display: flex; align-items: center }
 .transport { padding: 18px 24px; gap: clamp(20px, 4vw, 56px); justify-content: space-between }
 .piece { gap: 14px }
 #play { display: grid; place-items: center; border-radius: 50%; width: 48px; height: 48px; background: var(--leaf); color: white }
@@ -68,22 +68,22 @@ em { color: var(--leaf); white-space: nowrap }
 .piece h2 { font-size: 25px; font-weight: 500; letter-spacing: -.03em }
 small { font-size: 13px; color: var(--muted) }
 .timeline { flex: 1; gap: 22px }
-.wave { flex: 1; mask: url(wave.svg) center / 100% 100%; height: 38px }
-progress { display: block; width: 100%; height: 100%; appearance: none; border: 0; background: #9bbfb1; color: var(--leaf) }
+.wave { position: relative; flex: 1; height: 44px }
+.wave:focus-within { outline: 3px solid #1e77cb; outline-offset: 4px }
+#seek { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0 }
+#seek:enabled { cursor: pointer }
+progress { display: block; width: 100%; height: 100%; appearance: none; border: 0; background: #9bbfb1; color: var(--leaf); mask: url(wave.svg) center / 100% 38px no-repeat }
 progress::-webkit-progress-bar { background: #9bbfb1 }
 progress::-webkit-progress-value { background: var(--leaf) }
 progress::-moz-progress-bar { background: var(--leaf) }
 #time { white-space: nowrap; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums }
-.versions { gap: 3px; border-radius: 10px; background: #edf0ea; padding: 4px }
-.versions button { padding: 8px 16px; font-size: 14px; font-weight: 550; color: #43534d; background: transparent; border-radius: 7px }
-.versions button:hover { background: #f9f9f6 }
-.versions [aria-pressed=true] { color: var(--leaf); background: #fff; box-shadow: 0 1px 4px #1c281e30 }
+.credits { font-size: 14px; color: var(--muted); border-left: 1px solid var(--rule); padding-left: 24px }
+.credits strong { font-weight: 600; color: var(--ink); white-space: nowrap }
+#fallback { font-weight: 600; color: var(--leaf) }
 .score { display: block; cursor: zoom-in }
 .score:focus-visible { outline-offset: -4px }
 .score img { width: 100%; height: auto }
-figcaption { align-items: baseline; justify-content: space-between; gap: 22px; padding: 20px 4px 0; color: var(--muted); font-size: 15px }
-figcaption span, #start p { text-wrap: pretty }
-figcaption a { white-space: nowrap; font-weight: 600; color: var(--leaf) }
+#start p { text-wrap: pretty }
 #start { display: grid; grid-template-columns: .85fr 1.15fr; gap: 10%; margin-top: 84px; border-top: 1px solid var(--rule); padding-block: 76px }
 #start h2 { margin: 14px 0 20px }
 #start p:not(.label) { color: var(--muted); font-size: 17px; line-height: 1.6 }
@@ -105,6 +105,7 @@ footer span { margin-right: auto }
   .intro::after { left: 83% }
   .timeline { gap: 12px }
   .transport { padding: 14px 16px; gap: 20px }
+  .credits { padding-left: 16px }
   #start { gap: 5% }
   footer span { width: 100% }
 }
@@ -127,15 +128,14 @@ footer span { margin-right: auto }
   .actions { margin-top: 24px; gap: 9px }
   .actions a { font-size: 15px; min-height: 46px; padding: 0 14px; gap: 7px }
   .studio { border-radius: 12px }
-  .transport { flex-wrap: wrap; gap: 12px; padding: 14px }
+  .transport { flex-wrap: wrap; gap: 8px 12px; padding: 14px }
   .timeline { order: 3; flex-basis: 100% }
-  .wave { height: 25px }
+  progress { mask-size: 100% 32px }
   .piece { gap: 9px }
   .piece h2 { font-size: 21px }
   #play { width: 40px; height: 40px }
-  .versions button { font-size: 13px; padding: 9px }
+  .credits { border: 0; font-size: 13px; padding-left: 0 }
   small { font-size: 12px }
-  figcaption { flex-direction: column; gap: 10px; padding: 16px 0 0 }
   #start { display: block; margin-top: 42px; padding: 42px 0 }
   #start ol { margin-top: 32px }
   li { padding-left: 40px }
@@ -148,13 +148,16 @@ footer span { margin-right: auto }
   .brand img { width: 34px; height: 34px }
   nav { gap: 10px }
   .support svg, nav span { display: none }
-  .piece { flex: 1 }
-  .versions { order: 3; width: 100% }
-  .versions button { flex: 1 }
-  .timeline { flex: 0 1 auto }
-  .wave { display: none }
+  .credits { font-size: 12px }
 }
 @media (max-width: 380px) {
   .support { padding-inline: 7px }
   .actions a { padding: 0 10px; font-size: 14px }
+  .transport { display: grid; grid-template-columns: auto 1fr; gap: 4px }
+  .timeline { display: contents }
+  #time { grid-area: 1 / 2; justify-self: end }
+  .wave, .credits { grid-column: 1 / -1 }
+  .wave { grid-row: 2 }
+  .credits { display: flex; justify-content: space-between; gap: 8px }
+  .credits strong { display: block; font-size: 13px }
 }

@@ -140,7 +140,7 @@ extension StaffCanvas: NSViewToolTipOwner, NoteCanvas {
         guard workspace.correcting, workspace.selectedNoteIDs.count == 1,
               let i = score.tracks.firstIndex(where: { $0.id == workspace.selectedTrackID }),
               let note = score.tracks[i].notes.first(where: { workspace.selectedNoteIDs.contains($0.id) }) else { return nil }
-        let right = grid.cursorX(note.start + note.duration)
+        let right = grid.x(note.start + note.duration)
         return (i, note, CGRect(x: right-9, y: staff.rows[i].bottom - 18, width: 18, height: 18))
     }
 
@@ -371,13 +371,15 @@ extension StaffCanvas: NSViewToolTipOwner, NoteCanvas {
         case .erase:
             if let hit = hit(pos, i) { erased.insert(hit.note.id) }
         case .write(var entry):
-            let finish = workspace.snapped(grid.tick(pos.x))
-            if finish > entry.tick && delta.x > 3 { entry.duration = finish-entry.tick }
+            let finish = grid.tick(pos.x)
+            if finish > entry.tick && delta.x > 3 {
+                entry.duration = workspace.dragDuration(from: entry.tick, to: finish, original: entry.duration)
+            }
             guide = entry
         case .resize(let note):
-            let end = workspace.snapped(grid.tick(pos.x))
-            guide = StaffGuide(row: i, pitch: note.pitch, tick: note.start,
-                               duration: min(grid.length - note.start, max(min(workspace.snap, note.duration), end-note.start)),
+            let end = grid.tick(grid.x(note.start + note.duration) + delta.x)
+            let length = workspace.dragDuration(from: note.start, to: end, original: note.duration)
+            guide = StaffGuide(row: i, pitch: note.pitch, tick: note.start, duration: length,
                                spelling: note.spelling, action: .resize)
         case .marquee(let existing):
             let rect = CGRect(x: min(gesture.origin.x, pos.x), y: min(gesture.origin.y, pos.y),
@@ -470,7 +472,7 @@ extension StaffCanvas: NSViewToolTipOwner, NoteCanvas {
            let i = score.tracks.firstIndex(where: { $0.id == workspace.selectedTrackID }) {
             let y = staff.rows[i].bottom - durationInset - 2
             let start = grid.x(range.lowerBound)
-            let end = grid.cursorX(range.upperBound)
+            let end = grid.x(range.upperBound)
             pen.line(start, y, end, y, color, 1.6)
             for x in [start, end] { pen.line(x, y - 4, x, y, color, 1.6) }
         }
@@ -484,7 +486,7 @@ extension StaffCanvas: NSViewToolTipOwner, NoteCanvas {
         let row = staff.rows[guide.row]
         let s = grid.space
         let x = grid.x(guide.tick)
-        let end = grid.cursorX(guide.tick + guide.duration)
+        let end = grid.x(guide.tick + guide.duration)
         let note = Note(pitch: guide.pitch, spelling: guide.spelling)
         let step = grid.key.step(note)
         let y = row.y(step, space: s)

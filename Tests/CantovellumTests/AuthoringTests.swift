@@ -161,6 +161,96 @@ final class AuthoringTests: XCTestCase {
     }
 
     @MainActor
+    private func canvas(_ panel: EditorPanel, in studio: Studio) throws
+        -> (view: NSView, position: (Int) -> NSPoint, handle: (Int) -> NSPoint) {
+        if panel == .score {
+            let staff = try XCTUnwrap(studio.find(StaffCanvas.self))
+            return (staff, { tick in
+                NSPoint(x: staff.grid.x(tick) - staff.offset.x,
+                        y: staff.staff.rows[0].y(28, space: staff.grid.space) - staff.offset.y)
+            }, { tick in
+                NSPoint(x: staff.grid.x(tick) - staff.offset.x, y: staff.staff.rows[0].bottom - 9 - staff.offset.y)
+            })
+        }
+        let roll = try XCTUnwrap(studio.find(RollCanvas.self))
+        let y: CGFloat = 24 + (127 - 60) * 16 + 8
+        return (roll, { NSPoint(x: 60 + CGFloat($0) * 0.2 + 1, y: y) },
+                      { NSPoint(x: 60 + CGFloat($0) * 0.2 - 2, y: y) })
+    }
+
+    @MainActor
+    func testDottedResizeAndDragEntryInBothEditors() async throws {
+        for panel in [EditorPanel.score, .pianoRoll] {
+            let note = Note(pitch: 60, start: 480, duration: 240)
+            let track = Track(notes: [note])
+            let w = Workspace(score: Score(bars: 2, tracks: [track]))
+            w.panel = panel
+            w.selectNote(note.id, trackID: track.id)
+            let studio = Studio(w)
+            defer { w.conductor.stop(); studio.window.close() }
+            await Task.yield()
+            studio.host.layoutSubtreeIfNeeded()
+            let (view, position, handle) = try canvas(panel, in: studio)
+            let original = w.score
+            try studio.mouse(.leftMouseDown, in: view, at: handle(720))
+            try studio.mouse(.leftMouseDragged, in: view, at: handle(840))
+            XCTAssertEqual(w.score, original)
+            if let staff = view as? StaffCanvas { XCTAssertEqual(staff.guide?.duration, 360) }
+            try await studio.snapshot("DottedResize-\(panel)")
+            try studio.mouse(.leftMouseUp, in: view, at: handle(840))
+            XCTAssertEqual(w.selectedNotes.map(\.start), [480])
+            XCTAssertEqual(w.selectedNotes.map(\.duration), [360])
+            XCTAssertTrue(w.isDotted)
+            XCTAssertEqual(w.entryTick, 840)
+            w.undo()
+            XCTAssertEqual(w.score, original)
+            w.chooseTool(.pencil)
+            await Task.yield()
+            studio.host.layoutSubtreeIfNeeded()
+            try studio.mouse(.leftMouseDown, in: view, at: position(1680))
+            try studio.mouse(.leftMouseDragged, in: view, at: position(1860))
+            try studio.mouse(.leftMouseUp, in: view, at: position(1860))
+            XCTAssertEqual(w.selectedNotes.map(\.start), [1680])
+            XCTAssertEqual(w.selectedNotes.map(\.duration), [180])
+            XCTAssertEqual(w.entryTick, 1860)
+            XCTAssertEqual(w.duration, 240)
+            XCTAssertEqual(w.snap, 240)
+            w.chooseTool(.pointer)
+            await Task.yield()
+            studio.host.layoutSubtreeIfNeeded()
+            try studio.mouse(.leftMouseDown, in: view, at: handle(1860))
+            try studio.mouse(.leftMouseDragged, in: view, at: handle(1920))
+            try studio.mouse(.leftMouseUp, in: view, at: handle(1920))
+            XCTAssertEqual(w.selectedNotes.map(\.duration), [240])
+            w.undo()
+            XCTAssertEqual(w.selectedTrack?.notes.last?.duration, 180)
+            w.undo()
+            XCTAssertEqual(w.score, original)
+        }
+    }
+
+    @MainActor
+    func testPianoRollGroupResizeUsesGrabbedNoteAndOptionBypassesSnap() async throws {
+        let part = Track(notes: [Note(pitch: 60, start: 480, duration: 240), Note(pitch: 64, start: 960, duration: 480)])
+        let w = Workspace(score: Score(bars: 1, tracks: [part]))
+        w.panel = .pianoRoll
+        w.selectedNoteIDs = Set(part.notes.map(\.id))
+        let studio = Studio(w)
+        defer { w.conductor.stop(); studio.window.close() }
+        await Task.yield()
+        studio.host.layoutSubtreeIfNeeded()
+        let (roll, _, handle) = try canvas(.pianoRoll, in: studio)
+        for flags: NSEvent.ModifierFlags in [[], .option] {
+            try studio.mouse(.leftMouseDown, in: roll, at: handle(720), modifiers: flags)
+            try studio.mouse(.leftMouseDragged, in: roll, at: handle(845), modifiers: flags)
+            try studio.mouse(.leftMouseUp, in: roll, at: handle(845), modifiers: flags)
+            XCTAssertEqual(w.selectedNotes.map(\.duration), flags.isEmpty ? [360, 600] : [365, 605])
+            w.undo()
+            XCTAssertEqual(w.selectedTrack, part)
+        }
+    }
+
+    @MainActor
     func testOneShotEntryCancelledDragsAndRulerGesturesInBothEditors() async throws {
         for panel in [EditorPanel.score, .pianoRoll] {
             let w = Workspace(score: Score(bars: 3, tracks: [Track()]))
@@ -169,21 +259,7 @@ final class AuthoringTests: XCTestCase {
             defer { w.conductor.stop(); studio.window.close() }
             await Task.yield()
             studio.host.layoutSubtreeIfNeeded()
-            let view: NSView
-            let position: (Int) -> NSPoint
-            if panel == .score {
-                let staff = try XCTUnwrap(studio.find(StaffCanvas.self))
-                view = staff
-                position = { tick in
-                    NSPoint(x: staff.grid.x(tick) - staff.offset.x,
-                            y: staff.staff.rows[0].y(28, space: staff.grid.space) - staff.offset.y)
-                }
-            } else {
-                view = try XCTUnwrap(studio.find(RollCanvas.self))
-                position = { tick in
-                    NSPoint(x: 60 + CGFloat(tick) * 0.2 + 1, y: 24 + (127 - 60) * 16 + 8)
-                }
-            }
+            let (view, position, _) = try canvas(panel, in: studio)
             try studio.click(view, at: position(480))
             XCTAssertEqual(w.entryTick, 480)
             XCTAssertNil(w.undoName)

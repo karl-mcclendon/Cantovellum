@@ -5,6 +5,26 @@ import XCTest
 
 final class NoteEntryTests: XCTestCase {
     @MainActor
+    func testDragDurationsRespectNoteStartsGridAndScoreBounds() async {
+        let w = Workspace(score: Score(bars: 2, tracks: [Track()]))
+        defer { w.conductor.stop() }
+        w.snap = 480
+        for start in [0, 160, 480] {
+            for length in [60, 90, 120, 180, 240, 360, 480, 720, 960, 1440, 1920, 2880] {
+                XCTAssertEqual(w.dragDuration(from: start, to: start + length + 2, original: 240), length)
+            }
+        }
+        XCTAssertEqual(w.dragDuration(from: 480, to: 481, original: 240), 60)
+        XCTAssertEqual(w.dragDuration(from: 480, to: 805, original: 325), 325)
+        XCTAssertEqual(w.dragDuration(from: 3600, to: 4000, original: 180), 240)
+        w.snap = 160
+        XCTAssertEqual(w.dragDuration(from: 160, to: 480, original: 180), 320)
+        XCTAssertEqual(w.dragDuration(from: 160, to: 340, original: 320), 180)
+        w.snap = 40
+        XCTAssertEqual(w.dragDuration(from: 160, to: 100, original: 240), 40)
+    }
+
+    @MainActor
     func testTripletEntryAndLengthModifiersKeepGridIndependent() async throws {
         let w = Workspace(score: Score(bars: 2, tracks: [Track()]))
         defer { w.conductor.stop() }

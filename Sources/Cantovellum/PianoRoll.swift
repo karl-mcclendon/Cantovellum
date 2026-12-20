@@ -217,6 +217,15 @@ final class RollCanvas: NSView, NoteCanvas {
         ])
     }
 
+    private func drawLabel(_ label: String, above box: NSRect, color: NSColor) {
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        let width = ceil((label as NSString).size(withAttributes: [.font: font]).width) + 8
+        let x = max(left, min(dragMode == nil ? box.minX : box.maxX - width, visibleRect.maxX - width))
+        let y = box.minY < top + 20 ? box.maxY + 2 : box.minY - 19
+        fill(NSRect(x: x, y: y, width: width, height: 17), NSColor(.studioBase))
+        drawText(label, x + 4, y + 2, color, size: 11)
+    }
+
     private func fill(_ rect: NSRect, _ color: NSColor) {
         color.setFill()
         rect.fill()
@@ -286,8 +295,13 @@ final class RollCanvas: NSView, NoteCanvas {
             fill(NSRect(x: x, y: top, width: 6, height: 4), accent)
         }
         if dragMode == .draw {
-            let box = rect(entry(at: start, through: point, w: w))
+            let note = entry(at: start, through: point, w: w)
+            let box = rect(note)
             fill(box, partColor.withAlphaComponent(0.75))
+            drawLabel(Workspace.durationName(note.duration), above: box, color: accent)
+        } else if dragMode == .resize, var note = anchorNote {
+            note.duration += dragOffset
+            drawLabel(Workspace.durationName(note.duration), above: rect(note), color: accent)
         } else if dragMode == nil, w.tool == .pencil, let hover,
                   hover.x < xAt(w.score.lengthTicks), !visibleNotes.contains(where: { rect($0).contains(hover) }) {
             let note = entry(at: hover, through: hover, w: w)
@@ -296,10 +310,7 @@ final class RollCanvas: NSView, NoteCanvas {
             let box = rect(note)
             fill(box, color.withAlphaComponent(0.45))
             let label = "\(w.score.keySignature.name(note))   \(w.position(note.start))"
-            let x = min(box.minX, grid.maxX - 106)
-            let y = box.minY < top + 20 ? box.maxY + 2 : box.minY - 19
-            fill(NSRect(x: x, y: y, width: 106, height: 17), NSColor(.studioBase))
-            drawText(label, x + 4, y + 2, color, size: 11)
+            drawLabel(label, above: box, color: color)
         } else if dragMode == .marquee {
             fill(marquee, partColor.withAlphaComponent(0.2))
             partColor.setStroke()
@@ -365,10 +376,18 @@ final class RollCanvas: NSView, NoteCanvas {
     }
 
     private func entry(at start: NSPoint, through end: NSPoint, w: Workspace) -> Note {
-        let a = w.entryOnset(near: tickAt(start.x))
-        let b = w.snapped(tickAt(end.x))
-        let onset = end.x + 4 < start.x ? min(a, b) : a
-        let length = min(w.score.lengthTicks - onset, abs(end.x - start.x) < 4 || a == b ? w.duration : abs(b - a))
+        var onset = w.entryOnset(near: tickAt(start.x))
+        let finish = tickAt(end.x)
+        var length = min(w.score.lengthTicks - onset, w.duration)
+        if end.x - start.x >= 4, finish > onset {
+            length = w.dragDuration(from: onset, to: finish, original: length)
+        } else if start.x - end.x >= 4 {
+            let earlier = w.snapped(finish)
+            if earlier < onset {
+                length = onset - earlier
+                onset = earlier
+            }
+        }
         return Note(pitch: pitchAt(start), start: onset, duration: length, velocity: 96)
     }
 
@@ -447,8 +466,16 @@ final class RollCanvas: NSView, NoteCanvas {
         case .move, .resize:
             let selection = w.selectedNotes
             guard let anchor = anchorNote, !selection.isEmpty else { return }
-            let resolution = event.modifierFlags.contains(.option) ? 1 : w.snap
-            let delta = Int(((point.x - start.x) / (scale * CGFloat(resolution))).rounded()) * resolution
+            let movement = (point.x - start.x) / scale
+            let delta: Int
+            if event.modifierFlags.contains(.option) {
+                delta = Int(movement.rounded())
+            } else if dragMode == .resize {
+                let end = anchor.start + anchor.duration + Int(movement.rounded())
+                delta = w.dragDuration(from: anchor.start, to: end, original: anchor.duration) - anchor.duration
+            } else {
+                delta = Int((movement / CGFloat(w.snap)).rounded()) * w.snap
+            }
             let lower = dragMode == .resize ? 1 - selection.map(\.duration).min()! : -selection.map(\.start).min()!
             let upper = w.score.lengthTicks - selection.map { $0.start + $0.duration }.max()!
             dragOffset = min(upper, max(lower, delta))

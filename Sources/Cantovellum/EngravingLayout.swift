@@ -41,6 +41,8 @@ struct StaffRhythm {
         return result.sorted { $0.ticks > $1.ticks }
     }()
 
+    static let byLength = Dictionary(uniqueKeysWithValues: values.map { ($0.ticks, $0) })
+
     static func closest(_ duration: Int) -> StaffRhythm {
         values.min { abs($0.ticks - duration) < abs($1.ticks - duration) } ?? .whole
     }
@@ -50,7 +52,7 @@ struct StaffRhythm {
         var tick = start
         while tick < end {
             let length = end - tick
-            if !rest, let exact = values.first(where: { $0.ticks == length }) {
+            if !rest, let exact = byLength[length] {
                 draw(tick, exact)
                 break
             }
@@ -63,7 +65,7 @@ struct StaffRhythm {
             if rest && shift == 0 && length > beat && length % beat != 0 {
                 span = length - length % beat
             }
-            let exact = values.first { $0.ticks == span }
+            let exact = byLength[span]
             let simple = values.first { $0.ticks <= span && !$0.triplet && $0.dots < 2 }
             let value = exact ?? simple ?? closest(span)
             draw(tick, value)
@@ -345,7 +347,9 @@ struct EngravedPart {
             high = max(high, step)
             low = min(low, step)
             let start = min(geometry.length - 1, Self.displayedTick(note.start))
-            let end = min(geometry.length, max(start + 1, Self.displayedTick(note.start + note.duration)))
+            let finish = note.start + note.duration
+            let exact = start == note.start && StaffRhythm.byLength[note.duration] != nil
+            let end = min(geometry.length, max(start + 1, exact ? finish : Self.displayedTick(finish)))
             var segment = start
             while segment < end {
                 let stop = min(end, (segment / bar + 1) * bar)

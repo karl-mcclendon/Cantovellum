@@ -90,10 +90,9 @@ extension Workspace {
     }
 
     var paletteRhythm: StaffRhythm? {
-        guard let ticks = shownDuration else { return nil }
-        return StaffRhythm.values.first {
-            $0.ticks == ticks && $0.dots <= 1 && Self.noteLengths.indices.contains($0.power)
-        }
+        guard let ticks = shownDuration, let rhythm = StaffRhythm.byLength[ticks],
+              rhythm.dots <= 1, Self.noteLengths.indices.contains(rhythm.power) else { return nil }
+        return rhythm
     }
 
     var isDotted: Bool { paletteRhythm?.dots == 1 }
@@ -155,6 +154,25 @@ extension Workspace {
     func toggleChord() {
         if !entering { chooseTool(.pencil) }
         chord.toggle()
+    }
+
+    private static let dragLengths = noteLengths.flatMap { [$0, $0 * 3 / 2] }
+
+    func dragDuration(from start: Int, to end: Int, original: Int) -> Int {
+        let available = score.lengthTicks - start
+        guard available > 0 else { return 0 }
+        let target = min(available, max(1, end - start))
+        let step = max(1, snap)
+        let bar = score.ticksPerBar
+        let offset = start % bar
+        let firstGrid = min(step - offset % step, bar - offset)
+        var best = max(firstGrid, snapped(end) - start)
+        for length in Self.dragLengths + [original] where length > 0 && length <= available {
+            let distance = abs(length - target)
+            let closest = abs(best - target)
+            if distance < closest || (distance == closest && length > best) { best = length }
+        }
+        return best
     }
 
     func entryOnset(near tick: Int) -> Int {

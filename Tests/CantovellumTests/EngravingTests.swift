@@ -232,6 +232,17 @@ final class EngravingTests: XCTestCase {
                        [1, 3, 3])
     }
 
+    func testDottedSixteenthAtTripletOnsetKeepsItsDot() throws {
+        let note = Note(start: 160, duration: 180)
+        let score = Score(bars: 1, tracks: [Track(notes: [note])])
+        let row = try XCTUnwrap(EngravingLayout(score: score, zoom: 1).rows.first)
+        let columns = try XCTUnwrap(row.measures[0]?.columns)
+        XCTAssertEqual(columns.map(\.tick), [160])
+        XCTAssertEqual(columns.first?.value.ticks, 180)
+        XCTAssertEqual(columns.first?.value.dots, 1)
+        XCTAssertEqual(columns.first?.heads.first?.tied, false)
+    }
+
     func testWrittenPitchAndLengthOnAnOffbeat() throws {
         var note = Note(pitch: 65, start: 1680, duration: 720, spelling: "F4")
         note.marks = [.accent, .staccato]

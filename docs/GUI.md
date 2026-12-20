@@ -127,9 +127,11 @@ space to insert one note and stay in Select.
    same row. Open **Markings** for the optional writing inspector.
 
 **Grid** sets the spacing for snapped positions within each bar. Changing
-it leaves the duration and existing notes unchanged. For example, a dotted
-quarter on an eighth grid advances three divisions. To place triplets
-with the mouse, choose the matching **T** grid, such as **1/8 T**.
+it leaves the duration and existing notes unchanged. In Score and Piano Roll,
+drag right in Write or resize a note to choose a plain or dotted length.
+The preview shows the duration before you release the mouse. A dotted
+eighth is available even on a **1/8** grid. To place triplets with the mouse,
+choose the matching **T** grid, such as **1/8 T**.
 
 **♭**, **♮** and **♯** apply to the next note in Write. For a relative
 change, **⌥**-click raises the in-key pitch one semitone and **⇧⌥**-click

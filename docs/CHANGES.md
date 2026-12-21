@@ -1,5 +1,19 @@
 # Cantovellum releases
 
+## 0.1.3
+
+Use **Save Ensemble as Palette** to reuse the parts and instruments from
+a score. Each new score keeps its own copy of the setup.
+
+Choose percussion sounds by name, audition them and place them on a
+shared staff or separate one-line staves. Set the position and notehead
+for each sound. MusicXML export includes the unpitched notes and their
+drum assignments.
+
+**Compatibility** — Scores saved with named percussion require
+Cantovellum 0.1.3 or later. Keep a copy of the original if you need to
+open it in an earlier version.
+
 ## 0.1.2
 
 Score and Piano Roll now share note entry and playback controls. Drag to

@@ -37,7 +37,7 @@ enum MCP {
                 result = [
                     "protocolVersion": version,
                     "capabilities": ["tools": ["listChanged": false]],
-                    "serverInfo": ["name": "cantovellum", "version": "0.1.2"],
+                    "serverInfo": ["name": "cantovellum", "version": "0.1.3"],
                     "instructions": "Compose with the musician on the same editable Cantovellum score. " +
                         "Use the brief, piano sketches and timed directions for musical context. " +
                         "Read motif intent and guidance or sketchGuidance for focused bars, spots and passages. " +

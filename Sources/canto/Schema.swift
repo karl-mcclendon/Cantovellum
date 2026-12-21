@@ -445,7 +445,7 @@ enum Canto {
             "bypass": .bool, "patch": .text("Patch and edition label for this track"),
             "clef": .choice(Clef.allCases.map(\.rawValue)), "volume": .number(0, 1), "pan": .number(-1, 1),
             "reverb": .number(0, 1), "mute": .bool, "solo": .bool, "instrument": .nullable(.namedObject(instrument, plugin)),
-            "instrumentRevision": revision,
+            "instrumentRevision": revision, "hits": hitSelection,
             "effects": .array(plugin, 0)
         ]
         let aux: Fields = [
@@ -468,8 +468,10 @@ enum Canto {
         let motifNotes = Field.array(.object(note, sketchNote), 0)
         let techniqueID = Field.text("Patch technique ID from sound.techniques in playback analysis")
         expression["playbackTechnique"] = .nullable(techniqueID)
-        let addNote = expression.merging(["id": id]) { old, _ in old }
-        let notes = Field.array(.object(note, addNote), 1)
+        let addNote = expression.merging([
+            "id": id, "hit": hit, "pitch": .namedNumber("Scientific pitch or selected percussion key. Omit for a named hit.", 0, 127)
+        ]) { old, _ in old }
+        let notes = Field.array(.object(["start": position], addNote), 1)
         let trigger = Field.object(["kind": .choice(TriggerKind.allCases.map(\.rawValue))], [
             "number": midi, "value": midi, "leadTicks": .integer(0, 480)
         ])
@@ -500,8 +502,8 @@ enum Canto {
         register("effect.set", ["index": slot, "bypass": .bool], channel, oneOf: ["track", "aux"])
         register("effect.move", ["index": slot, "to": slot], channel, oneOf: ["track", "aux"])
         register("effect.remove", ["index": slot], channel, oneOf: ["track", "aux"])
-        register("sound.apply", ["track": id, "sound": sound], ["soundRevision": revision])
-        register("instrument.apply", ["track": id, "instrument": instrument], ["instrumentRevision": revision])
+        register("sound.apply", ["track": id, "sound": sound], ["soundRevision": revision, "hits": hitSelection])
+        register("instrument.apply", ["track": id, "instrument": instrument], ["instrumentRevision": revision, "hits": hitSelection])
         register("sound.template", ["track": id, "template": .choice(SoundTemplate.allCases.map(\.rawValue))])
         register("sound.technique.set", ["track": id, "id": id, "name": .text(), "trigger": trigger])
         register("sound.technique.remove", ["track": id, "id": techniqueID])
@@ -513,10 +515,10 @@ enum Canto {
             "trigger": trigger,
             "gate": .number(0.05, 2), "velocity": .integer(-126, 126), "repeatTremolo": .bool
         ])
-        register("note.add", note.merging(["track": id]) { old, _ in old }, addNote)
+        register("note.add", ["track": id, "start": position], addNote)
         register("notes.add", ["track": id, "notes": notes])
         let notePatch = note.merging(expression) { old, _ in old }
-        register("note.set", ["id": id, "track": id], notePatch)
+        register("note.set", ["id": id, "track": id], notePatch.merging(["hit": hit]) { old, _ in old })
         register("note.remove", ["id": id, "track": id])
         let selection: Fields = ["noteIDs": .array(id, 1), "bars": .text("One-based bars, e.g. 2-5. Select attacks only."),
                                  "passage": .text("Passage ID on this track")]
@@ -525,7 +527,7 @@ enum Canto {
         }
         registerSelection("notes.set", expression.merging([
             "transpose": .integer(-127, 127), "shift": .integer(-Int(Int32.max), Int(Int32.max)),
-            "velocityDelta": .integer(-126, 126)
+            "velocityDelta": .integer(-126, 126), "hit": hit
         ]) { old, _ in old })
         registerSelection("notes.remove")
         registerSelection("notes.duplicate", [

@@ -14,7 +14,7 @@ public struct SoundLibrary: Sendable {
         })
 
         func validate() throws {
-            guard (1...2).contains(schemaVersion), (0..<Int.max).contains(revision) else {
+            guard (1...3).contains(schemaVersion), (0..<Int.max).contains(revision) else {
                 throw ScoreError.invalid("Unsupported sound library version.")
             }
             var ids = Set<String>()
@@ -152,6 +152,25 @@ public struct SoundLibrary: Sendable {
             }
             sound.revision += 1
             update.sounds[i] = sound
+            if var palettes = update.palettes {
+                for index in palettes.indices {
+                    var palette = palettes[index]
+                    for p in palette.parts.indices {
+                        let row = palette.parts[p]
+                        guard row.instrumentID == sound.id, row.snapshot == nil, let hits = row.percussion else { continue }
+                        do {
+                            palette.parts[p].percussion = try sound.remapPercussion(hits)
+                        } catch {
+                            throw ScoreError.invalid("\(palette.name) uses \(row.name). \(error.localizedDescription)")
+                        }
+                    }
+                    if palette != palettes[index] {
+                        palette.revision += 1
+                        palettes[index] = palette
+                    }
+                }
+                update.palettes = palettes
+            }
         } else {
             guard sound.revision == 0 else {
                 throw ScoreError.invalid("This sound is no longer in the library. Save it as a new sound.")
@@ -236,7 +255,7 @@ public struct SoundLibrary: Sendable {
             let assigned = track.currentSound
             let current = PalettePart.builtIns[assigned.id] ?? sounds.first { $0.id == assigned.id }
             return PalettePart(name: track.name, instrumentID: assigned.id, clef: track.clef,
-                               snapshot: current == assigned ? nil : assigned)
+                               snapshot: current == assigned ? nil : assigned, percussion: track.percussion)
         }
         return InstrumentPalette(name: name, parts: parts)
     }
@@ -246,14 +265,21 @@ public struct SoundLibrary: Sendable {
         return try palette.parts.map { part in
             let preset = try resolve(part)
             try preset.requireCapturedPatch()
-            return try preset.makeTrack(name: part.name, clef: part.clef)
+            var track = try preset.makeTrack(name: part.name, clef: part.clef)
+            track.percussion = part.percussion
+            return track
         }
     }
 
     private mutating func commit(_ update: Catalog) throws {
         guard url.isFileURL else { throw ScoreError.invalid("Choose a local sound library.") }
         var next = update
-        if next.palettes != nil || next.sounds.contains(where: \.hasInstrumentMetadata) {
+        if next.schemaVersion == 3 || next.sounds.contains(where: { $0.percussionMap != nil }) ||
+            next.palettes?.contains(where: { palette in
+                palette.parts.contains { $0.percussion != nil || $0.snapshot?.percussionMap != nil }
+            }) == true {
+            next.schemaVersion = 3
+        } else if next.palettes != nil || next.sounds.contains(where: \.hasInstrumentMetadata) {
             next.schemaVersion = 2
         }
         next.revision += 1

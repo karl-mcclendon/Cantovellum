@@ -37,6 +37,14 @@ enum Audition {
                         at tick: Int, playbackTechnique: String? = nil) -> Score {
         var preview = track
         let step = Score.ppq
+        if let hits = track.percussion, let first = track.percussionHit(pitch) ?? hits.first {
+            preview.notes = [first, hits.first(where: { $0.id != first.id }) ?? first, first].enumerated().map { index, hit in
+                Note(pitch: hit.pitch, start: index * step, duration: step, articulation: index == 1 ? articulation : .normal)
+            }
+            preview.mute = false
+            preview.controls = controls(on: track, at: tick)
+            return Score(tempo: score.tempo, bars: 1, tracks: [preview], auxes: score.auxes)
+        }
         let sound = track.currentSound
         let technique = playbackTechnique.flatMap { sound.playableTechnique(id: $0) }
         let middle = technique.map { sound.auditionRange(for: $0) } ?? sound.auditionRange(for: articulation)

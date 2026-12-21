@@ -191,7 +191,7 @@ extension ScoreReview {
         var byID: [String: Note] = [:]
         var groups: [String: [ThemeEntry]] = [:]
         for part in parts {
-            guard let uses = passages[part.track.id] else { continue }
+            guard !part.unpitched, let uses = passages[part.track.id] else { continue }
             let linked = Set(uses.flatMap(\.noteIDs))
             for note in part.track.notes where linked.contains(note.id) { byID[note.id] = note }
             for use in uses {

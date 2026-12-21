@@ -47,6 +47,8 @@ enum MCP {
                         "Search configured instruments with canto_instruments. Use canto_instrument_save to create or revise. " +
                         "In canto_edit set instrument on track.add or instrument.apply. " +
                         "Find palettes with canto_palettes, save ordered parts with canto_palette_save or capture a score with canto_palette_capture. " +
+                        "For percussion inspect drumHits with canto_instruments. Set hits on each staff, split=true for separate palette rows, " +
+                        "then use hit instead of pitch for note entry. " +
                         "Use palette in canto_new to copy the assignments into an independent score. " +
                         "Pass Copy Reference JSON to canto_read, or select track and bars, motif (piano sketch), spot (timed direction) or passage (linked notes). " +
                         "Use compact to omit preset bytes or bars with exact for chronological notes and positions. " +

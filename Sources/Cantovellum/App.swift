@@ -446,21 +446,58 @@ final class EditorWindow: NSWindow {
 }
 
 extension Workspace {
+    private struct CopiedHits: Codable {
+        let notes: [Note]
+        let hitIDs: [String]
+    }
+
     private var noteType: NSPasteboard.PasteboardType { .init("local.cantovellum.notes") }
     var canPaste: Bool { selectedTrack != nil && NSPasteboard.general.availableType(from: [noteType]) != nil }
 
     func copySelection(to board: NSPasteboard = .general) {
-        guard let data = try? JSONEncoder().encode(selectedNotes) else { return }
+        guard let track = selectedTrack else { return }
+        let notes = selectedNotes
+        let data: Data?
+        if track.percussion != nil {
+            let ids = notes.compactMap { track.percussionHit($0.pitch)?.id }
+            guard ids.count == notes.count else { return }
+            data = try? JSONEncoder().encode(CopiedHits(notes: notes, hitIDs: ids))
+        } else {
+            data = try? JSONEncoder().encode(notes)
+        }
+        guard let data else { return }
         board.clearContents()
         board.setData(data, forType: noteType)
     }
 
     func pasteNotes(from board: NSPasteboard = .general) {
-        guard let data = board.data(forType: noteType),
-              let notes = try? JSONDecoder().decode([Note].self, from: data),
-              notes.allSatisfy({ (0...614_400_000).contains($0.start) && (1...614_400_000).contains($0.duration) })
-        else { return }
-        guard !stepSuspended else { return }
+        guard !stepSuspended, let track = selectedTrack, let data = board.data(forType: noteType) else { return }
+        let decoder = JSONDecoder()
+        var notes: [Note]
+        if let copy = try? decoder.decode(CopiedHits.self, from: data) {
+            guard let hits = track.percussion, copy.notes.count == copy.hitIDs.count else {
+                showNotice("Paste named percussion onto a staff with the same hits.")
+                return
+            }
+            notes = copy.notes
+            for i in notes.indices {
+                let id = copy.hitIDs[i]
+                guard let hit = hits.first(where: { $0.id == id }) else {
+                    showNotice("\(track.name) has no hit for \(id). Nothing was pasted.")
+                    return
+                }
+                notes[i].pitch = hit.pitch
+                notes[i].spelling = nil
+            }
+        } else {
+            guard let copy = try? decoder.decode([Note].self, from: data) else { return }
+            guard track.percussion == nil else {
+                showNotice("Copy from a named percussion staff to paste into \(track.name).")
+                return
+            }
+            notes = copy
+        }
+        guard notes.allSatisfy({ (0...614_400_000).contains($0.start) && (1...614_400_000).contains($0.duration) }) else { return }
         stepChord = StepChord()
         insert(notes, at: entryTick)
     }

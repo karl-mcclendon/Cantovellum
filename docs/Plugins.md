@@ -46,9 +46,9 @@ and keep the name Flute II. A score can open without the original library.
   Select a palette and click **New Score from Palette**.
 - To build a reusable template, click **New Palette**. Choose an
   instrument by name, plug-in or family and click **Add Part** for each
-  line. You can use the same
-  instrument twice. Name the parts independently. Focus a part name and
-  use **⌥↑** or **⌥↓** to reorder. Click **Save Palette**.
+  line. You can use the same instrument twice. Name the parts independently.
+  Drag the handle to the left of a part to reorder it, or focus the part
+  name and use **⌥↑** or **⌥↓**. Click **Save Palette** to keep the order.
 - **Save Ensemble as Palette** copies names, clefs, order and instrument
   assignments from the score. It leaves out notes, automation and mix.
   For an exact copy of the current ensemble including its routing, use
@@ -58,6 +58,53 @@ Ordinary rows use the latest saved version when you start a score.
 A **Pinned copy** preserves an older or locally edited assignment captured
 from a score. Selecting a library instrument in that row replaces the copy.
 Changing or deleting a palette leaves existing scores intact.
+
+## Untuned percussion
+
+Each palette row becomes a staff with its own mixer strip. A shared staff
+uses one kit and one mix. Separate staves give each player independent
+levels, effects and parts. You can combine both layouts in one palette.
+
+1. In **Instrument Setup → Palettes**, choose **BBCSO Core · Untuned
+   Percussion** or **Built-in Drum Kit**. Choose **Percussion…** to select
+   named hits. **Add Part** still adds the whole kit. For an existing kit
+   row, use the **Percussion…** link beside its part number.
+2. Choose **Bass Drum**, **Snare**, **Triangle** and **Crash** on BBCSO.
+   Audition each hit. Choose **Separate Staves** for four one-line parts
+   or **Shared Staff** for one five-line part. Give the shared staff a name.
+3. Set each hit's position and notehead in the preview. Select an occupied
+   position to swap the two hits. **⌃⌘H** cycles the selected notehead.
+   The MIDI keys stay fixed.
+4. Apply the draft. Reopen **4 hits…** and move Triangle to **New Staff**
+   for a three-hit staff and a separate Triangle. To rejoin them, open
+   **Triangle…** and move its hit to the original staff. Destinations must
+   use the same kit and saved copy. **Use Whole Kit…** removes the layout.
+5. Choose **Save Palette**, then **New Score from Palette**. To add the
+   same layouts directly to an open score, select the instrument in
+   **Instruments** and choose **Percussion…** beside **Add as Part**.
+
+On a single line, every attack plays the assigned hit. On a shared staff,
+hover a position for its name and click to write. Click another assigned
+position at the same beat to stack the hits. Clicking an existing attack
+selects it. Drag horizontally to change timing or vertically to move a
+single note to another assigned hit. A shared staff has 17 positions,
+from the second ledger line below to the second ledger line above.
+
+BBCSO Core uses its 16-key **Hits** bank. Keep a whole kit for other
+keyswitches and techniques. Pitched percussion such as timpani and
+vibraphone uses ordinary pitched parts.
+
+For a captured kit such as Kontakt, open **Instruments → Setup → Set Up
+Percussion…**. Give each hit a unique name, a playable MIDI key and a
+built-in drum fallback. Choose **Apply Changes** and **Save Instrument**.
+The fallback plays when the plug-in is missing or bypassed. A sample such
+as Anvil can use a different drum as an approximation. Editing an existing
+hit's key updates linked palette rows. Existing scores retain their copy.
+
+MIDI export uses the built-in drum keys. MusicXML carries the written
+positions, noteheads, instrument names and fallback keys using the
+[MusicXML percussion format](https://www.w3.org/2021/06/musicxml40/tutorial/percussion/).
+Keep the `.canto` score to preserve the original plug-in and exact hit map.
 
 See the [workflow checklist](InstrumentWorkflows.md) for a mixed ensemble.
 

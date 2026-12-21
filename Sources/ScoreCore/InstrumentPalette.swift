@@ -40,14 +40,16 @@ public struct PalettePart: Identifiable, Codable, Equatable, Sendable {
     public var instrumentID: String
     public var clef: Clef?
     public var snapshot: SoundPreset?
+    public var percussion: [PercussionHit]?
 
     public init(id: String = UUID().uuidString, name: String, instrumentID: String,
-                clef: Clef? = nil, snapshot: SoundPreset? = nil) {
+                clef: Clef? = nil, snapshot: SoundPreset? = nil, percussion: [PercussionHit]? = nil) {
         self.id = id
         self.name = name
         self.instrumentID = instrumentID
         self.clef = clef
         self.snapshot = snapshot
+        self.percussion = percussion
     }
 
     static let builtIns = Dictionary(uniqueKeysWithValues: Instrument.all
@@ -66,11 +68,13 @@ public struct PalettePart: Identifiable, Codable, Equatable, Sendable {
                 }
             }
             try snapshot.validate()
+            if let percussion { try snapshot.validatePercussion(percussion) }
             return snapshot
         }
         guard let instrument = Self.builtIns[instrumentID] ?? lookup(instrumentID) else {
             throw ScoreError.invalid("Instrument \(instrumentID) is missing. Choose a replacement for \(name).")
         }
+        if let percussion { try instrument.validatePercussion(percussion) }
         return instrument
     }
 }

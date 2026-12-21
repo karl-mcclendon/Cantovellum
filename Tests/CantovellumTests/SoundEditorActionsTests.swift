@@ -143,6 +143,57 @@ final class SoundEditorActionsTests: XCTestCase {
         XCTAssertTrue(lines.contains { $0.contains("Flute") && $0.contains("Piano") })
     }
 
+    private func mappedPart() throws -> Track {
+        let patch = Plugin(subtype: "Gone", manufacturer: "Fake", state: Data([1]), bypass: true)
+        var sound = SoundPreset(name: "Stage Percussion", revision: 1, instrument: patch)
+        var bell = PercussionHit(id: "steel-bell", name: "Steel Bell", pitch: 72, fallback: 56)
+        let drum = PercussionHit(id: "frame-drum", name: "Frame Drum", pitch: 48, fallback: 41, position: -3)
+        sound.percussionMap = [bell, drum]
+        var part = try sound.makeTrack(name: "Percussion I")
+        bell.position = 5
+        bell.head = .diamond
+        part.percussion = [bell, drum]
+        part.notes = [Note(pitch: 72, duration: 240, velocity: 77, articulation: .accent), Note(pitch: 48)]
+        return part
+    }
+
+    func testPercussionReviewDescribesRekeyingAndRetainsWrittenLayout() throws {
+        let part = try mappedPart()
+        var next = part.currentSound
+        next.revision += 1
+        next.percussionMap?[0].pitch = 73
+        next.percussionMap?[0].fallback = 81
+        XCTAssertEqual(actions(part, selecting: next).primary, .review)
+        let review = try XCTUnwrap(SoundChange.comparison([part], target: next).first)
+        XCTAssertTrue(review.canUpdate)
+        let text = review.lines.joined(separator: " ")
+        for detail in ["Steel Bell", "key 72 → 73", "fallback", "56", "81", "Written positions and noteheads stay the same."] {
+            XCTAssertTrue(text.contains(detail), text)
+        }
+        let updated = try part.applyingSound(next)
+        var expected = part.notes
+        expected[0].pitch = 73
+        XCTAssertEqual(updated.notes, expected)
+        let bell = try XCTUnwrap(updated.percussionHit(73))
+        XCTAssertEqual(bell.fallback, 81)
+        XCTAssertEqual(bell.position, 5)
+        XCTAssertEqual(bell.head, .diamond)
+        XCTAssertEqual(updated.percussionHit(48), part.percussionHit(48))
+        XCTAssertEqual(part.notes.first?.pitch, 72)
+    }
+
+    func testPercussionReviewBlocksUpdatesThatRemoveAnAssignedHit() throws {
+        let part = try mappedPart()
+        var next = part.currentSound
+        next.revision += 1
+        next.percussionMap?.removeFirst()
+        let review = SoundChange(part: part, target: next)
+        XCTAssertFalse(review.canUpdate)
+        XCTAssertTrue(review.lines.contains { $0.contains("Missing hit") && $0.contains("Steel Bell") })
+        XCTAssertThrowsError(try part.applyingSound(next))
+        XCTAssertEqual(part.percussionHit(72)?.name, "Steel Bell")
+    }
+
     func testDuplicateKeepsCurrentMappingWithoutInheritingVersionHistory() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

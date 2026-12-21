@@ -2,6 +2,7 @@ import AppKit
 import ScoreCore
 import XCTest
 @testable import Cantovellum
+@testable import Orchestra
 
 private final class ToolTipCanvas: StaffCanvas {
     let owners = NSHashTable<AnyObject>(options: [.weakMemory, .objectPointerPersonality])
@@ -347,6 +348,136 @@ final class EngravingTests: XCTestCase {
 }
 
 extension EngravingTests {
+    private func percussionPart(_ keys: [Int], notes: [Note] = []) throws -> Track {
+        var part = Track(name: "Percussion", program: DrumKit.program, clef: .bass, notes: notes)
+        try part.applySound(.drumKit)
+        let hits = SoundPreset.drumKit.percussionHits
+        part.percussion = try keys.map { key in try XCTUnwrap(hits.first { $0.pitch == key }) }
+        return part
+    }
+
+    func testEmptySharedStaffReservesEveryPositionAndOneHitIsAlwaysCentered() throws {
+        var part = try percussionPart([35, 49])
+        part.percussion?[0].position = -8
+        part.percussion?[1].position = 8
+        let single = try percussionPart([81], notes: [Note(pitch: 81)])
+        var ordinary = single
+        ordinary.percussion = nil
+        let score = Score(key: 5, tracks: [part, single, ordinary])
+        for zoom in [0.5, 1, 2] {
+            let layout = EngravingLayout(score: score, zoom: zoom, height: 128)
+            let shared = layout.rows[0]
+            let space = layout.geometry.space
+            XCTAssertEqual(shared.lines.count, 5)
+            XCTAssertGreaterThan(shared.y(8, space: space) - space * 0.8, shared.top)
+            XCTAssertLessThan(shared.y(-8, space: space) + space * 0.8, shared.bottom)
+            XCTAssertEqual(shared.hit(at: 8)?.pitch, 49)
+            XCTAssertEqual(shared.hit(at: -8)?.pitch, 35)
+            XCTAssertNil(shared.hit(at: 0))
+            let centered = layout.rows[1]
+            XCTAssertEqual(centered.lines.count, 1)
+            XCTAssertEqual(centered.hit(at: -1)?.position, 4)
+            let head = try XCTUnwrap(centered.measures[0]?.columns.first?.heads.first)
+            XCTAssertEqual(head.step, 0)
+            XCTAssertNil(head.accidental)
+            XCTAssertEqual(head.shape, .triangle)
+            let pitched = layout.rows[2]
+            XCTAssertEqual(pitched.lines.count, 5)
+            XCTAssertEqual(pitched.middle, 22)
+            XCTAssertEqual(pitched.measures[0]?.columns.first?.low, score.keySignature.step(Note(pitch: 81)))
+        }
+    }
+
+    @MainActor
+    func testSharedHitsUseNamedAccessibleTargetsAndStaggerAdjacentHeads() async throws {
+        _ = NSApplication.shared
+        let keys = [35, 38, 49, 81]
+        var part = try percussionPart(keys, notes: keys.map { Note(pitch: $0) })
+        part.percussion?[0].head = .diamond
+        let single = try percussionPart([81], notes: [Note(pitch: 81)])
+        let score = Score(key: -5, bars: 2, tracks: [part, single])
+        let workspace = Workspace(score: score, sounds: SoundStore { SoundLibrary() })
+        workspace.zoom = 0.5
+        let canvas = StaffCanvas(workspace)
+        try draw(canvas)
+        let chord = try XCTUnwrap(canvas.staff.rows.first?.measures[0]?.columns.first)
+        XCTAssertEqual(chord.heads.map(\.step), [-3, 1, 4, 5])
+        XCTAssertEqual(chord.heads.compactMap(\.shape), [.diamond, .normal, .triangle, .cross])
+        XCTAssertTrue(chord.heads.allSatisfy { $0.accidental == nil })
+        let upper = try XCTUnwrap(canvas.targets[0]?.filter { [49, 81].contains($0.note.pitch) })
+        XCTAssertEqual(Set(upper.map(\.anchor.x)).count, 2)
+        let rest = try XCTUnwrap(canvas.restTargets[1]?.first { $0.tick == score.ticksPerBar })
+        XCTAssertGreaterThan(rest.rect.midY, canvas.staff.rows[1].center)
+        let children = try XCTUnwrap(canvas.accessibilityChildren() as? [NSAccessibilityElement])
+        XCTAssertEqual(children.count, 5)
+        let crash = try XCTUnwrap(children.first { $0.accessibilityLabel()?.contains("Crash Cymbal 1") == true })
+        XCTAssertTrue(crash.accessibilityPerformPress())
+        XCTAssertEqual(workspace.selectedNotes.map(\.pitch), [49])
+        let label = try XCTUnwrap(canvas.accessibilityValue() as? String)
+        for text in ["Crash Cymbal 1", "Space above", "cross notehead"] { XCTAssertTrue(label.contains(text), label) }
+        XCTAssertTrue(children.last?.accessibilityLabel()?.contains("Center line") == true)
+        XCTAssertEqual(workspace.score, score)
+    }
+
+    @MainActor
+    func testPointerEntryStacksHitsAndMovesOnlyToAssignedPositions() async throws {
+        _ = NSApplication.shared
+        let triangle = Note(pitch: 81, velocity: 73, articulation: .accent)
+        let part = try percussionPart([35, 38, 49, 81], notes: [triangle])
+        let score = Score(key: 3, bars: 2, tracks: [part])
+        let conductor = Conductor(beforePreparing: { _ in }, output: {})
+        let workspace = Workspace(score: score, sounds: SoundStore { SoundLibrary() }, conductor: conductor)
+        workspace.resolveConflict = { _, _, _, _ in
+            XCTFail("Distinct simultaneous hits should coexist")
+            return .cancel
+        }
+        workspace.zoom = 0.5
+        workspace.chooseTool(.pencil)
+        workspace.duration = Score.ppq
+        let canvas = StaffCanvas(workspace)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 320),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = canvas
+        defer { window.close(); conductor.reset() }
+        try draw(canvas)
+        func event(_ type: NSEvent.EventType, _ position: Int, tick: Int = 0) throws -> NSEvent {
+            let y = canvas.staff.rows[0].y(position, space: canvas.grid.space)
+            let point = NSPoint(x: canvas.grid.x(tick), y: y)
+            return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: canvas.convert(point, to: nil),
+                modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 1, clickCount: 1, pressure: 1))
+        }
+        canvas.mouseMoved(with: try event(.mouseMoved, 0))
+        XCTAssertNil(canvas.guide)
+        XCTAssertEqual(canvas.positionHints?.row, 0)
+        canvas.mouseDown(with: try event(.leftMouseDown, 0))
+        canvas.mouseUp(with: try event(.leftMouseUp, 0))
+        XCTAssertEqual(workspace.score, score)
+        canvas.mouseMoved(with: try event(.mouseMoved, 5))
+        XCTAssertEqual(canvas.guide?.pitch, 49)
+        XCTAssertEqual(canvas.guide?.action, .chord)
+        XCTAssertNil(canvas.positionHints)
+        canvas.mouseDown(with: try event(.leftMouseDown, 5))
+        canvas.mouseUp(with: try event(.leftMouseUp, 5))
+        XCTAssertEqual(Set(workspace.score.tracks[0].notes.map(\.pitch)), [49, 81])
+        XCTAssertTrue(workspace.score.tracks[0].notes.allSatisfy { $0.start == 0 && $0.spelling == nil })
+        workspace.undo()
+        workspace.chooseTool(.pointer)
+        canvas.mouseDown(with: try event(.leftMouseDown, 4))
+        canvas.mouseDragged(with: try event(.leftMouseDragged, 0))
+        XCTAssertNil(canvas.guide)
+        canvas.mouseUp(with: try event(.leftMouseUp, 0))
+        XCTAssertEqual(workspace.selectedTrack?.notes, [triangle])
+        canvas.mouseDown(with: try event(.leftMouseDown, 4))
+        canvas.mouseDragged(with: try event(.leftMouseDragged, 1))
+        XCTAssertEqual(canvas.guide?.pitch, 38)
+        canvas.mouseUp(with: try event(.leftMouseUp, 1))
+        var expected = triangle
+        expected.pitch = 38
+        XCTAssertEqual(workspace.selectedTrack?.notes, [expected])
+    }
+
     @MainActor
     func testReleasingEraserDuringPendingPlaybackDiscardsTheDrag() async throws {
         _ = NSApplication.shared

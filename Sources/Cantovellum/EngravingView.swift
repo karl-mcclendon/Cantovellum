@@ -329,6 +329,7 @@ class StaffCanvas: NSView {
     var drag: ScoreGesture?
     var gestureOrigin: NoteGesture?
     var guide: StaffGuide?
+    var positionHints: (row: Int, tick: Int)?
     var marquee: CGRect?
     var cyclePreview: Range<Int>?
     var erased = Set<String>()
@@ -359,7 +360,8 @@ class StaffCanvas: NSView {
         setAccessibilityRole(.group)
         setAccessibilityLabel(workspace.isPianoSketch ? "Piano sketch" : "Score")
         let help = "Option and the left or right arrow select notes. Drag vertically for pitch or horizontally for time."
-        setAccessibilityHelp(workspace.isPianoSketch ? help : help + " In Select, click a mark to open its playback mapping.")
+        setAccessibilityHelp(workspace.isPianoSketch ? help : help
+            + " Drag one percussion note vertically to change its hit. In Select, click a mark to open its playback mapping.")
     }
 
     required init?(coder: NSCoder) { nil }
@@ -385,10 +387,17 @@ class StaffCanvas: NSView {
     }
 
     private func noteLabel(_ note: Note, in track: Track) -> String {
-        let pitch = grid.key.name(note)
-            .replacingOccurrences(of: "♯", with: " sharp ")
-            .replacingOccurrences(of: "♭", with: " flat ")
-        var details = [track.name, positionLabel(note.start), pitch, Workspace.durationName(note.duration)]
+        var details = [track.name, positionLabel(note.start)]
+        if let hit = track.percussionHit(note.pitch) {
+            details.append(hit.name)
+            details.append(track.percussion?.count == 1 ? "Center line" : PercussionHit.positionName(hit.position))
+            details.append(hit.head.rawValue + " notehead")
+        } else {
+            details.append(grid.key.name(note)
+                .replacingOccurrences(of: "♯", with: " sharp ")
+                .replacingOccurrences(of: "♭", with: " flat "))
+        }
+        details.append(Workspace.durationName(note.duration))
         details += note.marks.map { $0.title.lowercased() }
         if let direction = note.direction { details.append(direction.rawValue) }
         if note.slurStart { details.append("slur starts") }
@@ -426,7 +435,10 @@ class StaffCanvas: NSView {
         var children = [AccessibleHead]()
         for i in targets.keys.sorted() where score.tracks.indices.contains(i) {
             let track = score.tracks[i]
-            let entries = (targets[i] ?? []).sorted { ($0.tick, $0.note.pitch) < ($1.tick, $1.note.pitch) }
+            let entries = (targets[i] ?? []).sorted {
+                if $0.tick != $1.tick { return $0.tick < $1.tick }
+                return track.percussion == nil ? $0.note.pitch < $1.note.pitch : $0.anchor.y > $1.anchor.y
+            }
             for hit in entries where visible.contains(hit.anchor) {
                 let id = AccessibleHead.ID(part: track.id, note: hit.note.id)
                 guard current[id] == nil else { continue }
@@ -586,15 +598,20 @@ class StaffCanvas: NSView {
         let lineColor = NSColor.scoreInk.withAlphaComponent(muted ? 0.32 : 0.61)
         let ink = NSColor.scoreInk.withAlphaComponent(muted ? 0.43 : 1)
         let end = min(bounds.width, grid.end - offset.x)
-        for n in -2...2 {
+        let barHeight = row.singleLine ? s : 2 * s
+        for n in row.lines {
             let yy = y + s*CGFloat(n)
             p.line(start, yy, end, yy, lineColor, max(0.66, s*0.085))
         }
-        p.line(start, y-2*s, start, y+2*s, lineColor, 1.05)
-        p.clef(track.clef, x: start + 1.98*s, y: y, ink: grid.piano && selected ? .selectedInk : .scoreInk)
-        for (j, step) in grid.key.signature(track.clef).enumerated() {
-            p.accidental(grid.key.fifths.signum(), x: start + s*(4.3 + 1.12*CGFloat(j)),
-                         y: y - 0.5*s*CGFloat(step), ink: ink)
+        p.line(start, y-barHeight, start, y+barHeight, lineColor, 1.05)
+        if row.percussion != nil {
+            p.percussionClef(x: start + 1.98*s, y: y, ink: ink)
+        } else {
+            p.clef(track.clef, x: start + 1.98*s, y: y, ink: grid.piano && selected ? .selectedInk : .scoreInk)
+            for (j, step) in grid.key.signature(track.clef).enumerated() {
+                p.accidental(grid.key.fifths.signum(), x: start + s*(4.3 + 1.12*CGFloat(j)),
+                             y: y - 0.5*s*CGFloat(step), ink: ink)
+            }
         }
         let f = p.serif(s*2.62)
         let meterX = grid.origin - (score.numerator > 9 || score.denominator > 9 ? 2.05 : 1.42)*s
@@ -615,7 +632,7 @@ class StaffCanvas: NSView {
         var rests = [(rect: CGRect, tick: Int)]()
         for bar in visibleBars {
             let x = grid.barX(bar)
-            if bar > 0 { p.line(x, y-2*s, x, y+2*s, lineColor, max(0.88, s*0.115)) }
+            if bar > 0 { p.line(x, y-barHeight, x, y+barHeight, lineColor, max(0.88, s*0.115)) }
             painter.render(bar, targets: &hits, rests: &rests)
         }
         painter.drawSlurs(in: visibleBars)
@@ -623,8 +640,8 @@ class StaffCanvas: NSView {
         restTargets[index] = rests
         markTargets[index] = marks
         let right = grid.end
-        p.line(right-0.51*s, y-2*s, right-0.51*s, y+2*s, ink, 0.12*s)
-        p.line(right, y-2*s, right, y+2*s, ink, 0.33*s)
+        p.line(right-0.51*s, y-barHeight, right-0.51*s, y+barHeight, ink, 0.12*s)
+        p.line(right, y-barHeight, right, y+barHeight, ink, 0.33*s)
         ctx.restoreGState()
     }
 

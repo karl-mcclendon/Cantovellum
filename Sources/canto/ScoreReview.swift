@@ -20,7 +20,7 @@ struct ScoreReview {
         init(_ track: Track) {
             self.track = track
             let sound = track.currentSound
-            unpitched = sound.isDrumKit || sound.isBBCDrumKit
+            unpitched = track.percussion != nil || sound.isDrumKit || sound.isBBCDrumKit
             let controllers = track.articulationControllerIDs
             var roots: [String: Int] = [:]
             var attacks: [Attack] = []
@@ -59,8 +59,10 @@ struct ScoreReview {
 
     var summary: JSON {
         let tracks: [JSON] = parts.map { part in
-            ["id": part.track.id, "name": part.track.name, "mute": part.track.mute,
-             "solo": part.track.solo, "unpitched": part.unpitched]
+            var item: JSON = ["id": part.track.id, "name": part.track.name, "mute": part.track.mute,
+                              "solo": part.track.solo, "unpitched": part.unpitched]
+            if let hits = part.track.percussion { item["hits"] = hits.map(\.id) }
+            return item
         }
         return ["id": score.id, "revision": score.revision, "scope": "written", "tracks": tracks,
                 "meter": "\(score.numerator)/\(score.denominator)", "ticksPerBar": score.ticksPerBar,
@@ -94,6 +96,11 @@ struct ScoreReview {
             "velocity": note.velocity, "start": note.start, "end": attack.end,
             "tiedNoteIDs": Array(attack.tiedNoteIDs.prefix(Self.evidenceLimit))
         ]
+        if attack.unpitched, let hit = parts.first(where: { $0.track.id == attack.track })?.track.percussionHit(note.pitch) {
+            item["pitchName"] = nil
+            item["hit"] = hit.id
+            item["hitName"] = hit.name
+        }
         if attack.tiedNoteIDs.count > Self.evidenceLimit {
             item["omittedTiedNotes"] = attack.tiedNoteIDs.count - Self.evidenceLimit
         }

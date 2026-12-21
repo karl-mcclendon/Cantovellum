@@ -29,20 +29,42 @@ package struct InstrumentSearch: Sendable {
     }
 
     package func matches(_ sound: SoundPreset) -> Bool {
+        matches(sound, restrictingTo: nil)
+    }
+
+    fileprivate func matches(_ sound: SoundPreset, restrictingTo hits: [PercussionHit]?) -> Bool {
         if query.isEmpty || sound.id == query || sound.instrument?.sourceID == query { return true }
         if builtInOnly {
             guard SoundPreset.builtIns(for: sound.program).contains(sound) else { return false }
             if let exact { return sound.writtenInstrument == exact }
-            return containsAllTerms(sound.name + " " + sound.writtenInstrument.family)
+        } else if let exact, sound.writtenInstrument == exact, sound.id.hasPrefix("builtin-") || !sound.hasInstrumentMetadata {
+            return true
         }
+        let text = instrumentText(sound)
+        if containsAllTerms(text) { return true }
+        return (hits ?? sound.percussionHits).contains { matchesHit($0, source: text) }
+    }
+
+    package func matchingHits(_ sound: SoundPreset) -> [PercussionHit] {
+        if builtInOnly && !SoundPreset.builtIns(for: sound.program).contains(sound) { return [] }
+        let text = instrumentText(sound)
+        guard !containsAllTerms(text) else { return [] }
+        return sound.percussionHits.filter { matchesHit($0, source: text) }
+    }
+
+    private func matchesHit(_ hit: PercussionHit, source: String) -> Bool {
+        containsAllTerms(source + " " + hit.id + " " + hit.name)
+    }
+
+    private func instrumentText(_ sound: SoundPreset) -> String {
+        if builtInOnly { return sound.name + " " + sound.writtenInstrument.family }
         var text = [sound.name, sound.patch, sound.family, sound.collection, sound.partName,
                     sourceName(sound.instrument)].compactMap { $0 }.joined(separator: " ")
         if sound.id.hasPrefix("builtin-") || !sound.hasInstrumentMetadata {
             let instrument = sound.writtenInstrument
-            if instrument == exact { return true }
             text += " " + instrument.family + " " + instrument.name
         }
-        return containsAllTerms(text)
+        return text
     }
 
     private func containsAllTerms(_ text: String) -> Bool {
@@ -67,13 +89,12 @@ extension SoundLibrary {
         let filter = InstrumentSearch(search)
         let query = filter.query
         guard !query.isEmpty else { return palettes }
-        let matches = Set(sounds.filter(filter.matches).map(\.id))
+        let instruments = Dictionary(uniqueKeysWithValues: sounds.map { ($0.id, $0) })
         return palettes.filter { palette in
             palette.id == query || palette.name.localizedStandardContains(query) || palette.parts.contains { part in
                 if part.name.localizedStandardContains(query) { return true }
-                if let snapshot = part.snapshot { return filter.matches(snapshot) }
-                if matches.contains(part.instrumentID) { return true }
-                return PalettePart.builtIns[part.instrumentID].map(filter.matches) ?? false
+                let sound = part.snapshot ?? instruments[part.instrumentID] ?? PalettePart.builtIns[part.instrumentID]
+                return sound.map { filter.matches($0, restrictingTo: part.percussion) } ?? false
             }
         }
     }

@@ -86,6 +86,7 @@ final class Workspace: ObservableObject {
                 selectedNoteIDs = []
                 entryRun = []
                 stepChord = StepChord()
+                if selectedTrack?.percussion != nil { accidental = nil }
             }
         }
     }
@@ -380,6 +381,9 @@ final class Workspace: ObservableObject {
         stopPreview()
         if playbackIssue != nil { playbackIssue = nil }
         let previousSketches = score.motifs
+        if selectedTrack?.percussion != result.tracks.first(where: { $0.id == selectedTrackID })?.percussion {
+            stepChord = StepChord()
+        }
         score = result
         reconcileSelection(previousSketches: previousSketches)
         isDirty = result != baseline
@@ -597,6 +601,16 @@ final class Workspace: ObservableObject {
     func addNote(pitch: Int, start: Int, duration: Int? = nil, velocity: Int = 96, trackID: String? = nil) {
         let target = trackID ?? selectedTrackID
         let onset = min(max(0, start), score.lengthTicks - 1)
+        if let track = score.tracks.first(where: { $0.id == target }), track.percussion != nil {
+            guard let hit = track.percussionHit(pitch) else {
+                showNotice("Key \(pitch) is outside \(track.name). Choose an assigned hit.")
+                return
+            }
+            guard !track.notes.contains(where: { $0.start == onset && $0.pitch == pitch }) else {
+                showNotice("\(hit.name) already starts here.")
+                return
+            }
+        }
         let note = Note(pitch: min(127, max(0, pitch)), start: onset,
                         duration: min(score.lengthTicks - onset, max(1, duration ?? self.duration)),
                         velocity: min(127, max(1, velocity)))
@@ -609,6 +623,10 @@ final class Workspace: ObservableObject {
     func moveSelectedNotes(ticks: Int, semitones: Int) {
         let notes = selectedNotes
         guard let first = notes.first else { return }
+        guard semitones == 0 || selectedTrack?.percussion == nil else {
+            showNotice("Choose a hit in Note Properties to change percussion sounds.")
+            return
+        }
         let offset = min(score.lengthTicks - notes.map { $0.start + $0.duration }.max()!,
                          max(-notes.map(\.start).min()!, ticks))
         let interval = min(127 - notes.map(\.pitch).max()!, max(-notes.map(\.pitch).min()!, semitones))
@@ -631,9 +649,15 @@ final class Workspace: ObservableObject {
 
     private func accepts(_ proposed: [Note], alongside existing: [Note]) -> Bool {
         var onsets = Set(existing.map(NoteOnset.init))
-        guard proposed.allSatisfy({ onsets.insert(NoteOnset($0)).inserted }) else {
-            showNotice("That pitch already starts here.")
-            return false
+        for note in proposed {
+            if let part = selectedTrack, part.percussion != nil, part.percussionHit(note.pitch) == nil {
+                showNotice("Key \(note.pitch) is outside \(part.name). Choose an assigned hit.")
+                return false
+            }
+            guard onsets.insert(NoteOnset(note)).inserted else {
+                showNotice("\(selectedTrack?.percussionHit(note.pitch)?.name ?? "That pitch") already starts here.")
+                return false
+            }
         }
         return true
     }
@@ -702,7 +726,8 @@ final class Workspace: ObservableObject {
     func audition(note: Note, trackID: String? = nil) {
         guard !isPlaying, !isLoading else { return }
         let source = score.resolvingMissingInstruments()
-        guard let track = source.tracks.first(where: { $0.id == (trackID ?? selectedTrackID) }) else { return }
+        guard let track = source.tracks.first(where: { $0.id == (trackID ?? selectedTrackID) }),
+              track.percussion == nil || track.percussionHit(note.pitch) != nil else { return }
         conductor.audition(track, note: note, in: source)
     }
 

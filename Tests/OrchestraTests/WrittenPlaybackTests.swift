@@ -45,6 +45,51 @@ final class WrittenPlaybackTests: XCTestCase {
         return Track(program: program, notes: notes, instrument: Plugin(subtype: "Sant", manufacturer: "SpFi", state: state))
     }
 
+    func testNamedPercussionUsesHitsBankAndRetainsSimultaneousAttacksOnFallback() throws {
+        var track = try patch(["Hits", "Anvil"], program: 117, ranges: [48...74, 48...53])
+        var kit = track.currentSound
+        kit.assignTechnique(kit.techniques[1], to: .normal)
+        try track.applySound(kit)
+        let catalog = kit.percussionHits
+        XCTAssertEqual(catalog.count, 16)
+        let phrase = [(48, 0), (55, 0), (52, 480), (48, 960), (52, 1440), (64, 1440)]
+        track.percussion = catalog.filter { [48, 55, 52, 64].contains($0.pitch) }
+        track.notes = phrase.map { Note(pitch: $0.0, start: $0.1, duration: 480) }
+        track.notes[0].articulation = .accent
+        let original = track.notes
+        try Score(tracks: [track]).validate()
+        XCTAssertEqual(track.playbackPlan.map(\.pitch).sorted(), [48, 48, 52, 52, 55, 64])
+        XCTAssertTrue(track.playbackPlan.allSatisfy { $0.trigger?.kind == .keyswitch && $0.trigger?.number == 0 })
+        XCTAssertEqual(track.playbackPlan(in: 1440..<1920).map(\.pitch).sorted(), [52, 64])
+        XCTAssertTrue(track.playbackIssues.isEmpty)
+        track.notes[1].setPlaybackTechnique(kit.techniques[1])
+        XCTAssertThrowsError(try Score(tracks: [track]).validate())
+        track.notes = original
+        track.instrument?.bypass = true
+        XCTAssertEqual(track.currentSound.percussionHits, catalog)
+        XCTAssertTrue(track.playbackSound.isDrumKit)
+        XCTAssertEqual(track.playbackPlan.map(\.pitch).sorted(), [35, 35, 38, 38, 49, 81])
+        XCTAssertEqual(track.playbackPlan(in: 1440..<1920).map(\.pitch).sorted(), [38, 81])
+        XCTAssertTrue(track.playbackPlan.allSatisfy { $0.trigger == nil })
+        XCTAssertEqual(track.notes, original)
+    }
+
+    func testCustomKitHasPerHitFallbackAndNamedAudition() throws {
+        var kit = SoundPreset(name: "Custom", instrument: Plugin(state: Data([1])))
+        let bell = PercussionHit(id: "bell", name: "Bell", pitch: 72, fallback: 81)
+        kit.percussionMap = [bell]
+        var part = try kit.makeTrack()
+        part.notes = [Note(pitch: 72)]
+        part.percussion = [bell]
+        XCTAssertEqual(part.playbackPlan.map(\.pitch), [72])
+        part.instrument?.bypass = true
+        XCTAssertEqual(part.playbackPlan.map(\.pitch), [81])
+        let preview = Audition.passage(part, articulation: .accent, pitch: 60, in: Score(), at: 0)
+        XCTAssertEqual(preview.tracks.first?.playbackPlan.map(\.pitch), [81, 81, 81])
+        XCTAssertTrue(part.playbackSound.isDrumKit)
+        XCTAssertEqual(part.notes.first?.pitch, 72)
+    }
+
     private func perform(_ track: Track, from tick: Int = 0) throws -> Performance {
         try Performance([track], range: tick..<3840, time: MusicalTime(Score(tempo: 120), cycling: false))
     }

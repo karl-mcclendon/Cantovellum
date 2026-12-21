@@ -5,6 +5,7 @@ struct InstrumentDetails: View {
     @Binding var draft: SoundPreset
     let onPlugin: (Plugin) -> Void
     let onPatch: () -> Void
+    @State private var editingPercussion = false
 
     private func optional(_ key: WritableKeyPath<SoundPreset, String?>) -> Binding<String> {
         Binding(get: { draft[keyPath: key] ?? "" }, set: { draft[keyPath: key] = $0.isEmpty ? nil : $0 })
@@ -25,6 +26,9 @@ struct InstrumentDetails: View {
                 Divider()
                 if let plugin = draft.instrument {
                     patch(plugin)
+                }
+                if draft.canDefinePercussion || !draft.percussionHits.isEmpty {
+                    percussion
                 }
                 HStack(spacing: 14) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -50,6 +54,9 @@ struct InstrumentDetails: View {
             .font(.system(size: 12))
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
+        }
+        .sheet(isPresented: $editingPercussion) {
+            PercussionMapEditor(sound: draft) { draft.percussionMap = $0 }
         }
     }
 
@@ -104,8 +111,26 @@ struct InstrumentDetails: View {
         }
     }
 
+    private var percussion: some View {
+        let hits = draft.percussionHits
+        return HStack(spacing: 10) {
+            if draft.canDefinePercussion && !draft.unavailable {
+                Button(hits.isEmpty ? "Set Up Percussion…" : "Edit Percussion Hits…") {
+                    editingPercussion = true
+                }
+                .help("Define named hits for single and shared percussion staves in palettes.")
+            }
+            if !hits.isEmpty {
+                Text(hits.count == 1 ? "1 percussion hit" : "\(hits.count) percussion hits")
+                    .foregroundStyle(.secondary)
+                    .help(hits.map(\.name).joined(separator: ", "))
+            }
+        }
+    }
+
     private var fallback: some View {
-        let title = draft.instrument == nil ? "Built-in instrument" : "Built-in fallback"
+        let title = draft.instrument == nil ? "Built-in instrument" :
+            (draft.percussionMap == nil ? "Built-in fallback" : "Whole instrument fallback")
         return VStack(alignment: .leading, spacing: 4) {
             Text(title).fontWeight(.medium)
             if draft.unavailable || draft.isDrumKit || draft.isBBCDrumKit || draft.id.hasPrefix("builtin-") {

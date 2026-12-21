@@ -8,7 +8,8 @@ extension Score {
         let beat = Score.ppq * 4 / denominator
         let offset = note.start % beat
         let extra = offset == 0 ? "" : " + \(offset)t"
-        let pitch = note.spelling ?? pitchName(note.pitch)
+        let hit = tracks.first { $0.percussion != nil && $0.notes.contains(where: { $0.id == note.id }) }?.percussionHit(note.pitch)
+        let pitch = hit?.name ?? note.spelling ?? pitchName(note.pitch)
         return "\(pitch) · bar \(note.start / ticksPerBar + 1), beat \(note.start % ticksPerBar / beat + 1)\(extra)"
     }
 }
@@ -91,13 +92,20 @@ private struct PartSettings: View {
             }
             PartSoundControls(track: track)
             HStack {
-                Text("Clef").foregroundStyle(.secondary).frame(width: 70, alignment: .leading)
-                Picker("Clef", selection: Binding(get: { track.clef }, set: { clef in
-                    workspace.editTrack(track.id, "Change Clef") { $0.clef = clef }
-                })) {
-                    ForEach(Clef.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                if let hits = track.percussion {
+                    Text("Staff").foregroundStyle(.secondary).frame(width: 70, alignment: .leading)
+                    Text(hits.count == 1 ? "1 line · 1 hit" : "5 lines · \(hits.count) hits")
+                        .help(hits.map(\.name).joined(separator: ", "))
+                    Spacer()
+                } else {
+                    Text("Clef").foregroundStyle(.secondary).frame(width: 70, alignment: .leading)
+                    Picker("Clef", selection: Binding(get: { track.clef }, set: { clef in
+                        workspace.editTrack(track.id, "Change Clef") { $0.clef = clef }
+                    })) {
+                        ForEach(Clef.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                    }
+                    .labelsHidden()
                 }
-                .labelsHidden()
                 Button("Audition", systemImage: "speaker.wave.2.fill") {
                     workspace.auditionPart(track)
                 }
@@ -123,17 +131,45 @@ private struct NoteProperties: View {
     var body: some View {
         let owners = track.articulationControllerIDs
         let attacks = notes.filter { owners[$0.id] == nil }
-        let hits = drumHits
         VStack(alignment: .leading, spacing: 8) {
-            pitch
-            if !hits.isEmpty { drumHit(hits) }
+            if let hits = track.percussion {
+                namedHit(hits)
+            } else {
+                let choices = drumHits
+                pitch
+                if !choices.isEmpty { drumHit(choices) }
+            }
             position
             duration
             dynamics
             Divider()
             markings(attacks: attacks)
-            articulation(attacks: attacks, owners: owners)
+            if track.percussion == nil { articulation(attacks: attacks, owners: owners) }
             phrase
+        }
+    }
+
+    private func namedHit(_ hits: [PercussionHit]) -> some View {
+        let selected = common(\.pitch).flatMap(track.percussionHit)
+        return row("Hit") {
+            if hits.count == 1, let selected {
+                Text(selected.name).lineLimit(1).help(selected.name)
+            } else {
+                Menu(selected?.name ?? "Multiple hits") {
+                    ForEach(hits) { hit in
+                        Button(hit.name) { workspace.moveSelectedHit(to: hit) }
+                    }
+                }
+                .disabled(notes.count != 1)
+                .accessibilityLabel("Percussion hit")
+                .accessibilityValue(selected?.name ?? "Multiple hits")
+                .help(notes.count == 1 ? "Change this note to another hit on this staff." : "Select a single note to change its hit.")
+            }
+            Spacer(minLength: 4)
+            if let selected {
+                Text(hits.count == 1 ? "Center" : PercussionHit.positionName(selected.position))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize()
+            }
         }
     }
 
@@ -268,11 +304,13 @@ private struct NoteProperties: View {
             .accessibilityLabel("Written markings")
             .accessibilityValue(title)
             .help("\(title) · Toggle markings on the staff. Clear Marks removes all markings on the selected notes.")
-            Button {
-                workspace.editSound(trackID: track.id, mark: warning?.written ?? notes.first?.articulation)
-            } label: { Image(systemName: "waveform") }
-            .accessibilityLabel("Map the selected marking")
-            .help("Map the selected marking to a playback articulation")
+            if track.percussion == nil {
+                Button {
+                    workspace.editSound(trackID: track.id, mark: warning?.written ?? notes.first?.articulation)
+                } label: { Image(systemName: "waveform") }
+                .accessibilityLabel("Map the selected marking")
+                .help("Map the selected marking to a playback articulation")
+            }
         }
         if let warning {
             let reason = warning.trigger.kind == .unverified ? "Unverified trigger" : warning.match.title
@@ -284,7 +322,7 @@ private struct NoteProperties: View {
     }
 
     private func mappingWarning(for marks: [Articulation]?, attacks: [Note]) -> ArticulationMapping? {
-        guard let marks, attacks.contains(where: { $0.playbackTechnique == nil }),
+        guard track.percussion == nil, let marks, attacks.contains(where: { $0.playbackTechnique == nil }),
               track.instrument?.bypass != true, !track.currentSound.unavailable else { return nil }
         let mappings = (marks.isEmpty ? [.normal] : marks).map(track.currentSound.mapping(for:))
         return mappings.first { $0.trigger.kind == .unverified } ?? mappings.first { $0.match != .exact }
@@ -397,17 +435,20 @@ private struct NoteProperties: View {
                 .disabled(ordered.first?.start == ordered.last?.start)
                 .help("Select two or more successive notes to add or remove a slur.")
             Button(ordered.first?.tieToNext == true ? "Untie" : "Tie", action: workspace.toggleTie)
-                .help("Tie to the next adjacent note of the same pitch.")
+                .help(track.percussion == nil ? "Tie to the next adjacent note of the same pitch." :
+                        "Tie to the next adjacent note of the same hit.")
         }
-        row("Direction") {
-            let direction = track.notes.first { $0.start == firstTick && $0.direction != nil }?.direction
-            Menu(direction?.rawValue.capitalized ?? "None") {
-                Button("None") { workspace.setDirection(nil) }
-                ForEach(PlayingDirection.allCases, id: \.self) { choice in
-                    Button(choice.rawValue.capitalized) { workspace.setDirection(choice) }
+        if track.percussion == nil {
+            row("Direction") {
+                let direction = track.notes.first { $0.start == firstTick && $0.direction != nil }?.direction
+                Menu(direction?.rawValue.capitalized ?? "None") {
+                    Button("None") { workspace.setDirection(nil) }
+                    ForEach(PlayingDirection.allCases, id: \.self) { choice in
+                        Button(choice.rawValue.capitalized) { workspace.setDirection(choice) }
+                    }
                 }
+                .help("At the start of the selection, sustained until another direction.")
             }
-            .help("At the start of the selection, sustained until another direction.")
         }
     }
 
@@ -535,7 +576,7 @@ struct InspectorValue: View {
 
 extension Workspace {
     func setPlaybackTechnique(_ id: String?) -> Note? {
-        guard let original = selectedTrack else { return nil }
+        guard let original = selectedTrack, original.percussion == nil else { return nil }
         let targets = original.articulationTargets(selectedNotes)
         let changed = Set(targets.filter { $0.playbackTechnique != id }.map(\.id))
         guard !changed.isEmpty else { return nil }
@@ -593,7 +634,8 @@ extension Workspace {
         guard first.tieToNext || selectedTrack?.notes.contains(where: {
             $0.start == first.start + first.duration && $0.pitch == first.pitch
         }) == true else {
-            showNotice("A tie needs an adjacent note of the same pitch.")
+            showNotice(selectedTrack?.percussion == nil ? "A tie needs an adjacent note of the same pitch." :
+                       "A tie needs an adjacent note of the same hit.")
             return
         }
         editSelectedNotes(first.tieToNext ? "Remove Tie" : "Add Tie") {

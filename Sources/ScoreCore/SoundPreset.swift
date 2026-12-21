@@ -102,6 +102,7 @@ public struct SoundPreset: Codable, Equatable, Sendable, Identifiable {
     public var partName: String?
     public var preferredClef: Clef?
     public var usesProgramAsFallback: Bool?
+    public var percussionMap: [PercussionHit]?
     var percussionBank: Bool?
     public var instrument: Plugin? {
         didSet {
@@ -204,10 +205,12 @@ public struct SoundPreset: Codable, Equatable, Sendable, Identifiable {
     public var suggestedClef: Clef { preferredClef ?? writtenInstrument.clef }
 
     package var hasInstrumentMetadata: Bool {
-        usesProgramAsFallback == true || family != nil || collection != nil || partName != nil || preferredClef != nil
+        percussionMap != nil || usesProgramAsFallback == true || family != nil || collection != nil ||
+            partName != nil || preferredClef != nil
     }
 
     public var suggestedRange: ClosedRange<Int>? {
+        guard percussionMap == nil else { return nil }
         guard hasInstrumentMetadata else { return writtenInstrument.suggestedRange }
         return Instrument.find(suggestedPartName)?.suggestedRange
     }
@@ -348,6 +351,7 @@ public struct SoundPreset: Codable, Equatable, Sendable, Identifiable {
         }
         invalidateTriggers()
         if replaced {
+            percussionMap = nil
             originalMappings = savedMappings
             originalCustomTechniques = nil
         }
@@ -411,6 +415,7 @@ public struct SoundPreset: Codable, Equatable, Sendable, Identifiable {
                 throw ScoreError.invalid("Choose an Audio Unit instrument for \(name).")
             }
         }
+        try validatePercussionMap()
         if let originalPatch, !label(originalPatch, max: 1024, allowEmpty: true) {
             throw ScoreError.invalid("\(name) has an invalid original patch label.")
         }
@@ -501,6 +506,7 @@ extension Track {
         guard preset.program == program else {
             throw ScoreError.invalid("\(preset.name) is for \(Instrument.lookup(preset.program).name). Select a \(Instrument.lookup(program).name) sound.")
         }
+        try reassignPercussion(to: preset)
         if instrument == preset.instrument { retainPlaybackTechniqueNames() }
         instrument = preset.instrument
         pin = preset == .builtIn(program: program) ? nil : preset

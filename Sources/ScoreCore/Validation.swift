@@ -27,7 +27,7 @@ private func checkID(_ id: String, kind: String, seen: inout Set<String>) throws
 
 extension Score {
     static func checkSchema(_ version: Int) throws {
-        try require((1...4).contains(version), "Unsupported project schema \(version). Expected version 1, 2, 3 or 4.")
+        try require((1...5).contains(version), "Unsupported project schema \(version). Expected version 1 through 5.")
     }
 
     public func validate() throws {
@@ -145,6 +145,7 @@ extension Score {
                             "\(track.name) has an incompatible or nested sound.")
                 try sound.validate()
             }
+            try track.validatePercussion()
             for effect in track.effects { try effect.validate() }
         }
         try validateComposition(motifIDs: templateIDs)

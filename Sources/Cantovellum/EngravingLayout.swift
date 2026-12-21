@@ -77,6 +77,7 @@ struct StaffRhythm {
 struct StaffHead {
     let note: Note
     let step: Int
+    let shape: PercussionHead?
     let tick: Int
     let value: StaffRhythm
     let first: Bool
@@ -199,7 +200,8 @@ struct StemGroup {
         self.columns = columns
         let low = columns.map(\.low).min()!
         let high = columns.map(\.high).max()!
-        up = low + high < 2 * middle
+        let centeredHit = low + high == 2 * middle && columns.first?.heads.first?.shape != nil
+        up = low + high < 2 * middle || centeredHit
         let flags = columns.map(\.value.flags).max()!
         let repeated = columns.contains { $0.markings.tremolo != nil }
         if repeated && flags > 0 {
@@ -292,6 +294,14 @@ private struct ScoreStaffSpacing {
 
 struct EngravedPart {
     let middle: Int
+    let percussion: [PercussionHit]?
+    var singleLine: Bool { percussion?.count == 1 }
+    var lines: ClosedRange<Int> { singleLine ? 0...0 : -2...2 }
+
+    func hit(at step: Int) -> PercussionHit? {
+        singleLine ? percussion?.first : percussion?.first { $0.position == step }
+    }
+
     let measures: [Int: StaffMeasure]
     let slurs: [StaffSlur]
     private let highSpace: CGFloat
@@ -329,21 +339,33 @@ struct EngravedPart {
     }
 
     init(track: Track, geometry: StaffGeometry) {
-        switch track.clef {
-        case .treble: middle = 34
-        case .alto: middle = 28
-        case .tenor: middle = 26
-        case .bass: middle = 22
+        percussion = track.percussion
+        if track.percussion != nil {
+            middle = 0
+        } else {
+            switch track.clef {
+            case .treble: middle = 34
+            case .alto: middle = 28
+            case .tenor: middle = 26
+            case .bass: middle = 22
+            }
         }
 
         var measures = [Int: StaffMeasure]()
         let bar = geometry.barTicks
         var high = middle + 5
         var low = middle - 5
+        if let hits = track.percussion, hits.count > 1 {
+            for hit in hits {
+                high = max(high, hit.position)
+                low = min(low, hit.position)
+            }
+        }
         var grouped = [Int: [StaffHead]]()
         let key = geometry.key
         for note in track.notes {
-            let step = key.step(note)
+            let hit = track.percussionHit(note.pitch)
+            let step = track.percussionPosition(note.pitch) ?? key.step(note)
             high = max(high, step)
             low = min(low, step)
             let start = min(geometry.length - 1, Self.displayedTick(note.start))
@@ -354,7 +376,8 @@ struct EngravedPart {
             while segment < end {
                 let stop = min(end, (segment / bar + 1) * bar)
                 StaffRhythm.split(start: segment, end: stop, beat: geometry.groupTicks) { tick, value in
-                    grouped[tick, default: []].append(StaffHead(note: note, step: step, tick: tick, value: value,
+                    grouped[tick, default: []].append(StaffHead(note: note, step: step, shape: hit?.head,
+                                                               tick: tick, value: value,
                                                                first: tick == start,
                                                                tied: tick + value.ticks < end || note.tieToNext))
                 }
@@ -379,7 +402,7 @@ struct EngravedPart {
                 state.removeAll(keepingCapacity: true)
             }
             var chord = grouped[tick]!.sorted { $0.step == $1.step ? $0.note.pitch < $1.note.pitch : $0.step < $1.step }
-            for i in chord.indices {
+            for i in chord.indices where track.percussion == nil {
                 let step = chord[i].step
                 let sign = chord[i].note.pitch - key.naturalPitch(step)
                 if chord[i].first {
@@ -460,9 +483,9 @@ struct EngravedPart {
         directionSpace = CGFloat(lines) * StaffMarkings.lineHeight
         if !geometry.piano {
             let spacing = ScoreStaffSpacing(measures: measures, slurs: spans, middle: middle, grid: geometry)
-            highSpace = spacing.above
+            highSpace = track.percussion == nil ? spacing.above : max(spacing.above, CGFloat(high) / 2 + 1)
             lowSpace = spacing.dynamics
-            scoreDepth = spacing.below
+            scoreDepth = track.percussion == nil ? spacing.below : max(spacing.below, CGFloat(-low) / 2 + 1)
             return
         }
         for span in spans {
@@ -545,7 +568,7 @@ struct StaffGeometry {
                     }
                     if column.marks.contains(.sforzando) { halfWidth = max(halfWidth, column.dynamic == nil ? 1.4 : 2.9) }
                     let left = max(halfWidth, column.left + (column.approach ? 2.15 : 0))
-                    let flag = column.value.flags > 0 && column.low + column.high < row.middle * 2
+                    let flag = column.value.flags > 0 && (column.low + column.high < row.middle * 2 || row.singleLine)
                     let right = max(halfWidth, flag ? 1.85 : 0.72,
                                     0.72 + (column.second ? 1.1 : 0) + CGFloat(column.value.dots) * 0.61)
                     let previous = shifts[index]?[column.tick] ?? (0, 0)

@@ -45,9 +45,11 @@ extension Canto {
                            ["track": "vln", "passage": "answer"]),
         "track.add": ("Add a part. Choose an instrument by ID or name from canto instruments. " +
                       "Omit name and clef to use its suggestions. Supply instrumentRevision to reject changes. " +
+                      "Select hits from drumHits for percussion, e.g. instrument builtin-drums with hits [\"snare\",\"triangle\"]. " +
                       "Alternatively set program for its default sound or supply an Audio Unit object in instrument.",
                       ["id": "fl", "name": "Flute I", "instrument": "Airy flute", "instrumentRevision": 1]),
         "track.set": ("Patch one part. Set bypass true to temporarily use built-in playback and retain a pinned Audio Unit. " +
+                      "Replace hits to set a percussion layout. Set hits to null on an empty part to return to the whole kit. " +
                       "Use instrument:null to replace it permanently. Use effects:[] to clear inserts. " +
                       "Use patch for the edition and patch label or clearPatch:true to remove only the label. " +
                       "Reverb sets the send to aux ID hall. Use send.set for any aux. Copy Audio Unit components from canto plugins.",
@@ -74,6 +76,7 @@ extension Canto {
                           ["track": "vln", "index": 0]),
         "instrument.apply": ("Assign a configured instrument to one part by ID or unique name. " +
                              "Omit instrumentRevision to use the current version. Preserves name, clef, mix and music. " +
+                             "Existing percussion attacks are remapped by hit ID. The new kit must contain the selected hits. " +
                              "Check warnings for existing note overrides and preview with dryRun before saving.",
                              ["track": "fl", "instrument": "Airy flute", "instrumentRevision": 1]),
         "sound.apply": ("Pin the current library version by ID or unique name. Optional soundRevision rejects a changed version. " +
@@ -101,11 +104,14 @@ extension Canto {
                       "Use unverified for an unknown switch, none for no switch. Analyze with playback to inspect actual results.",
                       ["track": "fl", "written": "staccato", "technique": "Shorten Long", "match": "fallback", "gate": 0.4]),
         "note.add": ("Insert a note. Duration defaults to 480 ticks, velocity to 88, articulation to normal. " +
+                     "Supply pitch for pitched parts or hit by name or ID for percussion. Omit both on a single-hit staff. " +
                      "Return assigned IDs in results.", ["track": "vln", "id": "n1", "pitch": "Bb4",
                                                          "start": "1:1:0", "duration": 720, "velocity": "mf"]),
-        "notes.add": ("Add notes to one track. Each defaults to 480 ticks, velocity 88 and normal articulation. Use identical starts for chords.",
+        "notes.add": ("Add notes to one track. Each defaults to 480 ticks, velocity 88 and normal articulation. " +
+                      "Use pitch on pitched parts or hit on a named percussion staff. Give different hits the same start to play together.",
                       ["track": "vln", "notes": [["start": 0, "pitch": "D4"], ["start": 480, "pitch": "F#4"]]]),
         "note.set": ("Patch supplied fields by track and note IDs. Use articulation for one mark or marks for combinations. " +
+                     "Change a named percussion note with hit. Omit pitch and playbackTechnique for that change. " +
                      "Clear with marks:[] or articulation:normal. Use slurStart and slurEnd on phrase endpoints. " +
                      "tieToNext joins an adjacent same-pitch note. Direction persists until changed. Set null to clear it. " +
                      "Set playbackTechnique to a playable sound.techniques ID on the first note of a tie, or null to follow the score. " +
@@ -113,11 +119,13 @@ extension Canto {
                      ["track": "vln", "id": "n1", "pitch": "C5", "marks": ["staccato", "accent"]]),
         "note.remove": ("Remove one note by ID from its track.", ["track": "vln", "id": "n1"]),
         "notes.set": ("Choose exactly one of noteIDs, passage or bars on a track. Bars select notes starting in that range. " +
+                      "Use hit to reassign percussion attacks. " +
                       "Transpose in semitones, shift in ticks, or set common note fields. Use velocityDelta to preserve relative dynamics or velocity to set a single level. IDs and links stay intact.",
                       ["track": "vln", "bars": "2-3", "transpose": 2, "shift": 120, "velocityDelta": -8]),
         "notes.remove": ("Delete notes on one track by noteIDs, passage or bars (attacks only). Empty passage links are removed.",
                          ["track": "vln", "noteIDs": ["n1", "n2"]]),
         "notes.duplicate": ("Copy noteIDs, passage or bars (attacks only) to a new start and optional target track. " +
+                            "Copy named percussion to a staff with the same hit IDs. " +
                             "Default to the end of the selection on the same track. Transpose in semitones. Copies get fresh IDs and no passage links.",
                             ["track": "vln", "bars": "1-2", "start": "3:1:0", "transpose": -5]),
         "track.duplicate": ("Copy a part after its source, preserving the sound, effects, mix, notes and controls. The new notes have fresh IDs.",

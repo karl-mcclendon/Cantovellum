@@ -123,7 +123,8 @@ factory rooms, controls and bounce options.
 
 | Capability | State and boundary | Acceptance gate |
 | --- | --- | --- |
-| Native project | Implemented. Schemas 1–4 preserve IDs, revision, mode, markers, cycle and AU state. | Open a schema 1 file without `mode`. Verify major and unchanged bytes. Reject duplicate note IDs, invalid bounds and schema 5 without writing the file. |
+| Native project | Implemented. Schemas 1–5 preserve IDs, revision, mode, markers, cycle and AU state. | Open a schema 1 file without `mode`. Verify major and unchanged bytes. Reject duplicate note IDs, invalid bounds and schema 6 without writing the file. |
+| Named percussion | Schema 5 stores the chosen hits and layout with the part. | Split a kit, combine two staves and write simultaneous attacks. Save and reopen. Check named hits, positions and built-in fallback. |
 | File upgrades | Saving a pinned sound, playback articulation, explicit spelling, multiple marks, slur endpoint, tie or playing direction requires schema 2. A brief, spot, passage link or extended sketch requires schema 3. Agent directions for a sketch require schema 4. | Save a title change to a schema 1 score. Check it stays at 1. Add two marks to a note, save and check schema 2. Remove the marks and verify schema 2 persists. Save a sketch direction, clear it and reopen. Check schema 4 persists. |
 | Safe saves | Implemented. Manual saves check revision and identity under a local lock, reject symbolic link destinations and replace files atomically. | Race two writers at the same revision. Exactly one succeeds. Try saving through a symlink and check the link and target remain unchanged. |
 | Crash recovery | Unavailable. Unsaved edits and undo history reside in memory. | Work on a disposable copy. After a forced exit, reopen the last saved revision and verify that it remains readable. |

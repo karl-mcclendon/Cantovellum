@@ -459,7 +459,8 @@ private struct StatusStrip: View {
     @EnvironmentObject private var w: Workspace
 
     private var nextNote: some View {
-        let mode = editor.stepSuspended ? "Step suspended" : editor.stepSource == .keyboard ? "Step   C\(editor.stepOctave)" : "Write"
+        let step = editor.selectedTrack?.percussion == nil ? "Step   C\(editor.stepOctave)" : "Step"
+        let mode = editor.stepSuspended ? "Step suspended" : editor.stepSource == .keyboard ? step : "Write"
         let marks = editor.nextMarks.isEmpty ? "" : " · " + editor.upcomingMarkings
         return Text(mode + "   " + editor.position(editor.entryTick) + "   " + Workspace.durationName(editor.duration) + marks)
             .foregroundStyle(Color.studioAccent)
@@ -505,6 +506,15 @@ private struct StatusStrip: View {
                 nextNote
                 if editor.stepSuspended {
                     Text("Pause to resume Step")
+                } else if let hits = editor.selectedTrack?.percussion {
+                    if editor.stepSource == .keyboard {
+                        let keys = Workspace.hitKeys.prefix(hits.count).joined(separator: " ").uppercased()
+                        Text("\(keys)    Hold keys together    Release to advance    0 Rest")
+                    } else if editor.panel == .score {
+                        Text("Click a hit position or open Hits    0 Rest    Drag to correct    Esc Select")
+                    } else {
+                        Text("Click a hit row to write    0 Rest    Drag to correct    Esc Select")
+                    }
                 } else if editor.stepSource == .keyboard {
                     Text("A W S E D F T G Y H U J K    Z / X Octave    0 Rest    Release chord to advance")
                 } else {
@@ -519,15 +529,19 @@ private struct StatusStrip: View {
             } else if editor.panel != .mixer && !editor.selectedNoteIDs.isEmpty {
                 if w.panel.hasScoreTimeline {
                     Button(action: w.showNoteProperties) {
-                        Label("\(editor.selectedNoteIDs.count) selected", systemImage: "info.circle")
+                        Label(editor.noteSelectionTitle, systemImage: "info.circle")
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(Color.studioAccent)
                     .help("Note Properties  ⌘I")
                 } else {
-                    Text("\(editor.selectedNoteIDs.count) selected")
+                    Text(editor.noteSelectionTitle)
                 }
-                Text("⌥← → Select note    ⇧ Extend    ↑ ↓ Transpose    ⌫ Delete    ⇧Space Hear selection")
+                if editor.selectedTrack?.percussion != nil {
+                    Text("⌥← → Select hit    ⇧ Extend    ⌘I Note Properties    ⌫ Delete    ⇧Space Hear selection")
+                } else {
+                    Text("⌥← → Select note    ⇧ Extend    ↑ ↓ Transpose    ⌫ Delete    ⇧Space Hear selection")
+                }
             } else if editor.panel == .score {
                 Text("Select").foregroundStyle(Color.studioAccent)
                 Text("N Write    ⌘K Step    ⌘-click to insert one note    ,  . Jump to barline    ⇧Space Hear bar")

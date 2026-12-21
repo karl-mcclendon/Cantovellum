@@ -25,10 +25,27 @@ with Opus unavailable. Substitute equivalent local patches if needed.
 | --- | --- | --- |
 | 11 | Save the ensemble as Concert Draft. | Names, order and assignments match, including Core v1 and the missing Opus patch. |
 | 12 | Build Chamber Glass with two Core flutes, SWAM Violin, Glass Tide and Kontakt Bass Flute. Name the flutes I and II and the pad Glass Atmosphere · Upper Harmonics. | Duplicate instruments have independent role names. |
-| 13 | Focus the Bass Flute name. Use ⌥↑ twice to move it below Flute II. Add and remove another row. Save and reopen. | Five rows remain in the chosen order. |
+| 13 | Drag Bass Flute by its left handle to just below Flute II. Cancel a second drag. Try ⌥↓ and ⌥↑ in the name field. Add and remove another row. Save and reopen. | Five rows remain in the chosen order. Each part keeps its name, clef and assigned version. |
 | 14 | Start a score from Chamber Glass and change only Flute II to Discover. | Flute I and the saved palette remain unchanged. |
 | 15 | Remove a row from the saved palette. | The score retains five parts and its Discover assignment. |
 | 16 | Open the long-named part in a compact window. Search and select by keyboard, then press Escape. | The target remains identifiable. Cancel preserves the score and prompts before discarding unsaved edits. |
+
+## Untuned percussion
+
+Use a disposable palette and score. Repeat the grouping and writing
+workflows with the built-in kit and a saved BBCSO Core kit.
+
+| Action | Expected result |
+| --- | --- |
+| Choose a kit and select Bass Drum, Snare, Triangle and Crash. | Four independent one-line parts or one shared five-line staff. No extra rows for unused hits. |
+| Move two hits to the same position, swap, change a notehead and cancel. Repeat and apply. | Only the applied positions and heads change. The source keys remain constant. |
+| Move Triangle to its own staff, then move it back. Split all four and rejoin just the drums. | The last move removes the empty staff. Duplicate hits and incompatible sources are blocked. |
+| Use the keyboard to search and select hits, apply and reorder twice. Save and reopen. | The same row remains focused and the assignments follow it. |
+| Save a custom kit hit with key 72 and Cowbell fallback. Capture the ensemble and edit the saved instrument. | Existing scores retain their keys. Linked palette rows follow changes by hit ID. |
+| Play Bass Drum and Crash together, Snare, Bass Drum, then Snare with Triangle. | Six attacks over four beats. On BBCSO the pairs use 48 and 55, then 52 and 64. The fallback uses 35 and 49, then 38 and 81. |
+| Select and delete just Crash, undo, save and reopen. | All six attacks return. The neighboring pitched part retains its key signature. |
+| Change a palette and add separate staves to the open score through Instruments. | Palette edits leave the score unchanged. One undo removes all staves added together. |
+| Export to MIDI and MusicXML. | Both use built-in drum keys. MusicXML preserves one or five staff lines, noteheads and written positions. |
 
 ## CLI and MCP verification
 

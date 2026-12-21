@@ -157,6 +157,7 @@ struct SoundLibraryView: View {
     @State private var statusRevision: Int?
     @State private var problem = ""
     @State private var openPatch = false
+    @State private var percussionEditor: PalettePercussionDraft?
     @State private var confirmDiscard = false
     @State private var confirmDelete = false
     @State private var confirmTemplate = false
@@ -321,6 +322,16 @@ struct SoundLibraryView: View {
 
     var body: some View {
         editor
+        .sheet(item: $percussionEditor, onDismiss: { if didUpdate { dismiss() } }) { editor in
+            PercussionStaffSheet(workspace: workspace, draft: editor) { current, _ in
+                try requirePatch()
+                guard current.sound == draft else {
+                    throw ScoreError.invalid("This instrument changed. Reopen Percussion to choose its current hits.")
+                }
+                try workspace.addPercussion(current)
+                didUpdate = true
+            }
+        }
         .sheet(isPresented: $openPatch) {
             if let plugin = draft.instrument {
                 SoundPatchEditor(plugin: plugin) { snapshot in
@@ -626,6 +637,16 @@ struct SoundLibraryView: View {
             Divider().frame(height: 22)
             closeButton.fixedSize()
             if let action = actions.primary {
+                if action == .add, !draft.percussionHits.isEmpty {
+                    Button("Percussion…") {
+                        stopPreview()
+                        percussionEditor = PalettePercussionDraft(palette: InstrumentPalette(name: draft.name),
+                                                                  sound: draft, forScore: true)
+                    }
+                    .fixedSize()
+                    .disabled(actions.needsName || actions.needsPatch || invalidMark != nil || stale)
+                    .help("Choose named hits and add them on separate staves or a shared staff.")
+                }
                 Button {
                     switch action {
                     case .apply, .add: applyDraft()

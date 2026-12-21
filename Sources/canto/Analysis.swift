@@ -297,7 +297,7 @@ struct Selection {
             }
             let assigned = original.currentSound
             let written = assigned.hasInstrumentMetadata ? Instrument.find(assigned.suggestedPartName) : assigned.writtenInstrument
-            if let program = written?.program, (56...60).contains(program) || (64...79).contains(program),
+            if original.percussion == nil, let program = written?.program, (56...60).contains(program) || (64...79).contains(program),
                let tick = firstCollision {
                 let ids = notes.prefix { $0.start <= tick }.filter { $0.start + $0.duration > tick }.map(\.id)
                 warnings.append(["code": "multiple_voices", "track": track.id, "peakVoices": peak,
@@ -307,7 +307,7 @@ struct Selection {
             item["notes"] = notes.count
             item["peakVoices"] = peak
             if let plugin = original.instrument, !AUHost.isRegistered(plugin) {
-                let fallback = assigned.isBBCDrumKit || assigned.isDrumKit ? "Drum Kit" : Instrument.lookup(assigned.program).name
+                let fallback = original.percussion == nil ? assigned.fallbackName : "Drum Kit"
                 let message = plugin.bypass ? "The missing plug-in is bypassed. This part uses \(fallback)."
                     : "The app plays \(fallback) temporarily. Use --builtin to preview or instrument.apply to replace the assignment."
                 warnings.append(["code": "missing_instrument", "track": track.id, "name": plugin.name,
@@ -318,11 +318,19 @@ struct Selection {
                 let issues = original.playbackIssues(in: plan, range: ticks)
                 if playback {
                     let sound = original.currentSound
-                    item["sound"] = try sound.playbackDetails(using: sounds, plan: plan)
+                    let performance = original.percussion == nil ? nil : original.playbackSound
+                    var details = try sound.playbackDetails(using: sounds, plan: plan, staffSound: performance)
+                    var namedHits: [String: PercussionHit] = [:]
+                    if original.percussion != nil {
+                        details["fallback"] = "Drum Kit"
+                        for note in original.notes { namedHits[note.id] = original.percussionHit(note.pitch) }
+                    }
+                    item["sound"] = details
                     item["playbackBlocked"] = !issues.isEmpty
                     var events = try jsonObject(plan) as? [JSON] ?? []
                     let names = Dictionary(sound.techniques.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
                     for i in events.indices {
+                        namedHits[plan[i].noteID]?.describeNote(in: &events[i])
                         if let id = plan[i].requestedTechnique {
                             let name = names[id] ?? plan[i].requestedTechniqueName
                             events[i]["requestedTechniqueName"] = name
@@ -358,7 +366,7 @@ struct Selection {
             if let range = ranges.suggested, !ranges.hasVerifiedRange {
                 item["suggestedRange"] = [score.pitchName(range.lowerBound), score.pitchName(range.upperBound)]
             }
-            if let low = notes.map(\.pitch).min(), let high = notes.map(\.pitch).max() {
+            if original.percussion == nil, let low = notes.map(\.pitch).min(), let high = notes.map(\.pitch).max() {
                 item["range"] = [score.pitchName(low), score.pitchName(high)]
             }
             tracks.append(item)

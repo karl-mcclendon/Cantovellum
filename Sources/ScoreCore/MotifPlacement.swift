@@ -115,6 +115,9 @@ extension Score {
         guard let track = tracks.firstIndex(where: { $0.id == trackID }) else {
             throw ScoreError.invalid("Unknown track \(trackID).")
         }
+        guard tracks[track].percussion == nil else {
+            throw ScoreError.invalid("Piano sketches have no percussion assignments. Write named hits on \(tracks[track].name).")
+        }
         guard let motif = motifs.first(where: { $0.id == placement.motifID }) else {
             throw ScoreError.invalid("Unknown motif \(placement.motifID).")
         }

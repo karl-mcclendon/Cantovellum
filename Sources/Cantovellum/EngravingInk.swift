@@ -129,6 +129,12 @@ struct StaffInk {
         }
     }
 
+    func percussionClef(x: CGFloat, y: CGFloat, ink: NSColor = .scoreInk) {
+        for dx in [-0.4 * space, 0.4 * space] {
+            line(x + dx, y - space, x + dx, y + space, ink, 0.48 * space)
+        }
+    }
+
     func clef(_ clef: Clef, x: CGFloat, y: CGFloat, ink: NSColor = .scoreInk) {
         let s = space
         switch clef {
@@ -176,11 +182,12 @@ struct StaffInk {
     }
 
     @discardableResult
-    func rest(_ value: StaffRhythm, x: CGFloat, y: CGFloat, ink: NSColor) -> CGRect {
+    func rest(_ value: StaffRhythm, x: CGFloat, y: CGFloat, ink: NSColor, singleLine: Bool = false) -> CGRect {
         let s = space
         let target: CGRect
         if value.power < 2 {
-            let rect = CGRect(x: x - s*0.66, y: y - (value.power == 0 ? 1 : 0.55) * s, width: 1.32*s, height: 0.55*s)
+            let rise: CGFloat = value.power == 0 ? (singleLine ? 0 : 1) : 0.55
+            let rect = CGRect(x: x - s*0.66, y: y - rise * s, width: 1.32*s, height: 0.55*s)
             fill(rect, ink)
             target = rect.insetBy(dx: -1, dy: -2)
         } else {
@@ -231,24 +238,47 @@ struct StaffInk {
         }
     }
 
-    func head(_ value: StaffRhythm, x: CGFloat, y: CGFloat, ink: NSColor, selected: Bool = false) {
+    func head(_ value: StaffRhythm, x: CGFloat, y: CGFloat, ink: NSColor, selected: Bool = false,
+              shape: PercussionHead = .normal) {
         let s = space
         if selected {
             dot(x, y, s*1.18, NSColor.selectedInk.withAlphaComponent(0.14))
         }
         context.saveGState()
+        defer { context.restoreGState() }
         context.translateBy(x: x, y: y)
         context.scaleBy(x: s, y: s)
-        if value.power > 0 { context.rotate(by: -0.38) }
         context.setFillColor(ink.cgColor)
-        let w: CGFloat = value.power == 0 ? 1.78 : 1.34
-        context.addEllipse(in: CGRect(x: -w/2, y: -0.485, width: w, height: 0.97))
-        if value.power < 2 {
-            context.rotate(by: value.power == 0 ? 0.82 : -0.14)
-            context.addEllipse(in: CGRect(x: -0.53, y: -0.245, width: 1.06, height: 0.49))
+        switch shape {
+        case .normal:
+            if value.power > 0 { context.rotate(by: -0.38) }
+            let w: CGFloat = value.power == 0 ? 1.78 : 1.34
+            context.addEllipse(in: CGRect(x: -w/2, y: -0.485, width: w, height: 0.97))
+            if value.power < 2 {
+                context.rotate(by: value.power == 0 ? 0.82 : -0.14)
+                context.addEllipse(in: CGRect(x: -0.53, y: -0.245, width: 1.06, height: 0.49))
+            }
+            context.drawPath(using: .eoFill)
+        case .cross:
+            let radius: CGFloat = value.power < 2 ? 0.41 : 0.55
+            line(-radius, -radius, radius, radius, ink, 0.23)
+            line(-radius, radius, radius, -radius, ink, 0.23)
+            if value.power < 2 {
+                context.setLineWidth(0.15)
+                context.strokeEllipse(in: CGRect(x: -0.64, y: -0.64, width: 1.28, height: 1.28))
+            }
+        case .diamond, .triangle:
+            context.move(to: .init(x: 0, y: -0.64))
+            let edge: CGFloat = shape == .triangle ? 0.46 : 0
+            context.addLine(to: .init(x: 0.62, y: edge))
+            if shape == .diamond { context.addLine(to: .init(x: 0, y: 0.64)) }
+            context.addLine(to: .init(x: -0.62, y: edge))
+            context.closePath()
+            context.setStrokeColor(ink.cgColor)
+            context.setLineJoin(.round)
+            context.setLineWidth(0.18)
+            context.drawPath(using: value.power < 2 ? .stroke : .fillStroke)
         }
-        context.drawPath(using: .eoFill)
-        context.restoreGState()
     }
 
     func ledger(_ step: Int, x: CGFloat, row: EngravedPart, ink: NSColor) {

@@ -84,6 +84,18 @@ extension SoundPreset {
 
 extension Track {
     package var drumKitPreview: Track? {
+        if let percussion, !currentSound.isDrumKit {
+            var source = self
+            source.percussion = nil
+            guard (try? source.assignInstrument(.drumKit)) != nil else { return nil }
+            for index in source.notes.indices {
+                guard let hit = percussion.first(where: { $0.pitch == notes[index].pitch }) else { return nil }
+                source.notes[index].pitch = hit.fallback
+                source.notes[index].spelling = nil
+                source.notes[index].setPlaybackTechnique(nil)
+            }
+            return source
+        }
         guard currentSound.isBBCDrumKit else { return nil }
         var source = self
         source.instrument?.bypass = false

@@ -14,11 +14,14 @@ struct EntryConflict {
     let held: [Note]
     let nextStart: Int?
     let canAdd: Bool
+    let hits: [PercussionHit]?
 
     init(_ track: Track, tick: Int, duration: Int, pitches: Set<Int>) {
         let end = tick + duration
-        held = track.notes.filter { $0.start <= tick && $0.start + $0.duration > tick }
-        nextStart = track.notes.lazy.map(\.start).filter { $0 > tick && $0 < end }.min()
+        hits = track.percussion
+        let voices = track.percussion == nil ? track.notes : track.notes.filter { pitches.contains($0.pitch) }
+        held = voices.filter { $0.start <= tick && $0.start + $0.duration > tick }
+        nextStart = voices.lazy.map(\.start).filter { $0 > tick && $0 < end }.min()
         canAdd = !pitches.isEmpty && !held.isEmpty && held.allSatisfy { $0.start == tick && !pitches.contains($0.pitch) }
     }
 
@@ -29,7 +32,9 @@ struct EntryConflict {
         let alert = NSAlert()
         alert.messageText = "Music already exists in “\(name)”"
         func names(_ notes: [Note]) -> String {
-            let pitches = notes.prefix(6).map { key.name($0) }.joined(separator: ", ")
+            let pitches = notes.prefix(6).map { note in
+                hits?.first { $0.pitch == note.pitch }?.name ?? key.name(note)
+            }.joined(separator: ", ")
             return notes.count > 6 ? "\(pitches) and \(notes.count - 6) more" : pitches
         }
         let sustained = held.filter { $0.start < tick }
@@ -135,6 +140,7 @@ extension Workspace {
     }
 
     func setAccidental(_ value: Int) {
+        guard selectedTrack?.percussion == nil else { return }
         guard correcting else {
             accidental = accidental == value ? nil : value
             chooseTool(.pencil)
@@ -194,6 +200,11 @@ extension Workspace {
     func stepLetter(_ letter: String, shift: Bool) {
         guard let i = ["c","d","e","f","g","a","b"].firstIndex(of: letter),
               let track = selectedTrack else { return }
+        if track.percussion != nil {
+            writingInspector = true
+            showNotice("Choose a named hit or press ⌘K for step entry.")
+            return
+        }
         let key = score.keySignature
         if !entering { chooseTool(.pencil) }
         let previous = selectedNotes.first ?? track.notes.filter { $0.start < entryTick }.max { $0.start < $1.start }
@@ -228,9 +239,13 @@ extension Workspace {
             noteEntered(at: tick, end: tick + span, ids: [], adding: false)
             return true
         }
+        if track.percussion != nil, let missing = pitches.keys.first(where: { track.percussionHit($0) == nil }) {
+            showNotice("Key \(missing) is outside \(track.name). Choose an assigned hit.")
+            return false
+        }
         let conflict = EntryConflict(track, tick: tick, duration: span, pitches: Set(pitches.keys))
         if let existing = conflict.held.first(where: { $0.start == tick && pitches[$0.pitch] != nil }) {
-            showNotice("That pitch already starts here.")
+            showNotice("\(track.percussionHit(existing.pitch)?.name ?? "That pitch") already starts here.")
             audition(note: existing)
             return false
         }
@@ -242,7 +257,7 @@ extension Workspace {
         if let next = conflict.nextStart { span = next - tick }
         let notes = pitches.sorted { $0.key < $1.key }.map { pitch, velocity in
             var note = Note(pitch: pitch, start: tick, duration: span, velocity: velocity)
-            note.spelling = spelling
+            note.spelling = track.percussion == nil ? spelling : nil
             note.marks = nextMarks
             return note
         }
@@ -260,7 +275,8 @@ extension Workspace {
         let ids = Set(notes.map(\.id))
         guard ids.isSubset(of: Set(selectedTrack?.notes.map(\.id) ?? [])) else { return false }
         accidental = nil
-        noteEntered(at: tick, end: tick + span, ids: ids, adding: choice == .chord && conflict.canAdd)
+        let stacked = track.percussion != nil && track.notes.contains { $0.start == tick }
+        noteEntered(at: tick, end: tick + span, ids: ids, adding: stacked || (choice == .chord && conflict.canAdd))
         if !step, let note = notes.first { audition(note: note) }
         return true
     }
@@ -273,7 +289,39 @@ extension Workspace {
     }
 
     func addNoteAtCaret() {
+        if let hits = selectedTrack?.percussion {
+            guard hits.count == 1, let hit = hits.first else {
+                if panel == .score { writingInspector = true }
+                showNotice(panel == .score ? "Choose a sound in Hits." : "Click a named hit row to write.")
+                return
+            }
+            writeHit(hit)
+            return
+        }
         let pitch = selectedTrack?.notes.first?.pitch ?? 60
         write([pitch: 96], at: entryTick, length: duration, step: stepSource != .off)
+    }
+
+    @discardableResult
+    func writeHit(_ hit: PercussionHit, adding: Bool = false) -> Bool {
+        guard let track = selectedTrack, track.percussion?.contains(hit) == true, !stepSuspended else { return false }
+        if !entering { chooseTool(.pencil) }
+        let target = adding || chord ? selectedNotes.first : nil
+        return write([hit.pitch: 96], at: target?.start ?? entryTick, length: duration, adding: true,
+                     step: stepSource == .keyboard)
+    }
+
+    func moveSelectedHit(to hit: PercussionHit, ticks: Int = 0) {
+        guard let track = selectedTrack, track.percussion?.contains(hit) == true,
+              selectedNoteIDs.count == 1, let note = selectedNotes.first else { return }
+        let offset = min(score.lengthTicks - note.start - note.duration, max(-note.start, ticks))
+        editSelectedNotes("Change Percussion Hit") {
+            $0.start += offset
+            $0.pitch = hit.pitch
+            $0.spelling = nil
+        }
+        if let changed = selectedNotes.first, changed.pitch == hit.pitch, changed.pitch != note.pitch {
+            audition(note: changed)
+        }
     }
 }

@@ -4,6 +4,42 @@ import ScoreCore
 import XCTest
 
 final class InterchangeTests: XCTestCase {
+    func testMappedPercussionExportsWrittenPositionsAndBuiltInDrumsIndependently() throws {
+        var source = SoundPreset(name: "Kit", instrument: Plugin(state: Data([1])))
+        let snare = PercussionHit(id: "snare", name: "Snare", pitch: 52, fallback: 38, position: -2, head: .diamond)
+        let crash = PercussionHit(id: "crash", name: "Crash", pitch: 55, fallback: 49, position: 5, head: .cross)
+        source.percussionMap = [snare, crash]
+        var shared = try source.makeTrack(name: "Percussion I")
+        shared.percussion = [snare, crash]
+        shared.notes = [Note(pitch: 52), Note(pitch: 55)]
+        var single = try source.makeTrack(name: "Snare II")
+        single.percussion = [snare]
+        single.notes = [Note(pitch: 52)]
+        let score = Score(key: 3, tracks: [shared, single])
+        let file = temporary("musicxml")
+        try InterchangeIO.write(score, to: file)
+        let xml = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertTrue(xml.contains("<staff-lines>1</staff-lines>"))
+        XCTAssertTrue(xml.contains("<staff-lines>5</staff-lines>"))
+        XCTAssertTrue(xml.contains("<sign>percussion</sign>"))
+        XCTAssertTrue(xml.contains("<instrument-name>Snare</instrument-name>"))
+        XCTAssertTrue(xml.contains("<midi-unpitched>39</midi-unpitched>"))
+        XCTAssertTrue(xml.contains("<display-step>E</display-step><display-octave>4</display-octave>"))
+        XCTAssertTrue(xml.contains("<notehead>x</notehead>"))
+        XCTAssertFalse(xml.contains("<pitch>"))
+        XCTAssertFalse(xml.contains("<key>"))
+        let decoded = try InterchangeIO.read(file)
+        XCTAssertEqual(decoded.tracks[0].percussion?.map(\.position), [-2, 5])
+        XCTAssertEqual(decoded.tracks[0].percussion?.map(\.head), [.diamond, .cross])
+        XCTAssertEqual(decoded.tracks[0].notes.map(\.pitch).sorted(), [38, 49])
+        XCTAssertEqual(decoded.tracks[1].percussionPosition(38), 0)
+        let midi = temporary("mid")
+        try InterchangeIO.write(score, to: midi)
+        let imported = try InterchangeIO.read(midi)
+        XCTAssertEqual(imported.tracks.flatMap(\.notes).map(\.pitch).sorted(), [38, 38, 49])
+        XCTAssertTrue(imported.tracks.allSatisfy { $0.currentSound.isDrumKit })
+    }
+
     func testInstrumentWithoutSuggestedNameExportsWrittenPartAndPrivateFallback() throws {
         let file = temporary("musicxml")
         var patch = SoundPreset(name: "Private patch", instrument: Plugin(name: "Serum"))

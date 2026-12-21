@@ -197,8 +197,8 @@ struct InstrumentBrowser: View {
                 requested = nil
                 if let sound = directory.sound(for: key), sound != selected { onSound(sound) }
             }
-            .onChange(of: active, initial: true) { _, key in
-                if let key { proxy.scrollTo(key, anchor: .center) }
+            .onChange(of: active, initial: true) { previous, key in
+                if let key { proxy.scrollTo(key, anchor: previous == key ? .center : nil) }
             }
             .onChange(of: search) { _, text in
                 if text.isEmpty, let active {

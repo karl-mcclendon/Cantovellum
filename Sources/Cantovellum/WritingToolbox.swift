@@ -7,7 +7,9 @@ struct WritingMarkings {
 
     init(track: Track?) {
         let strings = track.map(MixerFamily.init) == .strings
-        let quick: [Articulation] = [.staccato, .tenuto, .accent, .marcato, strings ? .pizzicato : .trill, .tremolo]
+        let quick: [Articulation] = track?.percussion != nil
+            ? [.staccato, .tenuto, .accent, .marcato, .roll, .sforzando]
+            : [.staccato, .tenuto, .accent, .marcato, strings ? .pizzicato : .trill, .tremolo]
         self.quick = quick
         let choices = MarkingChoices(sound: track?.currentSound)
         let remaining = (choices.common + choices.groups.flatMap(\.marks)).filter { $0 != .normal && !quick.contains($0) }
@@ -86,7 +88,70 @@ struct WritingToolbox: View {
     }
 
     @ViewBuilder private var entryControls: some View {
-        if step { keyboard.disabled(w.stepSuspended) } else { pitch }
+        if let hits = w.selectedTrack?.percussion {
+            percussion(hits).disabled(w.stepSuspended)
+        } else if step {
+            keyboard.disabled(w.stepSuspended)
+        } else {
+            pitch
+        }
+    }
+
+    private func percussion(_ hits: [PercussionHit]) -> some View {
+        let selected = Set(w.selectedNotes.map(\.pitch))
+        let count = min(hits.count, compact ? 4 : 6)
+        let height = CGFloat(count) * (buttonHeight + gap) - gap
+        return VStack(alignment: .leading, spacing: gap) {
+            HStack {
+                sectionLabel(w.correcting ? "Change hit" : "Hits")
+                Spacer()
+                if !step && !w.correcting && hits.count > 1 {
+                    Button("Same beat  ⇧", action: w.toggleChord)
+                        .buttonStyle(WritingButton(active: w.chord, height: buttonHeight))
+                        .frame(width: 96)
+                        .help("Add the next hit at the preceding onset. Shift-click to do this once.")
+                }
+            }
+            ScrollView {
+                VStack(spacing: gap) {
+                    ForEach(hits.indices, id: \.self) { index in
+                        let hit = hits[index]
+                        let place = hits.count == 1 ? "Center" : PercussionHit.positionName(hit.position)
+                        let key = Workspace.hitKeys[index].uppercased()
+                        Button {
+                            if step {
+                                w.tapStepKey(index)
+                            } else if w.correcting {
+                                w.moveSelectedHit(to: hit)
+                            } else {
+                                w.writeHit(hit, adding: NSEvent.modifierFlags.contains(.shift))
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if step { Text(key).fontWeight(.bold).frame(width: 14) }
+                                Text(hit.name).lineLimit(1)
+                                Spacer(minLength: 0)
+                                Text(place).font(.caption).opacity(0.8)
+                            }
+                            .padding(.horizontal, 8)
+                        }
+                        .buttonStyle(WritingButton(active: step ? w.stepChord.isHeld(index) : selected.contains(hit.pitch),
+                                                  height: buttonHeight))
+                        .disabled(w.correcting && w.selectedNoteIDs.count != 1)
+                        .accessibilityLabel(hit.name)
+                        .accessibilityValue(step ? "\(place), key \(key)" : place)
+                        .help("\(hit.name) · \(place) · MIDI \(hit.pitch)")
+                    }
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: height)
+            if step {
+                Text("Hold keys together. Release to advance.").font(.caption).foregroundStyle(.secondary)
+            } else if w.correcting && w.selectedNoteIDs.count > 1 {
+                Text("Select one note to change its hit.").font(.caption).foregroundStyle(.secondary)
+            }
+        }
     }
 
     private var position: String {
@@ -125,7 +190,8 @@ struct WritingToolbox: View {
                 if compact {
                     location
                 } else {
-                    Text(w.correcting ? "\(w.selectedNoteIDs.count) selected" : "Next note").font(.system(size: 14, weight: .semibold))
+                    Text(w.correcting ? w.noteSelectionTitle : "Next note").font(.system(size: 14, weight: .semibold))
+                        .lineLimit(1)
                     Spacer()
                 }
                 Button { w.writingInspector = false } label: {

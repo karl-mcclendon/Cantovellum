@@ -101,23 +101,37 @@ Separate renders of randomized instruments can differ.
 
 ## Percussion
 
-Choose **Add Part** and search for **Drum Kit** for the current kit. Select
-**Built-in Drum Kit** under **Part Settings → Sound** for General MIDI.
+Choose [named percussion staves](Plugins.md#untuned-percussion) for
+independent one-line parts or a shared five-line staff. Each staff has
+one mixer strip. A mapped BBCSO staff uses the **Hits** keyswitch, even
+when playback starts in the middle of a passage. A captured custom kit
+uses the source keys saved with the instrument. Changing kits matches
+hits by ID and rewrites their source keys. An incompatible kit leaves
+the part unchanged.
+
+Bypassing a mapped instrument, opening it without the plug-in or using
+`--builtin` plays the selected fallback for each hit. A fallback may
+approximate several sounds. The original keys, names and layout stay in
+the score.
+
+### Whole kits
+
+Choose **Add Part** and search for **Built-in Drum Kit** for General MIDI.
 Select a note, press **⌘I** and use **Drum** to change hits. The keyboard in
 **Instrument Setup** names the hit under the pointer. The kit uses the
 [General MIDI drum map](https://www.somascape.org/midi/basic/gmins.html)
 from MIDI 35 to 81. The separate Melodic Tom sound keeps its pitched bank.
 
-To play BBCSO Core, choose **BBCSO Core · Untuned Percussion** in that
-part’s **Sound** menu. **Hits** uses the white keys from C3 to D5. To use
+To play BBCSO Core, choose **BBCSO Core · Untuned Percussion** in
+**Instrument Setup**. **Hits** uses the white keys from C3 to D5. To use
 the individual drums, choose a patch articulation such as **Bass Drum 1**
 on a note, then choose a pitch highlighted for that articulation in
 **Instrument Setup**. Simultaneous hits requiring different switches need
 separate parts. Timpani has its own pitched part.
 
-The two kits use different notes. Selecting another sound keeps written
-pitches. **Use Built-in Temporarily** and CLI `--builtin` instead approximate
-the BBCSO hits and selectors with General MIDI drums during playback.
+The two kits use different notes. With an unrestricted part, selecting
+another sound keeps the MIDI keys. **Use Built-in Temporarily** and CLI
+`--builtin` approximate BBCSO hits and selectors with General MIDI drums.
 The saved notes and triggers stay intact.
 
 ## Written marks and playback

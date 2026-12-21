@@ -7,6 +7,7 @@ import SwiftUI
 
 extension Track {
     func auditionPitch(fallback: Int) -> Int {
+        if let hit = percussion?.first { return hit.pitch }
         guard let instrument, !instrument.bypass,
               instrument.matches(Plugin(type: "aumu", subtype: "Sant", manufacturer: "SpFi")) else { return fallback }
         switch program {

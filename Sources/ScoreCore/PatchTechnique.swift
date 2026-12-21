@@ -37,7 +37,8 @@ public struct PatchTechnique: Identifiable, Codable, Equatable, Sendable {
         normalizedName == other.normalizedName || (trigger.sendsMIDI && trigger.selects(other.trigger))
     }
 
-    fileprivate static func firstFree(in items: [Self], mappings: [ArticulationMapping], controller: Int? = nil) -> Int? {
+    fileprivate static func firstFree(in items: [Self], mappings: [ArticulationMapping], controller: Int? = nil,
+                                      hits: [PercussionHit] = []) -> Int? {
         let triggers = items.map(\.trigger) + mappings.map(\.trigger)
         let used = Set(triggers.compactMap { trigger -> Int? in
             if let controller {
@@ -45,16 +46,20 @@ public struct PatchTechnique: Identifiable, Codable, Equatable, Sendable {
             }
             return trigger.kind == .keyswitch ? trigger.number : nil
         })
-        return (0...127).first { !used.contains($0) }
+        let reserved = controller == nil ? used.union(hits.map(\.pitch)) : used
+        return (0...127).first { !reserved.contains($0) }
     }
 
-    fileprivate func validateSwitch(among items: [Self], mappings: [ArticulationMapping]) throws {
+    fileprivate func validateSwitch(among items: [Self], mappings: [ArticulationMapping], hits: [PercussionHit] = []) throws {
         if let problem = trigger.problem { throw ScoreError.invalid(problem) }
+        if trigger.kind == .keyswitch, let hit = hits.first(where: { $0.pitch == trigger.number }) {
+            throw ScoreError.invalid("MIDI key \(hit.pitch) plays \(hit.name). Choose another keyswitch.")
+        }
         guard trigger.sendsMIDI, let owner = items.first(where: { $0.id != id && trigger.selects($0.trigger) })
         else { return }
         let cc = trigger.kind == .controller
         let control = cc ? "CC \(trigger.number) value \(trigger.value)" : "MIDI key \(trigger.number)"
-        let available = Self.firstFree(in: items, mappings: mappings, controller: cc ? trigger.number : nil)
+        let available = Self.firstFree(in: items, mappings: mappings, controller: cc ? trigger.number : nil, hits: hits)
         let kind = cc ? "value" : "key"
         let suggestion = available.map { "Verify free \(kind) \($0) in the patch, or reassign \(owner.name)." }
             ?? "All \(kind)s are assigned. Reassign \(owner.name) first."
@@ -116,7 +121,7 @@ extension SoundTrigger {
 extension SoundPreset {
     public var hasCustomTechniques: Bool { customTechniques != nil }
     public var firstFreeKeyswitch: Int? {
-        instrument == nil ? nil : PatchTechnique.firstFree(in: techniques, mappings: mappings)
+        instrument == nil ? nil : PatchTechnique.firstFree(in: techniques, mappings: mappings, hits: percussionHits)
     }
 
     public var techniques: [PatchTechnique] {
@@ -214,7 +219,7 @@ extension SoundPreset {
 
     public mutating func upsertTechnique(_ item: PatchTechnique) throws {
         var changed = techniques
-        try item.validateSwitch(among: changed, mappings: mappings)
+        try item.validateSwitch(among: changed, mappings: mappings, hits: percussionMap ?? [])
         let previous = changed.firstIndex { $0.id == item.id }
         let old = previous.map { changed[$0] }
         if let previous {

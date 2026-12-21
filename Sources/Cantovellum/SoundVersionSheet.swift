@@ -23,6 +23,7 @@ struct SoundChange: Identifiable {
     let lines: [String]
     let overrides: [String]
     let impacts: [OverrideImpact]
+    let canUpdate: Bool
     var id: String { part.id }
 
     init(part: Track, target: SoundPreset) {
@@ -31,7 +32,7 @@ struct SoundChange: Identifiable {
         overrides = (old.localPatch == true ? ["Patch"] : []) + (old.localMarks ?? []).map(\.title)
         var changes: [String] = []
         if old.name != target.name { changes.append("Name   \(old.name) → \(target.name)") }
-        if old.fallbackName != target.fallbackName {
+        if part.percussion == nil, old.fallbackName != target.fallbackName {
             let label = target.instrument == nil ? "Built-in" : "Fallback"
             changes.append("\(label)   \(old.fallbackName) → \(target.fallbackName)")
         }
@@ -49,6 +50,31 @@ struct SoundChange: Identifiable {
         if old.instrument?.bypass == true && target.instrument?.bypass != true {
             changes.append("Resumes plug-in playback.")
         }
+        var compatible = true
+        if let hits = part.percussion {
+            let catalog = target.percussionHits
+            var remapped = false
+            for hit in hits {
+                guard let replacement = catalog.first(where: { $0.id == hit.id }) else {
+                    changes.append("Missing hit   \(hit.name) · Keep this part on its current version.")
+                    compatible = false
+                    continue
+                }
+                var details = [String]()
+                if hit.pitch != replacement.pitch { details.append("key \(hit.pitch) → \(replacement.pitch)") }
+                if hit.fallback != replacement.fallback {
+                    func drum(_ key: Int) -> String { "\(DrumKit.hit(key) ?? "Drum") (\(key))" }
+                    details.append("fallback \(drum(hit.fallback)) → \(drum(replacement.fallback))")
+                }
+                let label = hit.name == replacement.name ? hit.name : "\(hit.name) → \(replacement.name)"
+                if hit.name != replacement.name || !details.isEmpty {
+                    changes.append(([label] + details).joined(separator: " · "))
+                    remapped = true
+                }
+            }
+            if remapped && compatible { changes.append("Written positions and noteheads stay the same.") }
+        }
+        canUpdate = compatible
         let previous = old.techniques
         let next = target.techniques
         for before in previous {
@@ -107,7 +133,7 @@ struct SoundVersionSheet: View {
         self.sound = sound
         self.didApply = didApply
         self.changes = SoundChange.comparison(workspace.score.tracks, target: sound)
-        _selected = State(initialValue: changes.contains(where: { $0.id == preferredPart }) ? [preferredPart] : [])
+        _selected = State(initialValue: changes.contains(where: { $0.id == preferredPart && $0.canUpdate }) ? [preferredPart] : [])
         let available = Set(sound.playableArticulations.map(\.id))
         _decisions = State(initialValue: [preferredPart: pending.mapValues { id in
             guard let id else { return .clear }
@@ -121,7 +147,7 @@ struct SoundVersionSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Label("Review \(sound.versionName)", systemImage: "waveform")
                 .font(.title3.weight(.semibold)).lineLimit(2)
-            Text("Update the instrument on the checked parts. Part names, clefs, notes and mix stay the same.")
+            Text("Update the instrument on the checked parts. Part names, notation and mix stay the same.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -133,6 +159,7 @@ struct SoundVersionSheet: View {
                             })) {
                                 Text("\(part.name)   ·   v\(part.currentSound.revision) → v\(sound.revision)").font(.headline)
                             }
+                            .disabled(!change.canUpdate)
                             if !change.overrides.isEmpty {
                                 Text("Local edits   " + change.overrides.joined(separator: ", "))
                                     .foregroundStyle(Color.studioLoop)

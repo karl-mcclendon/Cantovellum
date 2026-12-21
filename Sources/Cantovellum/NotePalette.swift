@@ -86,7 +86,7 @@ private struct NotationControls: View {
         HStack(spacing: tiny ? 4 : 6) {
             controls.fixedSize()
             Divider().frame(height: 25)
-            Text(w.correcting ? "\(w.selectedNoteIDs.count) selected" : "Next note")
+            selection
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
                 .frame(minWidth: 60)
@@ -100,11 +100,12 @@ private struct NotationControls: View {
                 Button {
                     w.writingInspector.toggle()
                 } label: {
-                    Label("Markings", systemImage: "sidebar.right")
+                    Label(w.selectedTrack?.percussion == nil ? "Markings" : "Hits", systemImage: "sidebar.right")
                         .foregroundStyle(w.showsWriteToolbox ? Color.studioAccent : .primary)
                 }
                 .disabled(w.selectedTrack == nil)
-                .help("Show or hide the writing inspector for accidentals, chords and markings")
+                .help(w.selectedTrack?.percussion == nil ? "Show or hide the writing inspector for accidentals, chords and markings" :
+                        "Show or hide named hits and markings")
             }
             if !w.isPianoSketch {
                 Button { w.showComposition = true } label: {
@@ -124,6 +125,18 @@ private struct NotationControls: View {
             zoom
         }
         .labelStyle(EditorLabel(compact: tiny))
+    }
+
+    @ViewBuilder private var selection: some View {
+        if w.correcting && w.selectedTrack?.percussion != nil && w.selectedNoteIDs.count == 1 {
+            ViewThatFits(in: .horizontal) {
+                Text(w.noteSelectionTitle).fixedSize()
+                Text("1 hit")
+            }
+            .frame(maxWidth: tiny ? 60 : 125)
+        } else {
+            Text(w.correcting ? w.noteSelectionTitle : "Next note")
+        }
     }
 
     private var controls: some View {
@@ -234,9 +247,18 @@ private struct NotationControls: View {
         let last = notes.max { $0.start < $1.start }
         let slurred = first?.slurStart == true && last?.slurEnd == true
         return Menu(tiny ? "Edit" : "Edit Notes") {
-            Button("♭  Flat") { w.setAccidental(-1) }
-            Button("♮  Natural") { w.setAccidental(0) }
-            Button("♯  Sharp") { w.setAccidental(1) }
+            if let hits = w.selectedTrack?.percussion {
+                Menu("Change Hit") {
+                    ForEach(hits) { hit in
+                        Button(hit.name) { w.moveSelectedHit(to: hit) }
+                    }
+                }
+                .disabled(notes.count != 1 || hits.count < 2)
+            } else {
+                Button("♭  Flat") { w.setAccidental(-1) }
+                Button("♮  Natural") { w.setAccidental(0) }
+                Button("♯  Sharp") { w.setAccidental(1) }
+            }
             Divider()
             Menu("Markings") {
                 MarkingMenuItems(sound: w.selectedTrack?.currentSound, selected: notes.commonMarks,
@@ -257,7 +279,8 @@ private struct NotationControls: View {
         }
         .fixedSize()
         .accessibilityLabel("Edit selected notes")
-        .help("Change accidentals, markings, slurs and ties on the selection.")
+        .help(w.selectedTrack?.percussion == nil ? "Change accidentals, markings, slurs and ties on the selection." :
+                "Change the selected hit, markings, slurs and ties.")
     }
 }
 

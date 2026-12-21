@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 def cli_options(name, arguments):
     options = [name]
     for key, value in arguments.items():
-        if key in ("file", "output", "command"):
+        if key in ("file", "output", "command") or (key == "source" and name == "import"):
             options.append(value)
             continue
         flag = re.sub("[A-Z]", lambda match: "-" + match.group().lower(), key)
@@ -26,7 +26,7 @@ class Session:
         self.root = root
         self.library = root / (".cantovellum-sounds.json" if mcp else "library.json")
         shared = root / "unused.json" if mcp else self.library
-        self.env = dict(os.environ, CANTOVELLUM_SOUND_LIBRARY=str(shared))
+        self.env = dict(os.environ, CANTOVELLUM_SOUND_LIBRARY=str(shared), CANTOVELLUM_SESSION=root.parent.name)
         self.calls = 0
         self.server = None
         if mcp:
@@ -67,7 +67,10 @@ class Session:
             command = [self.binary, *cli_options(name, arguments)]
             reply = subprocess.run(command, cwd=self.root, env=self.env, text=True,
                                    capture_output=True, timeout=30)
-            result = json.loads(reply.stderr if reply.returncode else reply.stdout)
+            try:
+                result = json.loads(reply.stderr if reply.returncode else reply.stdout)
+            except json.JSONDecodeError as error:
+                raise AssertionError((name, reply.returncode, reply.stderr[:800])) from error
             assert (reply.returncode == 0) == result["ok"]
         if unchanged:
             assert before == self.files(), (name, "modified files")
@@ -81,14 +84,18 @@ class Session:
         return result
 
 
-def discover(call):
+def tool_catalog(call):
     if call.server:
         call.rpc("initialize", protocolVersion="2025-11-25")
         print('{"jsonrpc":"2.0","method":"notifications/initialized"}', file=call.server.stdin, flush=True)
         tools = call.rpc("tools/list")["tools"]
     else:
         tools = call("schema")["tools"]
-    catalog = {tool["name"]: tool for tool in tools}
+    return {tool["name"]: tool for tool in tools}
+
+
+def discover(call):
+    catalog = tool_catalog(call)
     for command in ("instruments", "instrument_save", "instrument_remove", "palettes",
                     "palette_save", "palette_remove", "palette_capture", "plugins"):
         tool = catalog["canto_" + command]

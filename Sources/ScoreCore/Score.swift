@@ -204,6 +204,7 @@ public struct Track: Identifiable, Codable, Equatable, Sendable {
         didSet { if oldValue != program { pin = nil } }
     }
     public var clef: Clef
+    public var percussion: [PercussionHit]?
     public var volume: Double
     public var pan: Double
     public var mute: Bool
@@ -256,7 +257,7 @@ public struct Track: Identifiable, Codable, Equatable, Sendable {
     var pin: SoundPreset?
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, program, clef, volume, pan, mute, solo, reverb, notes, controls, instrument, effects
+        case id, name, program, clef, percussion, volume, pan, mute, solo, reverb, notes, controls, instrument, effects
         case additionalSends = "sends"
         case pin = "sound"
     }

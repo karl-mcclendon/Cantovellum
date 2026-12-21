@@ -52,7 +52,7 @@ extension MusicXML {
             let written = definition?.child("score-instrument")?.text("instrument-name") ?? definition?.text("part-name")
             let program = midi?.int("midi-program") ?? ((written.flatMap(Instrument.find)?.program ?? 0) + 1)
             guard (1...128).contains(program) else { throw ScoreError.invalid("Invalid MIDI program in MusicXML.") }
-            let drums = midi?.int("midi-channel") == 10
+            let drums = midi?.int("midi-channel") == 10 || midi?.int("midi-unpitched") != nil
             let instrument = Instrument.lookup(drums ? DrumKit.program : program - 1)
             var track = Track(name: definition?.text("part-name") ?? (drums ? "Drum Kit" : instrument.name),
                               program: instrument.program, clef: drums ? .bass : instrument.clef,
@@ -60,6 +60,15 @@ extension MusicXML {
                               pan: max(-1, min(1, (midi?.decimal("pan") ?? 0) / 90)))
             if drums { try track.applySound(.drumKit) }
             var part = Part(track: track, bar: score.ticksPerBar)
+            if drums {
+                for item in definition?.children("midi-instrument") ?? [] {
+                    guard let id = item.attribute("id"), let key = item.int("midi-unpitched"), (1...128).contains(key) else { continue }
+                    part.drumKeys[id] = key - 1
+                    if let hit = SoundPreset.drumKit.percussionHits.first(where: { $0.pitch == key - 1 }) {
+                        part.hits.append(hit)
+                    }
+                }
+            }
             for measure in measures {
                 try part.readMeasure(measure, song: &self)
             }
@@ -79,6 +88,8 @@ extension MusicXML {
         var ties: [String: Int] = [:]
         var tiedOnsets = [Int: Set<Int>]()
         var hasClef = false
+        var drumKeys = [String: Int]()
+        var hits = [PercussionHit]()
 
         mutating func finish() -> Track {
             track.notes.sort { $0.start < $1.start }
@@ -99,6 +110,11 @@ extension MusicXML {
                 if tiedOnsets[note.start + note.duration]?.remove(note.pitch) != nil {
                     track.notes[i].tieToNext = true
                 }
+            }
+            if !hits.isEmpty, hits.count == drumKeys.count, let placed = try? PercussionHit.placing(hits) {
+                var mapped = track
+                mapped.percussion = placed
+                if (try? mapped.validatePercussion()) != nil { return mapped }
             }
             return track
         }
@@ -180,6 +196,7 @@ extension MusicXML {
             if let clef = element.child("clef"), !hasClef {
                 hasClef = true
                 switch clef.text("sign") {
+                case "percussion": track.clef = .bass
                 case "F": track.clef = .bass
                 case "C": track.clef = clef.int("line") == 4 ? .tenor : .alto
                 default: track.clef = .treble
@@ -268,7 +285,10 @@ extension MusicXML {
             }
             let alter = pitchNode.decimal("alter") ?? 0
             guard abs(alter) <= 12 else { throw ScoreError.invalid("Invalid accidental in MusicXML.") }
-            let pitch = 12 * (octave + 1) + pitchClass + Int(alter.rounded()) + transpose
+            let unpitched = pitchNode.name == "unpitched"
+            let drum = unpitched ? element.child("instrument")?.attribute("id").flatMap { drumKeys[$0] } ??
+                (drumKeys.count == 1 ? drumKeys.values.first : nil) : nil
+            let pitch = drum ?? (12 * (octave + 1) + pitchClass + Int(alter.rounded()) + transpose)
             let voice = (element.text("staff") ?? "1") + "/" + (element.text("voice") ?? "1")
             let key = "\(voice)/\(pitch)"
             let notations = element.children("notations")
@@ -292,7 +312,13 @@ extension MusicXML {
                 note.marks = MusicXML.marks(element, notations: notations, step: writtenStep, pitch: pitch - transpose)
                 note.slurStart = slurs.contains { $0.attribute("type") == "start" }
                 note.slurEnd = slurs.contains { $0.attribute("type") == "stop" }
-                if transpose == 0, abs(alter) <= 2, let writtenStep {
+                if let drum, let index = hits.firstIndex(where: { $0.pitch == drum }) {
+                    if let writtenStep, hits.count > 1, PercussionHit.positionRange.contains(writtenStep - 34) {
+                        hits[index].position = writtenStep - 34
+                    }
+                    let shape = element.text("notehead") ?? "normal"
+                    hits[index].head = shape == "x" ? .cross : PercussionHead(rawValue: shape) ?? .normal
+                } else if transpose == 0, abs(alter) <= 2, let writtenStep {
                     note.spelling = Pitch.spelling(step: writtenStep, alteration: Int(alter.rounded()))
                 }
                 track.notes.append(note)

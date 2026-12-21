@@ -89,6 +89,8 @@ extension SoundPreset {
                             "partName": suggestedPartName, "clef": suggestedClef.rawValue]
         result["family"] = family
         result["collection"] = collection
+        let hitCount = percussionHits.count
+        if hitCount > 0 { result["hitCount"] = hitCount }
         result["scope"] = Self.builtIns(for: program).contains(self) ? "builtin" : (revision == 0 ? "local" : "pinned")
         if isDrumKit { result["percussionBank"] = true }
         if let localMarks, !localMarks.isEmpty { result["localMarks"] = localMarks.map(\.rawValue) }
@@ -101,7 +103,7 @@ extension SoundPreset {
         return result
     }
 
-    func playbackDetails(using lookup: SoundLookup, plan: [NotePlayback]) throws -> JSON {
+    func playbackDetails(using lookup: SoundLookup, plan: [NotePlayback], staffSound: SoundPreset? = nil) throws -> JSON {
         var result = summary
         result["techniques"] = try techniqueDetails()
         result["firstFreeKeyswitch"] = firstFreeKeyswitch
@@ -137,7 +139,7 @@ extension SoundPreset {
             let saved = mapping(for: mark)
             let automatic = !configured.contains(mark) && saved.trigger.sendsMIDI
             guard mark.isLegacy || automatic || configured.contains(mark) || used.contains(mark) else { return nil }
-            let effective = effectiveMapping(for: mark)
+            let effective = (staffSound ?? self).effectiveMapping(for: mark)
             return ["written": mark.rawValue, "automatic": automatic, "configured": try jsonObject(saved),
                     "effective": try jsonObject(effective), "substituted": effective != saved]
         }
@@ -149,12 +151,7 @@ extension SoundPreset {
         if revision > 0 { result["scope"] = "library" }
         result["default"] = library.defaultSound(for: program).id == id
         if detailed {
-            if isDrumKit || isBBCDrumKit {
-                let hits = auditionRange(for: techniques.first { $0.name == "Hits" }).hitNames
-                result["drumHits"] = hits.sorted { $0.key < $1.key }.map { pitch, name -> JSON in
-                    ["pitch": pitch, "note": Pitch.name(pitch), "name": name]
-                }
-            }
+            if !percussionHits.isEmpty { result["drumHits"] = percussionHits.map(\.details) }
             result["techniques"] = try techniqueDetails()
             result["firstFreeKeyswitch"] = firstFreeKeyswitch
             result["hasCustomTechniques"] = hasCustomTechniques
@@ -172,9 +169,15 @@ extension SoundPreset {
 
 extension Track {
     var partSummary: JSON {
-        ["id": id, "name": name, "clef": clef.rawValue, "program": program,
-         "writtenInstrument": currentSound.hasInstrumentMetadata ? currentSound.partName ?? name : currentSound.writtenInstrument.name,
-         "sound": currentSound.summary, "sends": sends]
+        let preset = currentSound
+        var sound = preset.summary
+        if percussion != nil { sound["fallback"] = "Drum Kit" }
+        let written = preset.hasInstrumentMetadata ? preset.partName ?? name : preset.writtenInstrument.name
+        var part: JSON = ["id": id, "name": name, "clef": clef.rawValue, "program": program,
+                          "writtenInstrument": percussion == nil ? written : name,
+                          "sound": sound, "sends": sends]
+        part.includeStaff(percussion)
+        return part
     }
 
     mutating func editSound(_ operation: String, _ args: JSON, sounds: SoundLookup) throws -> JSON {
@@ -187,7 +190,10 @@ extension Track {
             let expected = SoundLookup.isSpecial(name) ? program : nil
             let choice = try sounds.resolve(name, program: expected, revision: args[key + "Revision"] as? Int)
             try choice.requireCapturedPatch()
+            let previous = percussion
+            if notes.isEmpty, args["hits"] != nil { percussion = nil }
             try assignInstrument(choice)
+            try selectHits(args, previous: previous)
             return partSummary
         case "sound.template":
             guard let value = SoundTemplate(rawValue: try args.required("template")) else { throw Failure("Unknown template") }

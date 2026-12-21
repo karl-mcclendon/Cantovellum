@@ -16,7 +16,7 @@ typeset -aU files=(
     AGENTS.md CONTRIBUTING.md LICENSE LICENSING.md Makefile Package.swift README.md SECURITY.md
     Examples/LICENSE.txt Examples/README.md $scores
     Sources/Orchestra/Impulses/{chamber,stage,symphonic,hall,grand}.wav
-    Sources/Orchestra/Impulses/NOTICE.txt scripts/prepare-impulses.py scripts/instrument-workflows.py
+    Sources/Orchestra/Impulses/NOTICE.txt scripts/prepare-impulses.py scripts/{instrument,percussion}-workflows.py
     Resources/{Cantovellum.svg,Cantovellum.icns,Info.plist} docs/images/score.png
     website/{LICENSE,Waterside.canto,icon.svg,index.html,knotwork.mp3,listen.js,score.png,site.css,staff.svg,version.json,wave.svg}
     docs/{API,AUDIO,CLI,COMPOSITION,FEATURES,GUI,INTERCHANGE,InstrumentWorkflows,Plugins,PUBLISHING,RELEASE}.md

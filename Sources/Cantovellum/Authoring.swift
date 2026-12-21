@@ -60,9 +60,15 @@ extension Workspace {
 
     var entryDescription: String {
         let mode = stepSuspended ? "Step suspended" : stepSource == .keyboard ? "Step" : "Write"
-        let pitch = selectedNotes.map { score.keySignature.name($0) }.joined(separator: ", ")
+        let pitch = selectedNotes.map { selectedTrack?.percussionHit($0.pitch)?.name ?? score.keySignature.name($0) }.joined(separator: ", ")
         return [selectedTrack?.name, mode, pitch, "Next \(position(entryTick))", Self.durationName(duration)]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
+    var noteSelectionTitle: String {
+        if selectedNoteIDs.count == 1, let track = selectedTrack, track.percussion != nil,
+           let note = selectedNotes.first, let hit = track.percussionHit(note.pitch) { return hit.name }
+        return "\(selectedNoteIDs.count) selected"
     }
 
     var phraseRange: Range<Int>? {

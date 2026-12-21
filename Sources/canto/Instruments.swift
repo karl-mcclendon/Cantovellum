@@ -20,7 +20,8 @@ extension Canto {
         "collection": .text("Library or edition, e.g. BBCSO Core"), "partName": .text("Default name for new parts"),
         "clef": .choice(Clef.allCases.map(\.rawValue)), "patch": .text("Patch label only. Capture state in the Mac app."),
         "fallback": .namedNumber("Built-in fallback name or zero-based program. Defaults to piano.", 0, 127),
-        "clear": .array(.choice(["family", "collection", "partName", "clef", "patch"]), 1)
+        "drumHits": drumHits,
+        "clear": .array(.choice(["family", "collection", "partName", "clef", "patch", "drumHits"]), 1)
     ]
 
     static let instrumentCommands: [Command] = {
@@ -30,12 +31,15 @@ extension Canto {
         let row = Field.object([:], [
             "instrument": instrument, "instrumentRevision": revision,
             "id": .text("Existing palette row to retain, move or edit. Omit for a new row."),
+            "copy": .text("Existing row ID. Duplicate the exact assignment under a new row ID."),
+            "combine": .array(.text("Existing same-kit row ID in the desired hit order"), 2),
+            "hits": hitSelection, "split": .bool,
             "name": .text("Part name, defaults to the instrument suggestion"),
             "clef": .nullable(.choice(Clef.allCases.map(\.rawValue)))
         ])
         return [
             Command("instruments", "Find saved instruments in configured and built-ins in instruments. " +
-                    "Search by source, family, name or patch. Supply instrument for techniques, mappings, fallback and sourceStatus. " +
+                    "Search by source, family, patch or hit. Inspect drumHits, techniques, mappings, fallback and sourceStatus with instrument. " +
                     "Set full to include generic mappings. " +
                     "Use its ID with track.add or instrument.apply in canto_edit.",
                     options: ["search": search, "instrument": instrument, "full": .bool]),
@@ -44,7 +48,7 @@ extension Canto {
                     options: ["search": search]),
             Command("instrument-save", "Create a named instrument with plugin for a registered source, from for a copy, or built-in playback by default. " +
                     "Capture a plug-in patch in Instrument Setup before assignment. Revise with update and instrumentRevision. " +
-                    "Rules are mapping or technique edits without track. " +
+                    "Rules are mapping or technique edits without track. Set drumHits on a captured custom kit. " +
                     "Use canto_sound_save to publish a track instead. Scores keep their assignments.",
                     options: instrumentMetadata.merging([
                         "from": instrument, "fromRevision": revision, "plugin": .text("Registered instrument source ID or name"),
@@ -53,9 +57,10 @@ extension Canto {
             Command("instrument-remove", "Delete a library instrument at its current revision. Remove live palette references first. " +
                     "Existing scores retain their assigned copies.",
                     required: ["instrument": .text("Saved instrument ID"), "instrumentRevision": revision], readOnly: false),
-            Command("palettes", "Search by palette, part, instrument or source. Supply palette to inspect the ordered parts and assignments. " +
+            Command("palettes", "Search by palette, part, hit, instrument or source. Supply palette for ordered parts, hits and assignments. " +
                     "Use the ID or name with canto_new.", options: ["search": search, "palette": palette]),
             Command("palette-save", "Create with name and ordered parts. Each new row needs an instrument. Repeats are independent. " +
+                    "For percussion select hits from drumHits. Use split for separate staves, combine for compatible rows or copy for a duplicate. " +
                     "To revise, supply update and paletteRevision. Replace parts in order, using existing row IDs alone to retain snapshots. " +
                     "Omit parts for a rename. Scores stay unchanged.",
                     options: ["name": name, "update": update, "paletteRevision": revision, "parts": .array(row, 1)],
@@ -88,8 +93,13 @@ extension Canto {
         }
         guard !full else { throw Failure("Use full with instrument for the complete mapping list.") }
         let search = InstrumentSearch(arguments["search"] as? String ?? "")
-        let configured = try library.sounds.filter(search.matches)
-            .map { try $0.inspection(in: library, detailed: false) }
+        func summary(_ sound: SoundPreset) throws -> JSON {
+            var entry = try sound.inspection(in: library, detailed: false)
+            let matches = search.matchingHits(sound)
+            if !matches.isEmpty { entry["matchedHits"] = matches.map(\.details) }
+            return entry
+        }
+        let configured = try library.sounds.filter(search.matches).map(summary)
         let builtIns = Instrument.all.compactMap { instrument -> JSON? in
             let preset = SoundPreset.builtIn(program: instrument.program)
             guard search.matches(preset) else { return nil }
@@ -98,7 +108,7 @@ extension Canto {
         }
         var result: JSON = ["configured": configured, "instruments": builtIns]
         if search.matches(SoundPreset.drumKit) {
-            result["drumKit"] = SoundPreset.drumKit.summary
+            result["drumKit"] = try summary(.drumKit)
         }
         return result
     }
@@ -213,6 +223,9 @@ extension SoundPreset {
         if let value = arguments["collection"] as? String { collection = value }
         if let value = arguments["clef"] as? String { preferredClef = Clef(rawValue: value) }
         if let value = arguments["patch"] as? String { patch = value }
+        if let entries = arguments["drumHits"] as? [JSON] {
+            percussionMap = try entries.map { try PercussionHit($0) }
+        }
         for key in arguments["clear"] as? [String] ?? [] {
             guard arguments[key] == nil else { throw Failure("Cannot set and clear \(key) together.") }
             switch key {
@@ -221,6 +234,7 @@ extension SoundPreset {
             case "partName": partName = nil
             case "clef": preferredClef = nil
             case "patch": patch = ""
+            case "drumHits": percussionMap = nil
             default: throw Failure("Unknown field \(key).")
             }
         }

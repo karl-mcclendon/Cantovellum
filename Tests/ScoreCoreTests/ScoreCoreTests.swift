@@ -123,7 +123,7 @@ final class ScoreCoreTests: XCTestCase {
 
     func testInvalidProjectData() {
         let invalid: [(inout Score) -> Void] = [
-            { $0.schemaVersion = 5 }, { $0.revision = -1 }, { $0.id = "" },
+            { $0.schemaVersion = 6 }, { $0.revision = -1 }, { $0.id = "" },
             { $0.numerator = Int.max }, { $0.denominator = 0 }, { $0.bars = Int.max },
             { $0.tempo = .nan }, { $0.key = 8 }, { $0.loopEnd = 0 }, { $0.loopStart = -1 },
             { $0.tracks[0].program = 128 }, { $0.tracks[0].volume = .infinity },
@@ -183,7 +183,7 @@ final class ScoreCoreTests: XCTestCase {
 
     func testRejectsMalformedAndFutureProjectsWithoutOverwriting() throws {
         let file = try projectURL()
-        for input in ["{", #"{"schemaVersion":5}"#, #"{"schemaVersion":"1"}"#] {
+        for input in ["{", #"{"schemaVersion":6}"#, #"{"schemaVersion":"1"}"#] {
             let data = Data(input.utf8)
             try data.write(to: file)
             XCTAssertThrowsError(try ScoreStore.load(file))

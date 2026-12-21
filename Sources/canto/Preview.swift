@@ -19,11 +19,13 @@ extension Score {
         }
         let parts: [JSON] = tracks.map { part in
             let sound = part.currentSound
-            return ["id": part.id, "name": part.name, "program": part.program, "clef": part.clef.rawValue,
-                    "sound": sound.name, "soundID": sound.id, "soundRevision": sound.revision,
-                    "sourceStatus": sound.sourceStatus, "fallback": sound.fallbackName,
-                    "mute": part.mute, "solo": part.solo,
-                    "noteCount": part.notes.count, "controlCount": part.controls.count]
+            var value: JSON = ["id": part.id, "name": part.name, "program": part.program, "clef": part.clef.rawValue,
+                               "sound": sound.name, "soundID": sound.id, "soundRevision": sound.revision,
+                               "sourceStatus": sound.sourceStatus, "fallback": part.percussion == nil ? sound.fallbackName : "Drum Kit",
+                               "mute": part.mute, "solo": part.solo,
+                               "noteCount": part.notes.count, "controlCount": part.controls.count]
+            value.includeStaff(part.percussion, compact: true)
+            return value
         }
         let sketches: [JSON] = try motifs.map { motif in
             var value: JSON = ["id": motif.id, "name": excerpt(motif.name), "text": excerpt(motif.text),
@@ -143,14 +145,16 @@ extension Canto {
               var motifs = document["motifs"] as? [JSON] else {
             throw Failure("Could not encode the score", code: "encoding")
         }
-        func includeMarks(_ source: [Note], sound: SoundPreset? = nil, bass: Set<String>? = nil, in part: inout JSON) {
+        func includeMarks(_ source: [Note], track: Track? = nil, bass: Set<String>? = nil, in part: inout JSON) {
             guard var notes = part["notes"] as? [JSON] else { return }
-            let names = Dictionary((sound?.techniques ?? []).map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+            let names = Dictionary((track?.currentSound.techniques ?? []).map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
             for i in notes.indices {
                 notes[i]["marks"] = source[i].marks.map(\.rawValue)
+                let hit = track?.percussionHit(source[i].pitch)
+                hit?.describeNote(in: &notes[i])
                 if exact {
                     notes[i]["position"] = score.position(source[i].start)
-                    notes[i]["pitchName"] = source[i].spelling ?? score.pitchName(source[i].pitch)
+                    if hit == nil { notes[i]["pitchName"] = source[i].spelling ?? score.pitchName(source[i].pitch) }
                 }
                 if let bass { notes[i]["staff"] = bass.contains(source[i].id) ? "bass" : "treble" }
                 if let id = source[i].playbackTechnique, let name = names[id] {
@@ -165,13 +169,15 @@ extension Canto {
             try (context ?? score).includeIntent(motif, in: &motifs[index])
         }
         for (index, track) in score.tracks.enumerated() {
-            includeMarks(track.notes, sound: track.currentSound, in: &tracks[index])
+            includeMarks(track.notes, track: track, in: &tracks[index])
+            tracks[index].includeStaff(track.percussion)
             if exact {
-                let keys: Set<String> = ["id", "name", "clef", "program", "notes", "controls"]
+                let keys: Set<String> = ["id", "name", "clef", "program", "notes", "controls", "hits", "staffLines"]
                 tracks[index] = tracks[index].filter { keys.contains($0.key) }
                 continue
             }
             guard compact else { continue }
+            tracks[index]["percussion"] = nil
             if var pin = track.sound {
                 pin.instrument = nil
                 tracks[index]["sound"] = try jsonObject(pin)
@@ -329,8 +335,15 @@ extension Editor {
                 if sample.count < sampleLimit {
                     var value = try jsonObject(note) as? JSON ?? [:]
                     value["marks"] = note.marks.map(\.rawValue)
-                    sample.append(["track": track.id, "action": action, "pitchName": note.spelling ?? score.pitchName(note.pitch),
-                                   "note": value])
+                    let source = action == "removed" ? old?.1 : new?.1
+                    var entry: JSON = ["track": track.id, "action": action]
+                    if let hit = source?.percussionHit(note.pitch) {
+                        hit.describeNote(in: &value)
+                    } else {
+                        entry["pitchName"] = note.spelling ?? score.pitchName(note.pitch)
+                    }
+                    entry["note"] = value
+                    sample.append(entry)
                 }
             }
             var previous = Dictionary(uniqueKeysWithValues: (old?.1.notes ?? []).map { ($0.id, $0) })

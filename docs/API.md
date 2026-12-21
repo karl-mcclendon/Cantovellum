@@ -3,7 +3,7 @@
 `import ScoreCore` exposes the project model and local storage API. Use the
 [CLI and MCP guide](CLI.md) for JSON edit operations.
 
-## Project schemas 1–4
+## Project schemas 1–5
 
 A `.canto` file is UTF-8 JSON. Opening it leaves the file untouched.
 `ScoreStore.save` upgrades the file when its contents require a newer schema.
@@ -15,6 +15,7 @@ Subsequent saves retain that version even after removing the new fields.
 | 2 | Pinned sounds, playback articulations, explicit spellings, multiple marks, playing directions, slur endpoints or ties on score or sketch notes. |
 | 3 | A brief, spots, passage links, or a sketch with text, explicit length, bass staff assignments or no notes. |
 | 4 | A sketch with [directions for the agent](#sketch-directions). |
+| 5 | A named percussion staff or an assigned sound with a custom percussion map. |
 
 Schemas 1 and 2 load with an empty brief, spots and passages when those
 fields are absent. Existing motif notes and IDs survive the upgrade.
@@ -224,7 +225,7 @@ fallback. Optional `family`, `collection`, `partName` and `preferredClef`
 describe the instrument and provide defaults for `makeTrack()`.
 `capturePatch(_:)` saves state supplied by the assigned Audio Unit.
 The instrument library upgrades to schema 2 on saving new metadata
-or palettes.
+or palettes. Named percussion layouts and custom hit maps require schema 3.
 
 ```swift
 let flute = try library.save(SoundPreset(name: "Chamber Flute", program: 73,
@@ -243,6 +244,28 @@ Each call to `tracks(for:)` produces independent parts with unique IDs.
 `savePalette(_:)` and `removePalette(_:)` check the supplied version.
 A referenced library instrument must be removed from linked rows before
 deletion. Pinned copies remain usable.
+
+### Percussion staves
+
+`SoundPreset.percussionHits` returns the available kit, including offline
+assignments. Set `percussionMap` on a captured Audio Unit for a custom kit.
+Every hit has a stable ID, display name, source MIDI key, built-in fallback
+key, position and head. Hit IDs, names and source keys must be unique.
+Suggested positions may repeat in a kit. Use `PercussionHit.placing(_:)`
+to resolve collisions on a shared staff.
+
+`PalettePart.percussion` and `Track.percussion` are optional ordered hit
+lists. Omit the list for an unrestricted instrument. A single hit renders
+on a centered line. A shared staff uses up to 17 unique positions from
+−8 through +8, with 0 on the middle line and positive values above it.
+An empty list is invalid. Use `splitPercussion()` for independent rows and
+`combiningPercussion(_:)` to join parts from one matching source.
+
+`Note.pitch` holds the source key. Resolve it through
+`track.percussionHit(_:)` to recover its identity. `assignInstrument(_:)`
+remaps the notes by hit ID and rejects a kit missing any assigned hit.
+Editing an instrument remaps only linked palette rows. Capture and new
+score creation copy the staff layout.
 
 ### Patch articulations
 

@@ -38,6 +38,7 @@ rendering or exporting. If it changed, inspect the project again.
 | Goal | CLI | MCP |
 | --- | --- | --- |
 | Find an instrument | `instruments --search "BBCSO flute"` | `canto_instruments` with `search` |
+| Find a percussion hit | `instruments --search snare` | `canto_instruments` with `search: "snare"` |
 | Inspect an ensemble | `palettes --palette Chamber` | `canto_palettes` with `palette` |
 | Start from a palette | `new cue.canto --palette Chamber` | `canto_new` with `file` and `palette` |
 | Get the composer review guide | `skill` | `canto_skill` with `{}` |
@@ -472,9 +473,9 @@ current library revisions.
 
 ### Revise a palette
 
-Use `palettes --search TEXT` to find a palette by name, part, instrument,
-source or collection. `palettes --palette NAME_OR_ID` returns ordered rows
-in `palette.parts`.
+Use `palettes --search TEXT` to find a palette by name, part, selected hit,
+instrument, source or collection. `palettes --palette NAME_OR_ID` returns
+ordered rows in `palette.parts`.
 Each row has an independent `id`, a part `name`, an `instrument` ID, a `clef`
 and an assignment summary. New rows use the current instrument at score
 creation. `palette-capture FILE --revision N --name NAME` preserves local
@@ -491,6 +492,103 @@ row can specify `instrumentRevision` to check the library at save time.
 Use `palette-remove --palette ID --palette-revision N` to delete a palette.
 `instrument-remove --instrument ID --instrument-revision N` rejects deletion
 while any palette has a live reference. Existing scores retain their copies.
+
+### Named percussion staves
+
+A palette row creates one staff and one mix. Set `hits` to choose the
+sounds on that staff. One hit has a centered line. Two to seventeen hits
+share five lines. Add `"split":true` to create independent one-line parts
+in hit order, including larger selections. Split names each staff after its
+hit. For custom names, supply individual rows. Omit `hits` for a whole kit
+with [ordinary key and selector entry](#choose-percussion).
+
+`instruments --search snare` finds kits with `matchedHits`. Inspect
+`instruments --instrument builtin-drums` or a saved instrument ID for
+`drumHits`. Each entry has an ID, name, source key (`pitch`), built-in drum
+key (`fallback`), written `position` and notehead (`head`). Use a hit ID
+or exact name. A saved BBCSO Core kit supplies the verified **Hits** bank.
+Its Bass Drum key 48 approximates Acoustic Bass Drum (35) in a built-in
+preview. The separate built-in Bass Drum is key 36. Switching instruments
+matches the ID `bass-drum`, independent of the preview key.
+
+This zsh example writes a drum and cymbal together on a shared staff, then
+plays Triangle on its own line. It uses a temporary library and score.
+
+```zsh
+(
+  set -eu
+  canto="$PWD/.build/debug/canto"
+  cd "$(mktemp -d)"
+  export CANTOVELLUM_SOUND_LIBRARY="$PWD/library.json"
+  "$canto" palette-save --name Battery --parts '[
+    {"instrument":"builtin-drums","name":"Drums","hits":["snare","crash"]},
+    {"instrument":"builtin-drums","hits":["triangle"]}]'
+  "$canto" new cue.canto --palette Battery --palette-revision 1 > score.json
+  jq '[
+    {op:"notes.add",track:.tracks[0].id,notes:[
+      {start:0,hit:"snare"},{start:0,hit:"crash"}]},
+    {op:"note.add",track:.tracks[1].id,start:480}
+  ]' score.json > hits.json
+  "$canto" edit cue.canto --revision 1 --input hits.json --dry-run
+  "$canto" edit cue.canto --revision 1 --input hits.json
+  "$canto" analyze cue.canto --playback
+)
+```
+
+For MCP, pass those same `parts` to `canto_palette_save`, then use
+`canto_new` with `palette`. Send the `operations` array to `canto_edit`.
+`track.add` and `track.set` also accept `hits`. To create multiple tracks
+in an open score, include one `track.add` per staff in the same batch.
+
+| Palette change | Row object in the replacement `parts` array |
+| --- | --- |
+| Split all selected hits | `{"id":"drums","split":true}` |
+| Move Crash to a new staff | `{"id":"drums","hits":["snare"]}` and `{"copy":"drums","name":"Crash","hits":["crash"]}` |
+| Rejoin two rows | `{"combine":["drums","crash-row"],"name":"Battery"}` |
+| Swap two written positions | `{"id":"drums","hits":[{"id":"snare","position":5},{"id":"crash","position":1}]}` |
+| Restore whole kit | `{"id":"drums","hits":null}` |
+
+Use row IDs from `palettes --palette NAME`. Include each retained row
+in the desired order. `copy` reads the original snapshot. Split and combine
+retain the first row ID. Combine accepts rows with the same kit and saved
+assignment. Changing positions affects notation only. Positive steps go up
+from the middle line (0). Positions range from −8 to +8. Heads are `normal`,
+`cross`, `diamond` or `triangle`. A single hit retains its shared `position`
+for later joins. Its `displayPosition` is 0 on the single line. Existing
+scores keep their layouts after a palette edit.
+
+Change a note by ID with `note.set` and `hit`. Set the same `start` for
+different simultaneous hits. Each note accepts a hit or a mapped source
+key in `pitch`. Omit both to use the only hit on a one-line staff. Named
+hits reject selector overrides, unmapped keys and duplicate attacks on
+the same hit at one tick. `instrument.apply` remaps existing notes by hit
+ID. An incompatible assignment fails before saving. `overview` reports
+ordered hit IDs and `staffLines`. Compact reads and playback events include
+`hit`, `hitName` and `fallback`.
+
+For another [captured kit](Plugins.md#untuned-percussion), use `instrument-save`
+with `--update ID --instrument-revision N` and `--drum-hits JSON` to replace
+the catalog. `sound-save` accepts the same option. The MCP field is `drumHits`.
+
+```json
+[{"id":"steel-bell","name":"Steel Bell","pitch":72,"fallback":56,"head":"diamond"}]
+```
+
+Give each hit a distinct ID, name and playable source key. An omitted ID
+defaults to the normalized name. Keep that ID when changing its name or key.
+Choose a drum fallback between 35 and 81. Existing scores and captured
+snapshots keep the old keys. Linked palettes follow the new keys by ID.
+`--clear '["drumHits"]'` removes an unreferenced custom map.
+
+When editing an inspected catalog, keep the IDs and omit the derived `note`
+field. For palette layouts, send only the ID and written attributes.
+
+```zsh
+canto instruments --instrument "$kit" |
+  jq '.instrument.drumHits | map(del(.note))'
+canto palettes --palette Battery |
+  jq '.palette.parts[0].hits | map({id,position,head})'
+```
 
 ### MCP equivalents
 
@@ -568,7 +666,9 @@ even after library updates or removal. Mix, inserts and automation stay local.
 
 ### Choose percussion
 
-Use `"sound":"builtin-drums"` on `track.add` for the General MIDI kit.
+For independent parts or a shared staff with named hits, see
+[Named percussion staves](#named-percussion-staves). For a whole kit,
+use `"sound":"builtin-drums"` on `track.add` for the General MIDI kit.
 Program 117 groups this kit, Melodic Tom and BBCSO Untuned Percussion.
 Use `canto sounds --program 117` to list available sounds and
 `canto sounds --sound builtin-drums` for the `drumHits` list.

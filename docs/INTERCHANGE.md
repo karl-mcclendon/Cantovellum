@@ -45,10 +45,18 @@ measures once and skips grace notes. It does not expand repeats or preserve
 engraving layout. Compressed `.mxl`, MIDI format 2 and SMPTE time divisions
 are unsupported. MusicXML export requires at least one part. MIDI assigns 15
 melodic channels per port. MIDI and MusicXML reserve channel 10 for the
-built-in drum kit. MIDI gives each kit a separate port. A verified BBCSO
-Untuned Percussion part uses the same approximate General MIDI hits as
-[built-in preview](AUDIO.md#percussion) on MIDI export. MusicXML keeps
-the written pitches. Original selectors remain in the project.
+built-in drum kit. MIDI gives each kit a separate port.
+
+For [named percussion staves](Plugins.md#untuned-percussion), both formats
+use each hit’s built-in drum fallback. MusicXML exports one instrument per
+hit, an unpitched display position, the chosen notehead, a percussion clef
+and the staff line count. Import uses the built-in kit. A layout with
+distinct General MIDI keys can reopen as a named staff. When two sounds
+share a fallback key, their original identities require the native score.
+
+For an unrestricted BBCSO Untuned Percussion part, MIDI uses the same
+approximate General MIDI hits as [built-in preview](AUDIO.md#percussion).
+MusicXML keeps the written pitches. Original selectors remain in the project.
 
 Both formats preserve the order of markings on each note. MusicXML uses
 standard symbols for staccatissimo, spiccato, harmonics, Bartók pizzicato,

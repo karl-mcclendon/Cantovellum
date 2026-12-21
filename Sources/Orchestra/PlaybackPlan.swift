@@ -167,8 +167,8 @@ extension Track {
     }
 
     public var playbackSound: SoundPreset {
-        guard instrument?.bypass == true else { return currentSound }
-        return currentSound.isBBCDrumKit ? .drumKit : .builtIn(program: program)
+        guard instrument?.bypass == true else { return percussionPlaybackSound }
+        return percussion != nil || currentSound.isBBCDrumKit ? .drumKit : .builtIn(program: program)
     }
 
     package func playbackIssues(in notes: [NotePlayback], from restart: Int) -> [PlaybackIssue] {

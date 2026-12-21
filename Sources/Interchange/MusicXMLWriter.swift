@@ -18,6 +18,20 @@ extension MusicXML {
         """
         for (index, track) in score.tracks.enumerated() {
             let id = "P\(index + 1)"
+            if let hits = track.percussion {
+                xml += "<score-part id=\"\(id)\"><part-name>\(escape(track.name))</part-name>\n"
+                for hit in hits {
+                    xml += "<score-instrument id=\"\(id)-I\(hit.pitch)\"><instrument-name>\(escape(hit.name))</instrument-name></score-instrument>\n"
+                }
+                for hit in hits {
+                    xml += """
+                    <midi-instrument id="\(id)-I\(hit.pitch)"><midi-channel>10</midi-channel><midi-unpitched>\(hit.fallback + 1)</midi-unpitched><volume>\(track.volume * 100)</volume><pan>\(track.pan * 90)</pan></midi-instrument>
+
+                    """
+                }
+                xml += "</score-part>\n"
+                continue
+            }
             let assigned = track.currentSound
             let drums = assigned.isDrumKit
             let name = assigned.hasInstrumentMetadata ? (assigned.partName ?? track.name) : assigned.writtenInstrument.name
@@ -33,7 +47,7 @@ extension MusicXML {
         xml += "</part-list>\n"
         for (index, track) in score.tracks.enumerated() {
             xml += "<part id=\"P\(index + 1)\">\n"
-            var writer = PartWriter(score: score, track: track, first: index == 0)
+            var writer = PartWriter(score: score, track: track, partID: "P\(index + 1)", first: index == 0)
             writer.appendMeasures(to: &xml)
             xml += "</part>\n"
         }
@@ -58,6 +72,7 @@ extension MusicXML {
     private struct PartWriter {
         let score: Score
         let track: Track
+        let partID: String
         let first: Bool
         var dynamic = ""
         var pendingTies = [Int: Set<Int>]()
@@ -140,12 +155,16 @@ extension MusicXML {
             case .alto: clef = ("C", 3)
             case .tenor: clef = ("C", 4)
             }
+            let key = track.percussion == nil ? "<key><fifths>\(score.key)</fifths><mode>\(score.mode.rawValue)</mode></key>" : ""
+            let staff = track.percussion.map { hits in
+                "<clef><sign>percussion</sign></clef><staff-details><staff-lines>\(hits.count == 1 ? 1 : 5)</staff-lines></staff-details>"
+            } ?? "<clef><sign>\(clef.0)</sign><line>\(clef.1)</line></clef>"
             var result = """
             <attributes>
             <divisions>\(Score.ppq)</divisions>
-            <key><fifths>\(score.key)</fifths><mode>\(score.mode.rawValue)</mode></key>
+            \(key)
             <time><beats>\(score.numerator)</beats><beat-type>\(score.denominator)</beat-type></time>
-            <clef><sign>\(clef.0)</sign><line>\(clef.1)</line></clef>
+            \(staff)
             </attributes>
 
             """
@@ -180,7 +199,14 @@ extension MusicXML {
             let pizzicato = marks.contains(where: \.isPizzicato) ? " pizzicato=\"yes\"" : ""
             var xml = "<note dynamics=\"\(Double(note.velocity) * 100 / 90)\"\(pizzicato)>"
             if chord { xml += "<chord/>" }
-            xml += "<pitch><step>\(spelling.letter)</step>\(alteration)<octave>\(spelling.octave)</octave></pitch>"
+            let hit = track.percussionHit(note.pitch)
+            if let hit {
+                let step = track.percussion?.count == 1 ? 30 : 34 + hit.position
+                let letter = ["C", "D", "E", "F", "G", "A", "B"][step % 7]
+                xml += "<unpitched><display-step>\(letter)</display-step><display-octave>\(step / 7)</display-octave></unpitched>"
+            } else {
+                xml += "<pitch><step>\(spelling.letter)</step>\(alteration)<octave>\(spelling.octave)</octave></pitch>"
+            }
             xml += "<duration>\(duration)</duration>"
             var notations = ""
             let linked = !stop && pendingTies[note.start]?.remove(note.pitch) != nil
@@ -188,7 +214,11 @@ extension MusicXML {
                 xml += "<tie type=\"\(type)\"/>"
                 notations += "<tied type=\"\(type)\"/>"
             }
+            if let hit { xml += "<instrument id=\"\(partID)-I\(hit.pitch)\"/>" }
             xml += "<voice>\(voice)</voice>\(durationType(duration))"
+            if let hit, hit.head != .normal {
+                xml += "<notehead>\(hit.head == .cross ? "x" : hit.head.rawValue)</notehead>"
+            }
             if !stop {
                 if linked {
                     notations += "<other-notation type=\"single\" print-object=\"no\">Cantovellum tie</other-notation>"

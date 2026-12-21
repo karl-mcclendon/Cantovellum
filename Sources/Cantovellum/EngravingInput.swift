@@ -67,14 +67,20 @@ extension StaffCanvas: NSViewToolTipOwner, NoteCanvas {
         let track = score.tracks[index]
         if soundButton(row: staff.rows[index]).contains(CGPoint(x: point.x, y: point.y + offset.y)) {
             let sound = track.currentSound
-            let status = sound.unavailable ? " · Missing \(sound.sourceName), playing \(sound.fallbackName)" : ""
+            let status = sound.unavailable ? " · Missing \(sound.sourceName), playing \(track.fallbackName)" : ""
             return "Instrument Setup · \(sound.name)\(status)"
         }
-        return "\(track.name) · Double-click to rename"
+        let title = "\(track.name) · Double-click to rename"
+        guard let hits = track.percussion else { return title }
+        return ([title] + hits.map {
+            let position = hits.count == 1 ? "Center line" : PercussionHit.positionName($0.position)
+            return "\($0.name) · \(position) · \($0.head.rawValue.capitalized)"
+        }).joined(separator: "\n")
     }
 
     func clearGuide() {
         guide = nil
+        positionHints = nil
         marquee = nil
         cyclePreview = nil
         erased.removeAll()
@@ -168,11 +174,14 @@ extension StaffCanvas: NSViewToolTipOwner, NoteCanvas {
     private func hit(_ point: CGPoint, _ index: Int, precise: Bool = false) -> StaffTarget? {
         let near = max(5.0, grid.space * (precise ? 0.8 : 1.08))
         let targets = targets[index] ?? []
+        let row = staff.rows[index]
+        let position = precise && row.percussion != nil && !row.singleLine ? row.step(point.y, space: grid.space) : nil
         var distance: CGFloat = near * near
         var result: StaffTarget?
         for candidate in targets {
             let dx = (candidate.anchor.x - point.x) * 0.78
             let dy = candidate.anchor.y - point.y
+            if let position, row.step(candidate.anchor.y, space: grid.space) != position { continue }
             if precise && abs(dy) >= grid.space * 0.43 { continue }
             if dx*dx + dy*dy <= distance {
                 distance = dx*dx + dy*dy
@@ -187,29 +196,39 @@ extension StaffCanvas: NSViewToolTipOwner, NoteCanvas {
         return workspace.entryOnset(near: grid.tick(point.x))
     }
 
-    private func noteGuide(_ point: CGPoint, _ index: Int, flags: NSEvent.ModifierFlags) -> StaffGuide {
+    private func noteGuide(_ point: CGPoint, _ index: Int, flags: NSEvent.ModifierFlags) -> StaffGuide? {
         let row = staff.rows[index]
         let step = row.step(point.y, space: grid.space)
-        var midi = grid.key.naturalPitch(step) + (workspace.accidental ?? grid.key.alteration(step))
-        if flags.contains(.option) {
-            midi += flags.contains(.shift) ? -1 : 1
+        let pitch: Int
+        var spelling: String?
+        if row.percussion != nil {
+            guard let hit = row.hit(at: step) else { return nil }
+            pitch = hit.pitch
+        } else {
+            let natural = grid.key.naturalPitch(step)
+            var midi = natural + (workspace.accidental ?? grid.key.alteration(step))
+            if flags.contains(.option) { midi += flags.contains(.shift) ? -1 : 1 }
+            pitch = min(127, max(0, midi))
+            if workspace.accidental != nil, midi == pitch, abs(midi - natural) <= 1 {
+                spelling = Pitch.spelling(step: step, alteration: midi - natural)
+            }
         }
-        let adding = workspace.chord || flags.contains(.shift) && !flags.contains(.option)
+        let adding = row.percussion != nil || workspace.chord || flags.contains(.shift) && !flags.contains(.option)
         let tick = onset(point, index)
         let span = min(max(1, workspace.duration), grid.length-tick)
-        let sign = midi - grid.key.naturalPitch(step)
-        let explicit = workspace.accidental != nil && (0...127).contains(midi) && abs(sign) <= 1
-        let pitch = min(127, max(0, midi))
-        let conflict = EntryConflict(score.tracks[index], tick: tick, duration: span, pitches: [pitch])
-        let action: StaffGuide.Action = conflict.exists ? (adding && conflict.canAdd ? .chord : .overlap) : .write
-        return StaffGuide(row: index, pitch: pitch, tick: tick, duration: span,
-                          spelling: explicit ? Pitch.spelling(step: step, alteration: sign) : nil, action: action)
+        let track = score.tracks[index]
+        let conflict = EntryConflict(track, tick: tick, duration: span, pitches: [pitch])
+        let stacked = row.percussion != nil && track.notes.contains { $0.start == tick }
+        let action: StaffGuide.Action = conflict.exists ? (adding && conflict.canAdd ? .chord : .overlap)
+            : (stacked ? .chord : .write)
+        return StaffGuide(row: index, pitch: pitch, tick: tick, duration: span, spelling: spelling, action: action)
     }
 
     override func mouseMoved(with event: NSEvent) {
         guard drag == nil else { return }
         let pt = local(event)
         var preview: StaffGuide?
+        var hints: (row: Int, tick: Int)?
         if workspace.stepSource == .off, workspace.tool != .eraser, let i = indexAt(pt),
            pt.x >= grid.origin, pt.x + offset.x < grid.end {
             let pos = documentPoint(pt)
@@ -228,10 +247,12 @@ extension StaffCanvas: NSViewToolTipOwner, NoteCanvas {
                                      spelling: note.spelling, action: .select)
             } else if pencil {
                 preview = noteGuide(pos, i, flags: event.modifierFlags)
+                if preview == nil { hints = (i, onset(pos, i)) }
             }
         }
-        if preview != guide {
+        if preview != guide || hints?.row != positionHints?.row || hints?.tick != positionHints?.tick {
             guide = preview
+            positionHints = hints
             needsDisplay = true
         }
     }
@@ -325,7 +346,10 @@ extension StaffCanvas: NSViewToolTipOwner, NoteCanvas {
             workspace.audition(note: note, trackID: track.id)
             gesture = .move(target, workspace.selectedNotes)
         } else if pencil {
-            let entry = noteGuide(pos, i, flags: flags)
+            guard let entry = noteGuide(pos, i, flags: flags) else {
+                workspace.showNotice("No hit at this position. Choose a named hit or hover over the part name for its positions.")
+                return
+            }
             guide = entry
             gesture = .write(entry)
         } else {
@@ -337,19 +361,27 @@ extension StaffCanvas: NSViewToolTipOwner, NoteCanvas {
     }
 
     private func dragDestination(_ target: StaffTarget, group: [Note], index: Int,
-                                 delta: CGPoint) -> StaffGuide {
-        let step = grid.key.step(target.note)
+                                 delta: CGPoint) -> StaffGuide? {
         let change = Int((-delta.y * 2 / grid.space).rounded())
-        let interval = change == 0 ? 0 : grid.key.pitch(step + change) - target.note.pitch
-        let minPitch = group.map(\.pitch).min() ?? target.note.pitch
-        let maxPitch = group.map(\.pitch).max() ?? target.note.pitch
-        let semitones = max(-minPitch, min(127 - maxPitch, interval))
+        let row = staff.rows[index]
+        let pitch: Int
+        if row.percussion != nil {
+            let step = row.step(target.anchor.y, space: grid.space)
+            guard group.count == 1 || change == 0, let hit = row.hit(at: step + change) else { return nil }
+            pitch = hit.pitch
+        } else {
+            let step = grid.key.step(target.note)
+            let interval = change == 0 ? 0 : grid.key.pitch(step + change) - target.note.pitch
+            let minPitch = group.map(\.pitch).min() ?? target.note.pitch
+            let maxPitch = group.map(\.pitch).max() ?? target.note.pitch
+            pitch = target.note.pitch + max(-minPitch, min(127 - maxPitch, interval))
+        }
         let newTick = grid.tick(grid.x(target.tick) + delta.x)
         let offset = abs(delta.x) < 3 ? 0 : workspace.snapped(newTick) - target.tick
         let earliest = group.map(\.start).min() ?? target.note.start
         let latest = group.map { $0.start + $0.duration }.max() ?? target.note.start + target.note.duration
         let ticks = min(grid.length - latest, max(-earliest, offset))
-        return StaffGuide(row: index, pitch: target.note.pitch + semitones, tick: target.note.start + ticks,
+        return StaffGuide(row: index, pitch: pitch, tick: target.note.start + ticks,
                           duration: target.note.duration, spelling: change == 0 ? target.note.spelling : nil,
                           action: .move)
     }
@@ -359,7 +391,8 @@ extension StaffCanvas: NSViewToolTipOwner, NoteCanvas {
         let pt = local(event)
         let pos = documentPoint(pt)
         var delta = CGPoint(x: pos.x - gesture.origin.x, y: pos.y - gesture.origin.y)
-        guard gesture.moved || abs(delta.x) >= 3 || abs(delta.y) >= 3 else { return }
+        let verticalThreshold = workspace.selectedTrack?.percussion != nil ? min(3, grid.space * 0.45) : 3
+        guard gesture.moved || abs(delta.x) >= 3 || abs(delta.y) >= verticalThreshold else { return }
         drag?.moved = true
         if case let .ruler(start) = gesture.action {
             let end = workspace.snapped(grid.tick(pos.x))
@@ -395,7 +428,11 @@ extension StaffCanvas: NSViewToolTipOwner, NoteCanvas {
             }
             if drag?.axis == .time { delta.y = 0 }
             if drag?.axis == .pitch { delta.x = 0 }
-            let next = dragDestination(target, group: group, index: i, delta: delta)
+            guard let next = dragDestination(target, group: group, index: i, delta: delta) else {
+                guide = nil
+                needsDisplay = true
+                return
+            }
             if (guide?.pitch ?? target.note.pitch) != next.pitch {
                 var moved = target.note
                 moved.pitch = next.pitch
@@ -437,14 +474,23 @@ extension StaffCanvas: NSViewToolTipOwner, NoteCanvas {
             let written = workspace.write([entry.pitch: 96], at: entry.tick, length: guide?.duration ?? entry.duration,
                                           adding: entry.action == .chord, spelling: entry.spelling)
             if !written { gestureOrigin?.restore(in: workspace) }
-        case .move(let target, _):
+        case .move(let target, let group):
             guard let guide, gesture.moved else {
-                if !gesture.moved && event.modifierFlags.intersection([.shift, .command]).isEmpty {
+                if gesture.moved, workspace.selectedTrack?.percussion != nil {
+                    workspace.showNotice(group.count > 1 ? "Select one note to change its hit."
+                                         : "Drop the note on an assigned percussion position.")
+                } else if !gesture.moved && event.modifierFlags.intersection([.shift, .command]).isEmpty {
                     workspace.selectNote(target.note.id, trackID: workspace.selectedTrackID)
                 }
                 return
             }
-            workspace.moveSelectedNotes(ticks: guide.tick - target.note.start, semitones: guide.pitch - target.note.pitch)
+            let delta = guide.tick - target.note.start
+            if workspace.selectedTrack?.percussion != nil, guide.pitch != target.note.pitch {
+                guard let hit = workspace.selectedTrack?.percussionHit(guide.pitch) else { return }
+                workspace.moveSelectedHit(to: hit, ticks: delta)
+            } else {
+                workspace.moveSelectedNotes(ticks: delta, semitones: guide.pitch - target.note.pitch)
+            }
         case .resize:
             if let guide { workspace.editSelectedNotes("Resize Note") { $0.duration = guide.duration } }
         }
@@ -484,15 +530,28 @@ extension StaffCanvas: NSViewToolTipOwner, NoteCanvas {
             pen.line(grid.x(item.note.start), y, item.rect.midX, y, color, 1.8)
             pen.fill(.init(x: item.rect.midX-3.5, y: y-grip/2, width: 7, height: grip), color, radius: 2)
         }
+        if let hint = positionHints, staff.rows.indices.contains(hint.row) {
+            let row = staff.rows[hint.row]
+            let x = grid.x(hint.tick)
+            let rhythm = StaffRhythm.closest(workspace.duration)
+            let ink = color.withAlphaComponent(0.42)
+            for hit in row.percussion ?? [] {
+                let y = row.y(hit.position, space: grid.space)
+                pen.ledger(hit.position, x: x, row: row, ink: ink)
+                pen.head(rhythm, x: x, y: y, ink: ink, shape: hit.head)
+            }
+        }
         guard let guide, staff.rows.indices.contains(guide.row) else { return }
         let row = staff.rows[guide.row]
         let s = grid.space
         let x = grid.x(guide.tick)
         let end = grid.x(guide.tick + guide.duration)
         let note = Note(pitch: guide.pitch, spelling: guide.spelling)
-        let step = grid.key.step(note)
+        let track = score.tracks[guide.row]
+        let hit = track.percussionHit(guide.pitch)
+        let step = track.percussionPosition(guide.pitch) ?? grid.key.step(note)
         let y = row.y(step, space: s)
-        drawCaption(guide, note: note, x: x, y: y, pen)
+        drawCaption(guide, sound: hit?.name ?? grid.key.name(note), x: x, y: y, pen)
         if guide.action == .select { return }
         if case .map = guide.action { return }
         pen.fill(CGRect(x: x, y: row.top, width: end-x, height: row.bottom-row.top), color.withAlphaComponent(0.065))
@@ -501,31 +560,36 @@ extension StaffCanvas: NSViewToolTipOwner, NoteCanvas {
         pen.line(x, durationY, end, durationY, color, 2.5)
         let rhythm = StaffRhythm.closest(guide.duration)
         pen.ledger(step, x: x, row: row, ink: color)
-        let direction: CGFloat = step < row.middle ? -1 : 1
-        pen.head(rhythm, x: x, y: y, ink: color, selected: true)
-        let sign = guide.pitch - grid.key.naturalPitch(step)
-        if sign != grid.key.alteration(step) { pen.accidental(sign, x: x-1.42*s, y: y, ink: color) }
+        let direction: CGFloat = step < row.middle || (hit != nil && step == row.middle) ? -1 : 1
+        pen.head(rhythm, x: x, y: y, ink: color, selected: true, shape: hit?.head ?? .normal)
+        if hit == nil {
+            let sign = guide.pitch - grid.key.naturalPitch(step)
+            if sign != grid.key.alteration(step) { pen.accidental(sign, x: x-1.42*s, y: y, ink: color) }
+        }
         if rhythm.power != 0 {
             let xx = x - direction * 0.58*s
             let tip = y + direction * 3.5*s
-            pen.line(xx, y, xx, tip, color, 0.14*s)
+            pen.line(xx, hit?.head == .triangle ? y + 0.46*s : y, xx, tip, color, 0.14*s)
             pen.flags(rhythm.flags, x: xx, y: tip, up: direction < 0, ink: color)
         }
-        pen.dots(rhythm, x: x, y: y, ink: color)
+        let adjust = hit != nil && step.isMultiple(of: 2) ? s * 0.5 : 0
+        pen.dots(rhythm, x: x, y: y-adjust, ink: color)
     }
 
-    private func drawCaption(_ guide: StaffGuide, note: Note, x: CGFloat, y: CGFloat, _ pen: StaffInk) {
+    private func drawCaption(_ guide: StaffGuide, sound: String, x: CGFloat, y: CGFloat, _ pen: StaffInk) {
         let bar = guide.tick/grid.barTicks + 1
         let beat = (guide.tick % grid.barTicks)/grid.beatTicks + 1
         let offsetTick = guide.tick % grid.beatTicks
         let position = "\(bar).\(beat)" + (offsetTick > 0 ? "+\(offsetTick)" : "")
         let length = Workspace.durationName(guide.duration)
-        let caption = "\(guide.action.label)  \(grid.key.name(note))    \(position)    \(length)"
+        let action = guide.action == .chord && staff.rows[guide.row].percussion != nil ? "Add hit" : guide.action.label
+        let caption = "\(action)  \(sound)    \(position)    \(length)"
         let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
-        let w = (caption as NSString).size(withAttributes: [.font: font]).width + 18
+        let w = min((caption as NSString).size(withAttributes: [.font: font]).width + 18,
+                    max(18, bounds.width-grid.origin-13))
         let left = max(grid.origin + offset.x + 3, min(x+12, frame.maxX-w-10))
         let top = max(grid.header+offset.y+4, min(y-45, frame.maxY-23))
         pen.fill(.init(x: left, y: top, width: w, height: 21), .selectedInk, radius: 5)
-        pen.text(caption, left+w/2, top+10.5, font, .white)
+        pen.text(caption, left+w/2, top+10.5, font, .white, limit: w - 16)
     }
 }

@@ -1,6 +1,74 @@
 import ScoreCore
 import SwiftUI
 
+extension Binding where Value == InstrumentPalette {
+    func part(_ row: PalettePart) -> Binding<PalettePart> {
+        let paletteID = wrappedValue.id
+        let revision = wrappedValue.revision
+        func index(in palette: InstrumentPalette) -> Int? {
+            guard palette.id == paletteID, palette.revision == revision else { return nil }
+            return palette.parts.firstIndex { $0.id == row.id }
+        }
+        return Binding<PalettePart>(get: {
+            let palette = wrappedValue
+            guard let i = index(in: palette) else { return row }
+            return palette.parts[i]
+        }, set: { value in
+            guard let i = index(in: wrappedValue) else { return }
+            wrappedValue.parts[i] = value
+        })
+    }
+}
+
+struct PalettePartDrag {
+    let id: String
+    let startY: CGFloat
+    var point: CGPoint
+    var cancelled = false
+
+    struct Move {
+        let source: Int
+        let destination: Int
+        let height: CGFloat
+        let translation: CGFloat
+
+        func offset(at index: Int) -> CGFloat {
+            if index == source { return translation }
+            if source < index && index <= destination { return -height }
+            if destination <= index && index < source { return height }
+            return 0
+        }
+
+        func apply(to parts: inout [PalettePart]) {
+            guard source != destination else { return }
+            let part = parts.remove(at: source)
+            parts.insert(part, at: destination)
+        }
+    }
+
+    private func active(in scroll: ScrollGeometry) -> Bool {
+        !cancelled && CGRect(origin: .zero, size: scroll.containerSize).contains(point)
+    }
+
+    func move(in parts: [PalettePart], scroll: ScrollGeometry?) -> Move? {
+        guard let scroll, active(in: scroll), scroll.contentSize.height > 0, parts.count > 1,
+              let source = parts.firstIndex(where: { $0.id == id }) else { return nil }
+        let height = scroll.contentSize.height / CGFloat(parts.count)
+        let translation = point.y + scroll.contentOffset.y - startY
+        let destination = min(parts.count - 1, max(0, source + Int((translation / height).rounded())))
+        return Move(source: source, destination: destination, height: height, translation: translation)
+    }
+
+    func scrollTarget(in scroll: ScrollGeometry?) -> CGFloat? {
+        guard let scroll, active(in: scroll) else { return nil }
+        let y = scroll.contentOffset.y
+        let bottom = scroll.contentSize.height - scroll.containerSize.height
+        if point.y < 28, y > 0 { return max(0, y - 5) }
+        if point.y > scroll.containerSize.height - 28, y < bottom { return min(bottom, y + 5) }
+        return nil
+    }
+}
+
 struct PaletteEditor: View {
     @ObservedObject var workspace: Workspace
     @ObservedObject var store: SoundStore
@@ -8,6 +76,10 @@ struct PaletteEditor: View {
     let close: () -> Void
 
     private enum Field: Hashable { case name, part(String) }
+    @State private var drag: PalettePartDrag?
+    @GestureState private var dragging = false
+    @State private var scroll: ScrollGeometry?
+    @State private var scrollPosition = ScrollPosition()
     @FocusState private var browserFocus: BrowserFocus?
     @FocusState private var focus: Field?
     @State private var search = ""
@@ -15,6 +87,8 @@ struct PaletteEditor: View {
     @State private var draft = InstrumentPalette(name: "")
     @State private var creating = false
     @State private var choice: SoundPreset?
+    @State private var percussion: PalettePercussionDraft?
+    @State private var returnFocus: Field?
     @State private var problem = ""
     @State private var status = ""
     @State private var confirmDelete = false
@@ -52,11 +126,17 @@ struct PaletteEditor: View {
         }
         .controlSize(.small)
         .onAppear { load(library.palettes.first) }
-        .onChange(of: modified, initial: true) { _, value in dirty = value }
+        .onChange(of: modified || percussion != nil, initial: true) { _, value in dirty = value }
         .onChange(of: library.revision) { _, _ in
-            guard !modified, store.problem == nil else { return }
+            guard !modified, percussion == nil, store.problem == nil else { return }
             let next = library.palettes.first { $0.id == base?.id } ?? library.palettes.first
             if next != base { load(next) }
+        }
+        .sheet(item: $percussion, onDismiss: {
+            focus = returnFocus
+            returnFocus = nil
+        }) { editor in
+            PercussionStaffSheet(workspace: workspace, draft: editor, apply: applyPercussion)
         }
         .alert("Discard palette changes?", isPresented: $confirmDiscard) {
             Button("Keep Editing", role: .cancel) { pending = nil }
@@ -131,8 +211,10 @@ struct PaletteEditor: View {
                     .textFieldStyle(.roundedBorder)
                     .focused($focus, equals: .name)
                     .accessibilityLabel("Palette name")
-                Text("\(draft.parts.count) \(draft.parts.count == 1 ? "part" : "parts")").foregroundStyle(.secondary)
+                Text("\(draft.parts.count) \(draft.parts.count == 1 ? "staff" : "staves")").foregroundStyle(.secondary)
                 Menu {
+                    Button("Revert Changes…") { request { load(base) } }
+                        .disabled(!modified || base == nil)
                     Button("Duplicate Palette") {
                         var copy = draft
                         copy.id = UUID().uuidString
@@ -147,54 +229,135 @@ struct PaletteEditor: View {
                 .accessibilityLabel("Palette actions")
             }
             Divider()
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(spacing: 10) {
-                        if draft.parts.isEmpty { Text("Choose an instrument below to add the first part.").foregroundStyle(.secondary) }
-                        ForEach($draft.parts) { $row in
-                            partRow($row).id(row.id)
-                        }
-                    }
-                    .padding(4)
-                }
-                .onChange(of: focus) { _, field in
-                    if case .part(let id) = field { proxy.scrollTo(id) }
-                }
-                .onChange(of: draft.parts.map(\.id)) { _, _ in
-                    if case .part(let id) = focus { proxy.scrollTo(id) }
-                }
-            }
+            partList
             Divider()
-            HStack {
-                Text("Instrument").foregroundStyle(.secondary)
-                PaletteInstrumentPicker(library: library, selected: selectedInstrument) { choice = $0 }
-                    .frame(maxWidth: 330)
-                Button("Add Part", systemImage: "plus") { add(selectedInstrument) }
-                    .help("Add another independent part, including a repeat of an existing instrument.")
-            }
+            addControls
         }
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func partRow(_ binding: Binding<PalettePart>) -> some View {
+    private var addControls: some View {
+        let selected = selectedInstrument
+        return HStack {
+            Text("Instrument").foregroundStyle(.secondary)
+            PaletteInstrumentPicker(library: library, selected: selected) { choice = $0 }
+                .frame(maxWidth: 330)
+            Button("Add Part", systemImage: "plus") { add(selected) }
+                .help("Add the full instrument as an independent part.")
+            Button("Percussion…") { editPercussion(selected) }
+                .disabled(selected.percussionHits.isEmpty)
+                .help(selected.percussionHits.isEmpty ? "Choose a drum kit or save a hit map in Instruments." :
+                       "Choose named hits for one staff or separate staves.")
+        }
+    }
+
+    private var partList: some View {
+        let preview = drag?.move(in: draft.parts, scroll: scroll)
+        return ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 0) {
+                    if draft.parts.isEmpty { Text("Choose an instrument below to add the first part.").foregroundStyle(.secondary) }
+                    ForEach(draft.parts) { row in
+                        partRow($draft.part(row), preview: preview).id(row.id)
+                    }
+                }
+                .padding(.horizontal, 4)
+            }
+            .coordinateSpace(name: "paletteParts")
+            .scrollPosition($scrollPosition)
+            .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { _, value in scroll = value }
+            .task(id: drag?.scrollTarget(in: scroll) != nil) {
+                while !Task.isCancelled, let y = drag?.scrollTarget(in: scroll) {
+                    scrollPosition.scrollTo(y: y)
+                    try? await Task.sleep(for: .milliseconds(16))
+                }
+            }
+            .onChange(of: dragging) { _, active in
+                if !active { drag = nil }
+            }
+            .onChange(of: focus) { _, field in
+                if case .part(let id) = field { proxy.scrollTo(id) }
+            }
+            .onChange(of: draft.parts.map(\.id)) { _, _ in
+                if case .part(let id) = focus { proxy.scrollTo(id) }
+            }
+        }
+    }
+
+    private func reorder(_ id: String) -> some Gesture {
+        DragGesture(minimumDistance: 3, coordinateSpace: .named("paletteParts"))
+            .updating($dragging) { _, state, _ in state = true }
+            .onChanged { event in
+                guard let scroll else { return }
+                if drag == nil {
+                    focus = nil
+                    let start = event.startLocation.y + scroll.contentOffset.y
+                    drag = PalettePartDrag(id: id, startY: start, point: event.location)
+                } else {
+                    drag?.point = event.location
+                }
+            }
+            .onEnded { event in
+                drag?.point = event.location
+                let move = drag?.move(in: draft.parts, scroll: scroll)
+                drag = nil
+                move?.apply(to: &draft.parts)
+            }
+    }
+
+    private func partRow(_ binding: Binding<PalettePart>, preview: PalettePartDrag.Move?) -> some View {
         let row = binding.wrappedValue
         let instrument = try? library.resolve(row)
         let index = draft.parts.firstIndex { $0.id == row.id } ?? 0
         let number = index + 1
         let active = focus == .part(row.id)
+        let lifted = preview?.source == index
+        let canMove = draft.parts.count > 1
         return HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(active || lifted ? Color.studioAccent : .secondary)
+                .frame(width: 24, height: 38)
+                .contentShape(Rectangle())
+                .opacity(canMove ? 1 : 0.35)
+                .pointerStyle(canMove ? (lifted ? .grabActive : .grabIdle) : nil)
+                .gesture(reorder(row.id), isEnabled: canMove)
+                .help("Drag to reorder \(row.name)")
+                .accessibilityLabel("Reorder \(row.name)")
+                .accessibilityValue("Part \(number) of \(draft.parts.count)")
+                .accessibilityAdjustableAction { move(row.id, by: $0 == .increment ? 1 : -1) }
+                .disabled(!canMove)
             VStack(alignment: .leading, spacing: 4) {
-                Text("Part \(number)").foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Text("Part \(number)").fixedSize().foregroundStyle(.secondary)
+                    if let instrument, !instrument.percussionHits.isEmpty {
+                        percussionLink(row, instrument: instrument)
+                    }
+                }
+                .frame(height: 14)
                 TextField("Part name", text: binding.name)
                     .textFieldStyle(.roundedBorder)
                     .focused($focus, equals: .part(row.id))
+                    .onKeyPress(keys: [.upArrow, .downArrow]) { press in
+                        guard press.modifiers.intersection([.option, .command, .shift, .control]) == .option else {
+                            return .ignored
+                        }
+                        move(row.id, by: press.key == .upArrow ? -1 : 1)
+                        return .handled
+                    }
                     .accessibilityLabel("Part \(number) name")
                     .help("\(row.name) · ⌥↑ or ⌥↓ to move")
             }
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text(row.snapshot == nil ? "Instrument" : "Pinned copy")
+                    if row.snapshot != nil {
+                        Text("Pinned copy")
+                    } else if let hits = row.percussion {
+                        Text(hits.count == 1 ? "Single line" : "Shared staff · 5 lines")
+                    } else {
+                        Text("Instrument")
+                    }
                     if instrument?.unavailable == true {
                         Label("Missing plug-in", systemImage: "exclamationmark.triangle")
                             .foregroundStyle(Color.studioLoop)
@@ -202,21 +365,17 @@ struct PaletteEditor: View {
                 }
                 .lineLimit(1).foregroundStyle(.secondary)
                 PaletteInstrumentPicker(library: library, selected: instrument, pinned: row.snapshot != nil) { preset in
-                    binding.instrumentID.wrappedValue = preset.id
-                    binding.snapshot.wrappedValue = nil
+                    do {
+                        binding.wrappedValue = try binding.wrappedValue.replacingInstrument(with: preset)
+                        problem = ""
+                    } catch {
+                        problem = error.localizedDescription + " Or choose Use Whole Kit in the staff’s hit editor."
+                    }
                 }
                 .accessibilityLabel("Instrument for part \(number)")
             }
             .frame(width: 205, alignment: .leading)
             HStack(spacing: 6) {
-                Button { move(row.id, by: -1) } label: { Image(systemName: "arrow.up") }
-                    .keyboardShortcut(active ? KeyboardShortcut(.upArrow, modifiers: .option) : nil)
-                    .disabled(index == 0)
-                    .help("Move part up  ⌥↑").accessibilityLabel("Move part \(number) up")
-                Button { move(row.id, by: 1) } label: { Image(systemName: "arrow.down") }
-                    .keyboardShortcut(active ? KeyboardShortcut(.downArrow, modifiers: .option) : nil)
-                    .disabled(number >= draft.parts.count)
-                    .help("Move part down  ⌥↓").accessibilityLabel("Move part \(number) down")
                 Button { duplicate(row) } label: { Image(systemName: "plus.square.on.square") }
                     .help("Duplicate part").accessibilityLabel("Duplicate part \(number)")
                 Button { removeRow(row.id) } label: { Image(systemName: "minus.circle") }
@@ -225,17 +384,39 @@ struct PaletteEditor: View {
             .padding(.top, 18)
         }
         .padding(5)
-        .background(active ? Color.studioAccent.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 5))
+        .background(active || lifted ? Color.studioAccent.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 5))
+        .background(lifted ? Color.studioRaised : .clear, in: RoundedRectangle(cornerRadius: 5))
+        .padding(.vertical, 5)
+        .offset(y: preview?.offset(at: index) ?? 0)
+        .animation(lifted || preview == nil ? nil : .snappy(duration: 0.15), value: preview?.destination)
+        .zIndex(lifted ? 1 : 0)
+    }
+
+    private func percussionLink(_ row: PalettePart, instrument: SoundPreset) -> some View {
+        let hits = row.percussion ?? []
+        let label = hits.isEmpty ? "Percussion…" : hits.count == 1 ? "\(hits[0].name)…" : "\(hits.count) hits…"
+        let names = hits.map(\.name).joined(separator: ", ")
+        return Button { editPercussion(instrument, row: row) } label: {
+            Text(label).foregroundStyle(Color.studioAccent)
+        }
+            .buttonStyle(.link)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .accessibilityLabel("Edit percussion on \(row.name)")
+            .accessibilityValue(names.isEmpty ? "Whole kit" : names)
+            .help(names.isEmpty ? "Choose named hits for \(row.name)" : "Edit hits on \(row.name) · \(names)")
     }
 
     private var footer: some View {
-        let feedback = store.problem ?? (!problem.isEmpty ? problem : modified ? "Unsaved palette · ⌥↑ and ⌥↓ move the focused part." :
+        let feedback = store.problem ?? (!problem.isEmpty ? problem : modified ? "Unsaved palette · Drag to reorder or use ⌥↑ and ⌥↓." :
             status.isEmpty ? "Palettes start new scores. Existing scores keep their parts." : status)
         return HStack(spacing: 10) {
             Text(feedback).foregroundStyle(problem.isEmpty && store.problem == nil ? Color.secondary : .studioLoop)
                 .font(.system(size: 12)).lineLimit(3).help(feedback)
             Spacer(minLength: 4)
-            Button(modified ? "Cancel" : "Close") { request(close) }.keyboardShortcut(.cancelAction)
+            Button(modified ? "Cancel" : "Close") {
+                if drag != nil { drag?.cancelled = true } else { request(close) }
+            }.keyboardShortcut(.cancelAction)
             Button("Save Palette", action: save)
                 .keyboardShortcut("s")
                 .disabled(!modified || store.problem != nil)
@@ -289,6 +470,24 @@ struct PaletteEditor: View {
         let row = PalettePart(name: name, instrumentID: instrument.id)
         draft.parts.append(row)
         focus = .part(row.id)
+    }
+
+    private func editPercussion(_ sound: SoundPreset, row: PalettePart? = nil) {
+        guard drag == nil, !sound.percussionHits.isEmpty else { return }
+        returnFocus = row.map { .part($0.id) } ?? focus
+        focus = nil
+        percussion = PalettePercussionDraft(palette: draft, sound: sound, row: row)
+    }
+
+    private func applyPercussion(_ editor: PalettePercussionDraft, whole: Bool) throws {
+        guard percussion?.id == editor.id, let latest = store.libraryForReview(),
+              base.map({ latest.palettes.contains($0) }) ?? true else {
+            throw ScoreError.invalid("The saved palette changed. Reopen it to review its staves.")
+        }
+        let result = try editor.result(for: draft, library: latest, wholeKit: whole)
+        draft = result.palette
+        returnFocus = .part(result.focus)
+        problem = ""
     }
 
     private func duplicate(_ row: PalettePart) {

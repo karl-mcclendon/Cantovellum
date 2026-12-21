@@ -20,7 +20,8 @@ struct StaffMeasurePainter {
 
     func render(_ index: Int, targets: inout [StaffTarget], rests: inout [(rect: CGRect, tick: Int)]) {
         func rest(_ rhythm: StaffRhythm, x: CGFloat, tick: Int) {
-            let rect = pen.rest(rhythm, x: x, y: row.center, ink: tick == restTick ? .selectedInk : ink)
+            let rect = pen.rest(rhythm, x: x, y: row.center, ink: tick == restTick ? .selectedInk : ink,
+                                singleLine: row.singleLine)
             rests.append((rect, tick))
         }
         guard let measure = row.measures[index] else {
@@ -101,8 +102,10 @@ struct StaffMeasurePainter {
             let end = beamY(stem)
             let colInk = col.heads.contains { selected.contains($0.note.id) } ? NSColor.selectedInk : ink
             if col.value.power > 0 {
-                let anchor = y(up ? col.low : col.high)
-                pen.line(stem, anchor + direction*s*0.09, stem, end, colInk, 0.135*s)
+                let edge = up ? col.heads.first : col.heads.last
+                let inset: CGFloat = edge?.shape == .triangle ? 0.46 : direction * 0.09
+                let anchor = y(up ? col.low : col.high) + s * inset
+                pen.line(stem, anchor, stem, end, colInk, 0.135*s)
                 if group.count == 1 { pen.flags(col.value.flags, x: stem, y: end, up: up, ink: colInk) }
             }
             var previousStep: Int?
@@ -127,7 +130,7 @@ struct StaffMeasurePainter {
                     let gap = (1.42 + CGFloat(column) * 1.23) * s
                     pen.accidental(sign, x: accidentalX - gap, y: yy, ink: shade)
                 }
-                pen.head(head.value, x: xx, y: yy, ink: shade, selected: isSelected)
+                pen.head(head.value, x: xx, y: yy, ink: shade, selected: isSelected, shape: head.shape ?? .normal)
                 let adjust = (head.step - row.middle) % 2 == 0 ? s * 0.5 : 0
                 pen.dots(head.value, x: xx, y: yy-adjust, ink: shade)
                 if head.tied {

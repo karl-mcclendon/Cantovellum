@@ -45,13 +45,14 @@ struct CLI {
       canto instrument-save (--name NAME | --update ID --instrument-revision N)
                             [--from NAME_OR_ID | --plugin NAME_OR_ID] [--fallback PROGRAM]
                             [--family TEXT] [--collection TEXT] [--part-name TEXT] [--clef CLEF] [--rules JSON]
+                            [--drum-hits JSON]
       canto instrument-remove --instrument ID --instrument-revision N
       canto palettes [--search TEXT | --palette NAME_OR_ID]
       canto palette-save (--name NAME --parts JSON | --update ID --palette-revision N [--parts JSON] [--name NAME])
       canto palette-capture FILE --revision N (--name NAME | --update ID --palette-revision N)
       canto palette-remove --palette ID --palette-revision N
       canto sounds [--program NAME] [--sound NAME_OR_ID]
-      canto sound-save FILE --revision N --track ID [--project-id ID] [--patch TEXT]
+      canto sound-save FILE --revision N --track ID [--project-id ID] [--patch TEXT] [--drum-hits JSON]
                        (--name TEXT | --update ID --sound-revision N) [--default]
       canto sound-default --sound NAME_OR_ID [--program NAME] [--sound-revision N]
       canto sound-remove --sound ID --sound-revision N
@@ -172,9 +173,12 @@ struct CLI {
       Program-based tracks inherit a default. Use sound "builtin" to opt out. Use
       canto sounds --program Flute to find sounds. Read .sound.techniques
       and .sound.mappings with canto sounds --sound ID.
-      Use sound "builtin-drums" for the drum kit. List the playable hits with
-      canto sounds --sound builtin-drums. Program 117 includes both drum banks
-      and Melodic Tom when BBCSO Untuned Percussion is installed.
+      Use canto instruments --instrument builtin-drums to inspect drumHits.
+      On a palette row, hits:["snare","triangle"] creates one shared staff.
+      Add split:true for one staff per hit. Use combine with row IDs to join
+      compatible staves. In edit, supply hits on track.add or track.set.
+      Set hit by name or ID on note.add or note.set. Omit pitch and hit
+      to use a staff's only hit. Omit hits on the part for ordinary pitch entry.
       Save a track's sound with --name, or publish a new version with --update.
       Saving leaves the project unchanged. Apply versions explicitly with
       sound.apply. Use sound.map to edit a written mark on one part.
@@ -293,7 +297,7 @@ struct CLI {
     private static let flags = ["--dry-run": "dryRun", "--project-id": "projectId",
                                 "--original-bars": "originalBars",
                                 "--instrument-revision": "instrumentRevision", "--palette-revision": "paletteRevision",
-                                "--part-name": "partName", "--from-revision": "fromRevision",
+                                "--part-name": "partName", "--from-revision": "fromRevision", "--drum-hits": "drumHits",
                                 "--note-ids": "noteIDs", "--sound-revision": "soundRevision"]
 
     private static func help(for topic: String) throws -> String {
@@ -372,7 +376,8 @@ struct CLI {
         case "new":
             extra = "\ncanto new cue.canto --palette Chamber --palette-revision 1"
         case "instruments":
-            extra = "\ncanto instruments --search \"BBCSO flute\"\ncanto instruments --instrument builtin-73"
+            extra = "\ncanto instruments --search \"BBCSO flute\"\ncanto instruments --instrument builtin-drums" +
+                "\nInspect drumHits for IDs, source key (pitch), GM fallback and written position."
         case "instrument-save":
             extra = """
 
@@ -380,6 +385,8 @@ struct CLI {
             --plugin takes a sources ID from canto plugins. Capture patch state in the Mac app.
             --fallback accepts a program number or name. --part-name and --clef set defaults for new parts.
             --rules takes a JSON array of sound.map, sound.template and sound.technique edits without track.
+            Set --drum-hits on a captured custom kit to replace its list of named hits.
+            Example --drum-hits '[{"name":"Steel Bell","pitch":72,"fallback":81,"head":"diamond"}]'
             canto instrument-save --name "Airy flute" --from builtin-73 --part-name Flute --family Woodwinds \\
               --rules '[{"op":"sound.map","written":"staccato","gate":0.35}]'
             """
@@ -389,6 +396,9 @@ struct CLI {
             canto palette-save --name Chamber --parts '[{"name":"Flute I","instrument":"builtin-73"},{"name":"Flute II","instrument":"builtin-73"}]'
             Inspect with canto palettes --palette Chamber. To reorder and retain snapshots, use --update ID --palette-revision N
             and supply all rows in the desired order, e.g. --parts '[{"id":"row-b"},{"id":"row-a","name":"Solo"}]'.
+            canto palette-save --name Battery --parts '[{"instrument":"builtin-drums","hits":["snare","triangle"]}]'
+            Use split:true on that row for separate staves. Join with {"combine":["row-a","row-b"],"name":"Drums"}.
+            Each hit can also be an object, e.g. {"id":"triangle","position":4,"head":"triangle"}.
             """
         case "palette-capture":
             extra = "\ncanto palette-capture cue.canto --revision 2 --name \"Concert Draft\""

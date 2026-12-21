@@ -53,8 +53,8 @@ struct QuickMarkIcon: View {
     var body: some View {
         Group {
             switch mark {
-            case .pizzicato, .legatoText, .trill:
-                Text(mark == .trill ? "tr" : mark == .pizzicato ? "pizz." : "leg.")
+            case .pizzicato, .legatoText, .trill, .sforzando:
+                Text(mark == .trill ? "tr" : mark == .pizzicato ? "pizz." : mark == .sforzando ? "sfz" : "leg.")
                     .font(.custom("TimesNewRomanPS-BoldItalicMT", fixedSize: mark == .trill ? 16 : 10))
                     .lineLimit(1).minimumScaleFactor(0.8).frame(width: 18)
             default:
@@ -84,7 +84,7 @@ struct QuickMarkIcon: View {
                                CGPoint(x: 15, y: 15), CGPoint(x: 12, y: 15), CGPoint(x: 9, y: 7.5),
                                CGPoint(x: 5.5, y: 15)])
                 path.closeSubpath()
-            case .tremolo:
+            case .tremolo, .roll:
                 for y: CGFloat in [7, 11, 15] {
                     path.addLines([CGPoint(x: 4, y: y), CGPoint(x: 15, y: y - 4),
                                    CGPoint(x: 15, y: y - 2), CGPoint(x: 4, y: y + 2)])

@@ -13,6 +13,10 @@ enum MixerFamily: String, CaseIterable {
     case other = "Other"
 
     init(_ track: Track) {
+        if track.percussion != nil {
+            self = .percussion
+            return
+        }
         if let family = track.currentSound.family {
             self = Self.allCases.first { $0.rawValue.localizedCaseInsensitiveCompare(family) == .orderedSame } ?? .other
             return

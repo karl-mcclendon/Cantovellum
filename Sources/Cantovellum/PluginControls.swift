@@ -57,7 +57,7 @@ struct PartSoundControls: View {
                         if track.instrument?.bypass == true {
                             Text("Using built-in temporarily").foregroundStyle(.secondary)
                         } else if sound.unavailable {
-                            Label("Missing · \(sound.fallbackName)", systemImage: "exclamationmark.triangle")
+                            Label("Missing · \(track.fallbackName)", systemImage: "exclamationmark.triangle")
                                 .foregroundStyle(Color.studioLoop)
                         } else if track.instrument != nil {
                             Text(sound.sourceName).lineLimit(1).foregroundStyle(.secondary)

@@ -182,13 +182,16 @@ extension Score {
 }
 
 extension Track {
+    var fallbackName: String { percussion == nil ? currentSound.fallbackName : "Drum Kit" }
+
     func playbackSummary(for note: Note, using sound: SoundPreset) -> String {
-        let playback = sound.playback(for: note)
+        let playback = (percussion == nil ? sound : percussionPlaybackSound).playback(for: note)
         let requested = playback.requestedTechnique.flatMap { id in
             playback.requestedTechniqueName ?? currentSound.techniques.first { $0.id == id }?.name ?? id
         }
         if sound.instrument?.bypass != true && sound.unavailable {
-            return (requested.map { "\($0) unavailable. " } ?? "") + "\(sound.sourceName) missing. Playing \(sound.fallbackName) temporarily."
+            let fallback = percussion == nil ? sound.fallbackName : "Drum Kit"
+            return (requested.map { "\($0) unavailable. " } ?? "") + "\(sound.sourceName) missing. Playing \(fallback) temporarily."
         }
         if let requested, playback.playbackTechnique != nil {
             return "Note override · \(requested) takes precedence over written markings."
@@ -227,6 +230,32 @@ extension Track {
 }
 
 extension Workspace {
+    func addPercussion(_ draft: PalettePercussionDraft) throws {
+        let result = try draft.result(for: draft.original, library: sounds.library)
+        var parts = try sounds.library.tracks(for: result.palette)
+        guard let first = parts.first, parts.allSatisfy({ $0.percussion != nil && $0.currentSound == draft.sound }) else {
+            throw ScoreError.invalid("Choose percussion hits from the selected instrument.")
+        }
+        if !draft.sound.unavailable {
+            guard sounds.approve(draft.sound, for: Track(program: first.program), review: reviewPlugins) else {
+                throw ScoreError.invalid("The instrument was not approved. No percussion parts were added.")
+            }
+        }
+        var names = score.tracks.map(\.name)
+        for i in parts.indices {
+            parts[i].name = Self.availablePartName(parts[i].name, in: names)
+            parts[i].restrictSends(to: score.auxes)
+            names.append(parts[i].name)
+        }
+        let insertion = score.tracks.firstIndex { $0.id == selectedTrackID }.map { $0 + 1 } ?? score.tracks.count
+        edit("Add Percussion") { $0.tracks.insert(contentsOf: parts, at: insertion) }
+        guard score.tracks.contains(where: { $0.id == first.id }) else {
+            throw ScoreError.invalid("Could not add the percussion staves to this score.")
+        }
+        selectTrack(first.id)
+        restSelected = true
+    }
+
     func makePart(_ instrument: Instrument) -> Track {
         sounds.makePart(instrument)
     }

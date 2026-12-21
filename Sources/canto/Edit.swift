@@ -44,7 +44,8 @@ extension Dictionary where Key == String, Value == Any {
         return value
     }
 
-    func note(in score: Score, updating source: Note? = nil, relative: Bool = false, sound: SoundPreset? = nil) throws -> Note {
+    func note(in score: Score, updating source: Note? = nil, relative: Bool = false,
+              sound: SoundPreset? = nil, staff: [PercussionHit]? = nil) throws -> Note {
         var note = source ?? Note(id: self["id"] as? String ?? UUID().uuidString)
         if let pitch = self["pitch"] as? String {
             guard let value = Pitch.parse(pitch) else { throw Failure("Invalid pitch \(pitch)").located(at: "pitch") }
@@ -55,6 +56,7 @@ extension Dictionary where Key == String, Value == Any {
             note.pitch = pitch
             note.spelling = nil
         }
+        try chooseHit(for: &note, on: staff, inserting: source == nil)
         if self["start"] != nil { note.start = try position("start", in: score) }
         if let duration = self["duration"] as? Int { note.duration = duration }
         if let velocity = try velocity() { note.velocity = velocity }
@@ -93,10 +95,11 @@ extension Dictionary where Key == String, Value == Any {
         return note
     }
 
-    func notes(in score: Score, relative: Bool = false, sound: SoundPreset? = nil) throws -> [Note] {
+    func notes(in score: Score, relative: Bool = false, sound: SoundPreset? = nil,
+               staff: [PercussionHit]? = nil) throws -> [Note] {
         let entries: [JSON] = try required("notes")
         return try entries.enumerated().map { index, entry in
-            do { return try entry.note(in: score, relative: relative, sound: sound) }
+            do { return try entry.note(in: score, relative: relative, sound: sound, staff: staff) }
             catch let failure as Failure { throw failure.located(at: "notes[\(index)]") }
         }
     }
@@ -153,6 +156,7 @@ extension Dictionary where Key == String, Value == Any {
         let suggestedName = explicit ? selected?.suggestedPartName : selected?.partName
         var track = source ?? Track(id: self["id"] as? String ?? UUID().uuidString,
                                     name: suggestedName ?? instrument.name, clef: selected?.suggestedClef ?? instrument.clef)
+        if track.notes.isEmpty, self["hits"] != nil { track.percussion = nil }
         track.program = program
         if source != nil, changed, named == nil { track.clef = instrument.clef }
         if let name = self["name"] as? String { track.name = name }
@@ -178,6 +182,7 @@ extension Dictionary where Key == String, Value == Any {
             try selected.requireCapturedPatch()
             try track.applySound(selected)
         }
+        try track.selectHits(self, previous: source?.percussion, suggestName: source == nil)
         if let bypass = self["bypass"] as? Bool {
             guard track.instrument != nil else { throw Failure("Bypass requires an Audio Unit instrument.") }
             track.instrument?.bypass = bypass
@@ -265,7 +270,13 @@ struct Editor {
             }
         }
         score.reconcileComposition()
-        try score.validate()
+        do { try score.validate() }
+        catch {
+            for track in score.tracks {
+                if let duplicate = track.duplicateHitFailure(operations: operations, results: results) { throw duplicate }
+            }
+            throw error
+        }
         for track in score.tracks {
             let issues = track.overrideIssues(in: score)
             if issues.contains(where: { $0.controllingNoteID != nil }) {
@@ -385,10 +396,14 @@ struct Editor {
         case "note.add", "notes.add":
             let index = try trackIndex(data, key: "track")
             let sound = score.tracks[index].currentSound
-            let notes = try name == "notes.add" ? data.notes(in: score, sound: sound) : [data.note(in: score, sound: sound)]
+            let staff = score.tracks[index].percussion
+            let notes = try name == "notes.add" ? data.notes(in: score, sound: sound, staff: staff)
+                : [data.note(in: score, sound: sound, staff: staff)]
             for note in notes where note.playbackTechnique != nil { assignedOverrides.insert(note.id) }
             score.tracks[index].notes.append(contentsOf: notes)
-            return ["ids": notes.map(\.id)]
+            var result: JSON = ["ids": notes.map(\.id)]
+            if notes.count == 1 { score.tracks[index].percussionHit(notes[0].pitch)?.describeNote(in: &result) }
+            return result
         case "notes.set", "notes.remove", "notes.duplicate", "loop.selection", "motif.capture":
             return try editSelection(name, data)
         case "note.set", "note.remove":
@@ -400,7 +415,11 @@ struct Editor {
             if name == "note.set" {
                 if data["playbackTechnique"] is String { assignedOverrides.insert(id) }
                 score.tracks[index].notes[n] = try data.note(in: score, updating: score.tracks[index].notes[n],
-                                                            sound: score.tracks[index].currentSound)
+                                                            sound: score.tracks[index].currentSound,
+                                                            staff: score.tracks[index].percussion)
+                var result: JSON = ["id": id]
+                score.tracks[index].percussionHit(score.tracks[index].notes[n].pitch)?.describeNote(in: &result)
+                return result
             } else {
                 score.tracks[index].notes.remove(at: n)
             }
@@ -486,6 +505,10 @@ struct Editor {
                 return score.loopSummary
             }
             let target = try data["target"] == nil ? index : trackIndex(data, key: "target")
+            let destination = score.tracks[target]
+            guard (track.percussion == nil) == (destination.percussion == nil) else {
+                throw Failure("Copy named percussion between mapped staves. Choose a compatible track.").located(at: "target")
+            }
             let tick = try data["start"] == nil ? end : data.position("start", in: score)
             guard tick <= score.lengthTicks - (end - start) else {
                 throw Failure("Move the first copied attack earlier or extend the score.",
@@ -493,9 +516,18 @@ struct Editor {
             }
             try reserve(notes.count)
             let transpose = data["transpose"] as? Int ?? 0
+            if track.percussion != nil, transpose != 0 {
+                throw Failure("Named hits cannot be transposed. Choose a hit with note.set.").located(at: "transpose")
+            }
             var copy = Track(notes: notes)
             for i in copy.notes.indices {
-                let pitch = copy.notes[i].pitch + transpose
+                var pitch = copy.notes[i].pitch + transpose
+                if let hit = track.percussionHit(notes[i].pitch) {
+                    guard let replacement = destination.percussion?.first(where: { $0.id == hit.id }) else {
+                        throw Failure("\(destination.name) has no hit for \(hit.name).").located(at: "target")
+                    }
+                    pitch = replacement.pitch
+                }
                 guard (0...127).contains(pitch) else {
                     throw Failure("Transposition puts note \(notes[i].id) outside MIDI range.",
                                   details: ["noteID": notes[i].id]).located(at: "transpose")
@@ -509,6 +541,9 @@ struct Editor {
             return ["ids": copy.notes.map(\.id), "track": score.tracks[target].id, "start": tick, "count": notes.count]
         }
         if name == "motif.capture" {
+            guard track.percussion == nil else {
+                throw Failure("Piano sketches cannot retain named percussion. Use notes.duplicate to copy these hits.")
+            }
             let id = data["id"] as? String ?? UUID().uuidString
             guard !score.motifs.contains(where: { $0.id == id }) else { throw Failure("Duplicate sketch \(id)") }
             try reserve(indices.count)
@@ -529,6 +564,9 @@ struct Editor {
                 throw Failure("Supply a change such as velocity, transpose or shift.")
             }
             let transpose = data["transpose"] as? Int ?? 0
+            if track.percussion != nil, transpose != 0 {
+                throw Failure("Use hit to change named percussion instead of transpose.").located(at: "transpose")
+            }
             let shift = data["shift"] as? Int ?? 0
             if data["velocity"] != nil, data["velocityDelta"] != nil {
                 throw Failure("Choose velocity or velocityDelta.").located(at: "velocityDelta")
@@ -551,7 +589,7 @@ struct Editor {
                     guard (1...127).contains(note.velocity) else {
                         throw Failure("Velocity \(note.velocity) on note \(note.id) is outside 1...127.").located(at: "velocityDelta")
                     }
-                    notes[i] = try data.note(in: score, updating: note, sound: sound)
+                    notes[i] = try data.note(in: score, updating: note, sound: sound, staff: track.percussion)
                     if data["playbackTechnique"] is String { assignedOverrides.insert(note.id) }
                 } catch var failure as Failure {
                     failure.details["noteID"] = note.id

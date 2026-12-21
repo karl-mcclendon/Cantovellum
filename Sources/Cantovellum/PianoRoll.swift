@@ -26,7 +26,8 @@ struct PianoRollView: View {
                     }
                     .frame(width: 250, alignment: .leading)
                     Spacer(minLength: 0)
-                    Text("⌘-click to add   ·   Drag edges to resize   ·   Drag stems for velocity")
+                    Text(part.percussion == nil ? "⌘-click to add   ·   Drag edges to resize   ·   Drag stems for velocity" :
+                         "⌘-click to add   ·   Drag between rows to change a hit   ·   Drag edges to resize")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -80,10 +81,11 @@ final class RollCanvas: NSView, NoteCanvas {
         case seek, audition, draw, move, resize, marquee, velocity, erase
     }
 
-    private let keyWidth: CGFloat = 60
+    private var hits: [PercussionHit]?
+    private var keyWidth: CGFloat { hits == nil ? 60 : 150 }
     private let ruler: CGFloat = 24
     private let lane: CGFloat = 58
-    private let row: CGFloat = 16
+    private var row: CGFloat { hits == nil ? 16 : 28 }
     private var scale: CGFloat = 0.2
     private var lastTick = -1
     private var trackID = ""
@@ -105,6 +107,7 @@ final class RollCanvas: NSView, NoteCanvas {
     private var lastSize = NSSize.zero
     private var dragOffset = 0
     private var dragInterval = 0
+    private var dragHit: PercussionHit?
     private var top: CGFloat { visibleRect.minY + ruler }
     private var bottom: CGFloat { visibleRect.maxY - lane }
     private var left: CGFloat { visibleRect.minX + keyWidth }
@@ -116,7 +119,13 @@ final class RollCanvas: NSView, NoteCanvas {
         if workspace.loadingProgress != nil || workspace.selectedTrackID != trackID { clearDrag() }
         guard let track = workspace.selectedTrack, let scroll = enclosingScrollView else { return }
         let size = scroll.contentSize
-        let recenter = trackID != track.id || lastSize.width <= keyWidth
+        let layout = track.percussion?.sorted { $0.position > $1.position }
+        let recenter = trackID != track.id || lastSize.width <= keyWidth || hits != layout
+        if hits != layout {
+            clearDrag()
+            hover = nil
+            hits = layout
+        }
         let ratio = CGFloat(workspace.zoom) * 96 / CGFloat(Score.ppq)
         let focus = (visibleRect.midX - keyWidth) / scale
         let changedZoom = ratio != scale
@@ -126,10 +135,11 @@ final class RollCanvas: NSView, NoteCanvas {
         let color = Color.trackColor(workspace.score.tracks.firstIndex(where: { $0.id == track.id }) ?? 0)
         partColor = NSColor(color)
         let width = max(size.width, keyWidth + CGFloat(workspace.score.lengthTicks) * scale)
-        let newSize = NSSize(width: width, height: ruler + row * 128 + lane)
+        let height = ruler + row * CGFloat(hits?.count ?? 128) + lane
+        let newSize = NSSize(width: width, height: max(height, size.height))
         if frame.size != newSize { setFrameSize(newSize) }
         if recenter {
-            let pitch = workspace.selectedNotes.first?.pitch ?? track.notes.first?.pitch ?? 60
+            let pitch = workspace.selectedNotes.first?.pitch ?? track.notes.first?.pitch ?? hits?.first?.pitch ?? 60
             let target = workspace.entering || workspace.restSelected ? workspace.entryTick : workspace.phraseRange?.lowerBound ?? workspace.playhead
             let x = CGFloat(target) * scale - size.width * 0.15
             self.scroll(NSPoint(x: max(0, x), y: max(0, yAt(pitch) - max(300, size.height) / 2)))
@@ -154,8 +164,9 @@ final class RollCanvas: NSView, NoteCanvas {
         setAccessibilityRole(.group)
         setAccessibilityLabel("\(track.name) piano roll, \(track.notes.count) notes")
         if let window, window.firstResponder === self || window.firstResponder === window {
+            let label = workspace.selectedNotes.first.map { track.percussionHit($0.pitch)?.name ?? workspace.score.keySignature.name($0) }
             let message = workspace.entering ? workspace.entryDescription :
-                "\(track.name), \(workspace.selectedNoteIDs.count) selected, \(workspace.selectedNotes.first.map { workspace.score.keySignature.name($0) } ?? ""), \(workspace.position(workspace.entryTick))"
+                "\(track.name), \(workspace.selectedNoteIDs.count) selected, \(label ?? ""), \(workspace.position(workspace.entryTick))"
             if message != lastAnnouncement {
                 lastAnnouncement = message
                 setAccessibilityValue(message)
@@ -179,7 +190,7 @@ final class RollCanvas: NSView, NoteCanvas {
     override func mouseMoved(with event: NSEvent) {
         guard dragMode == nil else { return }
         let point = convert(event.locationInWindow, from: nil)
-        let inside = point.x >= left && point.y >= top && point.y < bottom
+        let inside = point.x >= left && point.y >= top && point.y < bottom && pitchAt(point) != nil
         let next = inside && workspace?.tool == .pencil ? point : nil
         if hover != next {
             hover = next
@@ -204,8 +215,20 @@ final class RollCanvas: NSView, NoteCanvas {
     }
 
     private func xAt(_ tick: Int) -> CGFloat { keyWidth + CGFloat(tick) * scale }
-    private func yAt(_ pitch: Int) -> CGFloat { ruler + CGFloat(127 - pitch) * row }
-    private func pitchAt(_ point: NSPoint) -> Int { max(0, min(127, 127 - Int((point.y - ruler) / row))) }
+    private func yAt(_ pitch: Int) -> CGFloat {
+        let index = hits?.firstIndex { $0.pitch == pitch } ?? (127 - pitch)
+        return ruler + CGFloat(index) * row
+    }
+
+    private func pitchAt(_ point: NSPoint) -> Int? {
+        let index = Int(floor((point.y - ruler) / row))
+        if let hits {
+            guard point.y >= top, point.y < bottom, hits.indices.contains(index) else { return nil }
+            return hits[index].pitch
+        }
+        return max(0, min(127, 127 - index))
+    }
+
     private func tickAt(_ x: CGFloat) -> Int { max(0, Int((x - keyWidth) / scale)) }
     private func rect(_ note: Note) -> NSRect {
         NSRect(x: xAt(note.start), y: yAt(note.pitch) + 1, width: max(3, CGFloat(note.duration) * scale - 1), height: row - 2)
@@ -214,6 +237,17 @@ final class RollCanvas: NSView, NoteCanvas {
     private func drawText(_ text: String, _ x: CGFloat, _ y: CGFloat, _ color: NSColor, size: CGFloat = 10) {
         (text as NSString).draw(at: NSPoint(x: x, y: y), withAttributes: [
             .font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: .medium), .foregroundColor: color
+        ])
+    }
+
+    private func drawHit(_ hit: PercussionHit, in box: NSRect, color: NSColor, truncate: Bool = false) {
+        let font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        let rect = NSRect(x: box.minX + 6, y: box.midY - 7, width: max(0, box.width - 12), height: 15)
+        if !truncate && (hit.name as NSString).size(withAttributes: [.font: font]).width > rect.width { return }
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        (hit.name as NSString).draw(in: rect, withAttributes: [
+            .font: font, .foregroundColor: color, .paragraphStyle: style
         ])
     }
 
@@ -241,13 +275,14 @@ final class RollCanvas: NSView, NoteCanvas {
         let grid = NSRect(x: left, y: top, width: area.width - keyWidth, height: bottom - top)
         NSGraphicsContext.saveGraphicsState()
         NSBezierPath(rect: grid).addClip()
-        for pitch in 0...127 {
+        for index in 0..<(hits?.count ?? 128) {
+            let pitch = hits?[index].pitch ?? index
             let y = yAt(pitch)
             guard y + row >= top && y <= bottom else { continue }
-            if !keyIsBlack(pitch) {
+            if hits != nil ? index.isMultiple(of: 2) : !keyIsBlack(pitch) {
                 fill(NSRect(x: left, y: y, width: grid.width, height: row), .white.withAlphaComponent(0.046))
             }
-            let alpha = pitch % 12 == 0 ? 0.2 : 0.04
+            let alpha = hits != nil || pitch % 12 == 0 ? 0.2 : 0.04
             fill(NSRect(x: left, y: y + row - 1, width: grid.width, height: 1), .white.withAlphaComponent(alpha))
         }
         let first = tickAt(left)
@@ -255,18 +290,25 @@ final class RollCanvas: NSView, NoteCanvas {
         let beat = Score.ppq * 4 / w.score.denominator
         let snap = max(1, w.snap)
         let bar = w.score.ticksPerBar
+        let gridBottom = hits.map { min(bottom, ruler + row * CGFloat($0.count)) } ?? bottom
         for (span, opacity) in [(snap, 0.06), (beat, 0.09), (bar, 0.2)] where CGFloat(span) * scale >= 3 {
             for tick in stride(from: first / span * span, through: last, by: span) {
-                fill(NSRect(x: xAt(tick).rounded(), y: top, width: 1, height: grid.height), .white.withAlphaComponent(opacity))
+                fill(NSRect(x: xAt(tick).rounded(), y: top, width: 1, height: gridBottom - top), .white.withAlphaComponent(opacity))
             }
         }
         let visibleNotes = track.notes.filter { $0.start <= last && $0.start + $0.duration >= first }
         for note in visibleNotes {
             let selected = w.correcting && w.selectedNoteIDs.contains(note.id)
             var box = rect(note)
+            var hit = track.percussionHit(note.pitch)
             if selected && dragMode == .move {
                 box.origin.x += CGFloat(dragOffset) * scale
-                box.origin.y -= CGFloat(dragInterval) * row
+                if let dragHit {
+                    hit = dragHit
+                    box.origin.y = yAt(dragHit.pitch) + 1
+                } else {
+                    box.origin.y -= CGFloat(dragInterval) * row
+                }
             }
             if selected && dragMode == .resize { box.size.width = max(3, box.width + CGFloat(dragOffset) * scale) }
             guard box.intersects(grid) else { continue }
@@ -274,7 +316,9 @@ final class RollCanvas: NSView, NoteCanvas {
             let shape = NSBezierPath(roundedRect: box, xRadius: 2, yRadius: 2)
             (selected ? NSColor.white : color).setFill()
             shape.fill()
-            if box.width > 32 {
+            if let hit, box.width > 32 {
+                drawHit(hit, in: box, color: NSColor(.studioBase))
+            } else if box.width > 32 {
                 drawText(w.score.keySignature.name(note.pitch + (selected && dragMode == .move ? dragInterval : 0)),
                          box.minX + 4, box.minY + 0.5, NSColor(.studioBase), size: 10)
             }
@@ -294,22 +338,27 @@ final class RollCanvas: NSView, NoteCanvas {
             fill(NSRect(x: x - 1, y: top, width: 2, height: grid.height), accent)
             fill(NSRect(x: x, y: top, width: 6, height: 4), accent)
         }
-        if dragMode == .draw {
-            let note = entry(at: start, through: point, w: w)
+        if dragMode == .draw, let note = entry(at: start, through: point, w: w) {
             let box = rect(note)
             fill(box, partColor.withAlphaComponent(0.75))
-            drawLabel(Workspace.durationName(note.duration), above: box, color: accent)
+            let name = track.percussionHit(note.pitch).map { $0.name + " · " } ?? ""
+            drawLabel(name + Workspace.durationName(note.duration), above: box, color: accent)
+        } else if dragMode == .move, let dragHit, let note = anchorNote {
+            var box = rect(note)
+            box.origin.x += CGFloat(dragOffset) * scale
+            box.origin.y = yAt(dragHit.pitch)
+            drawLabel(dragHit.name, above: box, color: accent)
         } else if dragMode == .resize, var note = anchorNote {
             note.duration += dragOffset
             drawLabel(Workspace.durationName(note.duration), above: rect(note), color: accent)
         } else if dragMode == nil, w.tool == .pencil, let hover,
-                  hover.x < xAt(w.score.lengthTicks), !visibleNotes.contains(where: { rect($0).contains(hover) }) {
-            let note = entry(at: hover, through: hover, w: w)
+                  hover.x < xAt(w.score.lengthTicks), !visibleNotes.contains(where: { rect($0).contains(hover) }),
+                  let note = entry(at: hover, through: hover, w: w) {
             let conflict = EntryConflict(track, tick: note.start, duration: note.duration, pitches: [note.pitch])
             let color = conflict.exists ? NSColor(.studioLoop) : accent
             let box = rect(note)
             fill(box, color.withAlphaComponent(0.45))
-            let label = "\(w.score.keySignature.name(note))   \(w.position(note.start))"
+            let label = "\(track.percussionHit(note.pitch)?.name ?? w.score.keySignature.name(note))   \(w.position(note.start))"
             drawLabel(label, above: box, color: color)
         } else if dragMode == .marquee {
             fill(marquee, partColor.withAlphaComponent(0.2))
@@ -351,9 +400,23 @@ final class RollCanvas: NSView, NoteCanvas {
     private func drawKeyboard(_ w: Workspace, area: NSRect) {
         let x = area.minX
         fill(NSRect(x: x, y: area.minY, width: keyWidth, height: area.height), NSColor(.studioBase))
-        for pitch in 0...127 {
+        for index in 0..<(hits?.count ?? 128) {
+            let pitch = hits?[index].pitch ?? index
             let y = yAt(pitch)
             guard y + row >= top && y <= bottom else { continue }
+            if let hits {
+                var box = NSRect(x: x, y: y, width: keyWidth - 1, height: row - 1)
+                let offset = w.selectedTrack?.percussion?.firstIndex { $0.id == hits[index].id }
+                let held = offset.map(w.stepChord.isHeld) == true
+                fill(box, pitch == anchorPitch || held ? partColor : NSColor(.studioRaised))
+                if w.stepSource == .keyboard, let offset, Workspace.hitKeys.indices.contains(offset) {
+                    drawText(Workspace.hitKeys[offset].uppercased(), x + 7, y + 7, .white, size: 11)
+                    box.origin.x += 18
+                    box.size.width -= 18
+                }
+                drawHit(hits[index], in: box, color: .white, truncate: true)
+                continue
+            }
             let black = keyIsBlack(pitch)
             let width = black ? keyWidth * 0.68 : keyWidth
             let color: NSColor = black ? NSColor(.studioRaised) : NSColor(white: 0.88, alpha: 1)
@@ -375,7 +438,8 @@ final class RollCanvas: NSView, NoteCanvas {
         max(1, min(127, Int((visibleRect.maxY - point.y - 5) / (lane - 10) * 127)))
     }
 
-    private func entry(at start: NSPoint, through end: NSPoint, w: Workspace) -> Note {
+    private func entry(at start: NSPoint, through end: NSPoint, w: Workspace) -> Note? {
+        guard let pitch = pitchAt(start) else { return nil }
         var onset = w.entryOnset(near: tickAt(start.x))
         let finish = tickAt(end.x)
         var length = min(w.score.lengthTicks - onset, w.duration)
@@ -388,7 +452,7 @@ final class RollCanvas: NSView, NoteCanvas {
                 onset = earlier
             }
         }
-        return Note(pitch: pitchAt(start), start: onset, duration: length, velocity: 96)
+        return Note(pitch: pitch, start: onset, duration: length, velocity: 96)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -410,6 +474,7 @@ final class RollCanvas: NSView, NoteCanvas {
         dragMode = nil
         dragOffset = 0
         dragInterval = 0
+        dragHit = nil
         let extend = !event.modifierFlags.intersection([.shift, .command]).isEmpty
         if start.y < top {
             dragMode = .seek
@@ -421,9 +486,10 @@ final class RollCanvas: NSView, NoteCanvas {
             if !w.selectedNoteIDs.contains(target.id) || extend { w.selectNote(target.id, trackID: track.id, extending: extend) }
             dragMode = .velocity
         } else if start.x < left {
+            guard let pitch = pitchAt(start) else { return }
             dragMode = .audition
-            anchorPitch = pitchAt(start)
-            w.audition(pitch: pitchAt(start))
+            anchorPitch = pitch
+            w.audition(pitch: pitch)
         } else if w.stepSource == .keyboard {
             w.placeCaret(at: w.entryOnset(near: tickAt(start.x)))
             return
@@ -441,6 +507,10 @@ final class RollCanvas: NSView, NoteCanvas {
             dragMode = rect(target).maxX - start.x < min(rect(target).width / 3, 7) ? .resize : .move
             w.audition(note: target)
         } else if start.x < xAt(w.score.lengthTicks), w.tool == .pencil || event.modifierFlags.contains(.command) || event.clickCount == 2 {
+            guard pitchAt(start) != nil else {
+                w.showNotice("Click a named hit row to write.")
+                return
+            }
             dragMode = .draw
         } else if w.tool == .pointer {
             original = extend ? w.selectedNoteIDs : []
@@ -458,8 +528,7 @@ final class RollCanvas: NSView, NoteCanvas {
             let a = w.snapped(tickAt(start.x)), b = w.snapped(tickAt(point.x))
             cyclePreview = a == b ? nil : min(a, b)..<max(a, b)
         case .audition:
-            let pitch = pitchAt(point)
-            if pitch != anchorPitch {
+            if let pitch = pitchAt(point), pitch != anchorPitch {
                 anchorPitch = pitch
                 w.audition(pitch: pitch)
             }
@@ -480,7 +549,11 @@ final class RollCanvas: NSView, NoteCanvas {
             let upper = w.score.lengthTicks - selection.map { $0.start + $0.duration }.max()!
             dragOffset = min(upper, max(lower, delta))
             if dragMode == .move {
-                dragInterval = max(-selection.map(\.pitch).min()!, min(127 - selection.map(\.pitch).max()!, pitchAt(point) - anchor.pitch))
+                if hits != nil {
+                    dragHit = selection.count == 1 ? pitchAt(point).flatMap(track.percussionHit) : nil
+                } else if let pitch = pitchAt(point) {
+                    dragInterval = max(-selection.map(\.pitch).min()!, min(127 - selection.map(\.pitch).max()!, pitch - anchor.pitch))
+                }
             }
         case .marquee:
             w.selectedNoteIDs = original.union(track.notes.lazy.filter { self.rect($0).intersects(self.marquee) }.map(\.id))
@@ -509,12 +582,18 @@ final class RollCanvas: NSView, NoteCanvas {
                 w.deleteSelection()
             }
         case .draw:
-            let note = entry(at: start, through: point, w: w)
+            guard let note = entry(at: start, through: point, w: w) else { return }
             if !w.write([note.pitch: note.velocity], at: note.start, length: note.duration, adding: adding) {
                 gestureOrigin?.restore(in: w)
             }
         case .move:
-            if dragOffset == 0 && dragInterval == 0, let anchorNote,
+            if hits != nil, pitchAt(point) != anchorNote?.pitch {
+                if w.selectedNoteIDs.count == 1, let pitch = pitchAt(point), let hit = w.selectedTrack?.percussionHit(pitch) {
+                    w.moveSelectedHit(to: hit, ticks: dragOffset)
+                } else {
+                    w.showNotice("Drag one note onto a named hit row.")
+                }
+            } else if dragOffset == 0 && dragInterval == 0, let anchorNote,
                event.modifierFlags.intersection([.shift, .command]).isEmpty {
                 w.selectNote(anchorNote.id, trackID: w.selectedTrackID)
             } else {
@@ -539,6 +618,7 @@ final class RollCanvas: NSView, NoteCanvas {
         cyclePreview = nil
         gestureOrigin = nil
         dragMode = nil
+        dragHit = nil
         anchorNote = nil
         anchorPitch = nil
         needsDisplay = true
